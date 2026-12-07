@@ -1,5 +1,13 @@
 # Development map: how the recording and speaker paths connect
 
+Experimental Cohere Transcribe 2 / Nano integration, quantized model management,
+live/batch interfaces, helper ownership and qualification are documented in
+[COHERE_TRANSCRIPTION.md](COHERE_TRANSCRIPTION.md). Read it before changing that engine.
+
+Experimental Cohere Transcribe 2 / Nano integration, quantized model management,
+live/batch interfaces, helper ownership and qualification are documented in
+[COHERE_TRANSCRIPTION.md](COHERE_TRANSCRIPTION.md). Read it before changing that engine.
+
 This is an orientation map for contributors and coding agents, not a substitute
 for reading the owning code. The map describes this branch's implementation;
 release availability and qualification are separate facts documented below.

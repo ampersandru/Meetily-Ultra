@@ -12,3 +12,12 @@ Meetily Ultra retains the original Meetily and ActuallyFree copyright and MIT li
 - Whisper: MIT, https://github.com/ggml-org/whisper.cpp
 - Silero VAD: MIT, https://github.com/snakers4/silero-vad
 - Model-specific notices accompany bundled diarization resources and provider downloads. Existing upstream asset origins are retained; Ultra does not claim to own or relicense these models.
+
+## Optional Cohere transcription
+
+transcribe.cpp (MIT), including ggml and its upstream component notices, is built
+as an isolated optional helper at fcdf11ce393741db1bf7a84c9d3b6d74c6684866.
+Source: https://github.com/handy-computer/transcribe.cpp
+The helper resource folder includes the upstream LICENSE and THIRD-PARTY-LICENSES.md.
+Cohere Transcribe 2 and Nano weights are Apache-2.0, distributed separately as
+handy-computer GGUF downloads. See docs/COHERE_TRANSCRIPTION.md for provenance.

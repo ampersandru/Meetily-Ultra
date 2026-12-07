@@ -39,6 +39,7 @@ pub mod app_update;
 pub mod audio;
 pub mod claude_cli;
 pub mod config;
+pub mod cohere;
 pub mod console_utils;
 pub mod crash_report;
 pub mod database;
@@ -703,6 +704,10 @@ pub fn run() {
             analytics::commands::track_analytics_disabled,
             analytics::commands::track_analytics_transparency_viewed,
             whisper_engine::commands::whisper_init,
+            cohere::cohere_get_available_models,
+            cohere::cohere_download_model,
+            cohere::cohere_download_status,
+            cohere::cohere_runtime_ready,
             whisper_engine::commands::whisper_get_available_models,
             whisper_engine::commands::whisper_load_model,
             whisper_engine::commands::whisper_get_current_model,

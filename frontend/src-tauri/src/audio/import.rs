@@ -1,3 +1,4 @@
+use crate::audio::transcription::provider::TranscriptionProvider;
 // Audio file import module - allows importing external audio files as new meetings
 
 use crate::api::TranscriptSegment;
@@ -360,6 +361,7 @@ async fn run_import<R: Runtime>(
         }
     };
     let use_parakeet = effective_provider == "parakeet";
+    let use_cohere = effective_provider == "cohere";
     let state = app.try_state::<AppState>().ok_or_else(|| anyhow!("Database not initialized"))?;
     let vocabulary = VocabularyRepository::get_effective(state.db_manager.pool(), None).await?;
 
@@ -547,7 +549,11 @@ async fn run_import<R: Runtime>(
     emit_progress(&app, "transcribing", 30, "Loading transcription engine...");
 
     // Initialize the appropriate engine
-    let whisper_engine = if !use_parakeet && total_segments > 0 {
+    let cohere_engine = if use_cohere && total_segments > 0 {
+        let name = model.as_deref().ok_or_else(|| anyhow!("Select a downloaded Cohere model"))?;
+        Some(crate::cohere::prepare(name).await.map_err(anyhow::Error::msg)?)
+    } else { None };
+    let whisper_engine = if !use_parakeet && !use_cohere && total_segments > 0 {
         Some(get_or_init_whisper(&app, model.as_deref()).await?)
     } else {
         None
@@ -619,7 +625,12 @@ async fn run_import<R: Runtime>(
 
         // Transcribe
         let chunk_start_sec = segment.start_timestamp_ms / 1000.0;
-        let (text, conf, words) = if use_parakeet {
+        let (text, conf, words) = if let Some(engine) = &cohere_engine {
+            let mut result = engine.transcribe(segment.samples.clone(), language.clone(), None).await
+                .map_err(|e| anyhow!("Cohere transcription failed on segment {}: {}", i, e))?;
+            crate::cohere::offset_words(&mut result.words, chunk_start_sec);
+            (result.text, 0.0f32, result.words)
+        } else if use_parakeet {
             let engine = parakeet_engine.as_ref().unwrap();
             if crate::audio::word_timestamps::enabled() {
                 let (text, words) = engine

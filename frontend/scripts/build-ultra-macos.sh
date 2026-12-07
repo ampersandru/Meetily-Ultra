@@ -43,6 +43,7 @@ export CFLAGS="-I$OPENSSL_PREFIX/include"
 export CXXFLAGS="-I$OPENSSL_PREFIX/include"
 export LDFLAGS="-L$OPENSSL_PREFIX/lib"
 export PKG_CONFIG_PATH="$OPENSSL_PREFIX/lib/pkgconfig"
+python3 frontend/scripts/build-cohere-helper.py --target "$TARGET"
 cargo build --locked --release -p llama-helper --target "$TARGET" --features metal
 mkdir -p frontend/src-tauri/binaries
 cp "target/$TARGET/release/llama-helper" "frontend/src-tauri/binaries/llama-helper-$TARGET"

@@ -1,0 +1,480 @@
+//! Optional Cohere GGUF ASR. One persistent helper owns its model and ggml state;
+//! bounded callers serialize requests, with a timeout that kills a failed helper.
+//! Capture never performs inference. All word times here are chunk-relative ms.
+use crate::audio::transcription::provider::{
+    TranscriptResult, TranscriptionError, TranscriptionProvider,
+};
+use crate::database::models::WordTiming;
+use async_trait::async_trait;
+use futures_util::StreamExt;
+use once_cell::sync::Lazy;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{path::PathBuf, process::Stdio, sync::Arc, time::Duration};
+use tauri::Emitter;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::{Child, ChildStdin, ChildStdout, Command},
+    sync::{Mutex, Semaphore},
+};
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Model {
+    pub name: String,
+    pub family: String,
+    pub quant: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+    pub url: String,
+}
+#[derive(Serialize)]
+pub struct ModelInfo {
+    #[serde(flatten)]
+    pub model: Model,
+    pub size_mb: u64,
+    pub status: String,
+}
+static MODELS: Lazy<Vec<Model>> =
+    Lazy::new(|| serde_json::from_str(include_str!("models.json")).expect("pinned Cohere catalog"));
+static SESSION: Lazy<Mutex<Option<Session>>> = Lazy::new(|| Mutex::new(None));
+static REQUESTS: Lazy<Arc<Semaphore>> = Lazy::new(|| Arc::new(Semaphore::new(4)));
+static DOWNLOAD: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+static PROGRESS: Lazy<std::sync::Mutex<Option<Progress>>> =
+    Lazy::new(|| std::sync::Mutex::new(None));
+pub fn model(name: &str) -> Result<Model, String> {
+    MODELS
+        .iter()
+        .find(|m| m.name == name)
+        .cloned()
+        .ok_or_else(|| "Unknown Cohere model/quantization".into())
+}
+fn model_path(m: &Model) -> PathBuf {
+    crate::paths::models_dir()
+        .join("cohere")
+        .join(format!("{}.gguf", m.name))
+}
+fn helper_path() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let name = if cfg!(windows) {
+        "cohere-helper.exe"
+    } else {
+        "cohere-helper"
+    };
+    let dir = exe.parent().ok_or("Cannot find application directory")?;
+    let candidates = [
+        dir.join("cohere-helper").join(name),
+        dir.join("../Resources/cohere-helper").join(name),
+    ];
+    candidates.into_iter().find(|p| p.is_file()).ok_or_else(|| {
+        "Cohere runtime is missing from this build. Build/package the Cohere helper first.".into()
+    })
+}
+#[tauri::command]
+pub fn cohere_get_available_models() -> Vec<ModelInfo> {
+    MODELS
+        .iter()
+        .map(|m| ModelInfo {
+            model: m.clone(),
+            size_mb: m.size_bytes / 1_000_000,
+            status: if std::fs::metadata(model_path(m)).is_ok_and(|v| v.len() == m.size_bytes) {
+                "Available"
+            } else {
+                "Missing"
+            }
+            .into(),
+        })
+        .collect()
+}
+#[tauri::command]
+pub fn cohere_runtime_ready() -> bool {
+    helper_path().is_ok()
+}
+#[derive(Clone, Serialize)]
+pub struct Progress {
+    pub model: String,
+    pub percent: u32,
+    pub phase: String,
+    pub error: Option<String>,
+}
+fn progress<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    m: &Model,
+    percent: u32,
+    phase: &str,
+    error: Option<String>,
+) {
+    let p = Progress {
+        model: m.name.clone(),
+        percent,
+        phase: phase.into(),
+        error,
+    };
+    *PROGRESS.lock().unwrap_or_else(|e| e.into_inner()) = Some(p.clone());
+    let _ = app.emit("cohere-download-progress", p);
+}
+#[tauri::command]
+pub fn cohere_download_status() -> Option<Progress> {
+    PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+async fn verify(m: Model) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        use std::io::Read;
+        let mut f = std::fs::File::open(model_path(&m)).map_err(|e| e.to_string())?;
+        if f.metadata().map_err(|e| e.to_string())?.len() != m.size_bytes {
+            return Err("Cohere model size mismatch".into());
+        }
+        let mut hash = Sha256::new();
+        let mut buf = vec![0u8; 1024 * 1024];
+        loop {
+            let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            hash.update(&buf[..n]);
+        }
+        if format!("{:x}", hash.finalize()) != m.sha256 {
+            return Err("Cohere model checksum mismatch; download it again".into());
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub async fn cohere_download_model<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    name: String,
+) -> Result<(), String> {
+    let m = model(&name)?;
+    let _lock = DOWNLOAD
+        .try_lock()
+        .map_err(|_| "A Cohere model download is already running")?;
+    progress(&app, &m, 0, "downloading", None);
+    let result: Result<(), String> = async {
+        let path = model_path(&m);
+        if verify(m.clone()).await.is_ok() {
+            return Ok(());
+        }
+        tokio::fs::create_dir_all(path.parent().unwrap())
+            .await
+            .map_err(|e| e.to_string())?;
+        let partial = path.with_extension("gguf.partial");
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(30))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let response = client
+            .get(&m.url)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .error_for_status()
+            .map_err(|e| e.to_string())?;
+        let mut stream = response.bytes_stream();
+        let mut file = tokio::fs::File::create(&partial)
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut total = 0u64;
+        let mut hash = Sha256::new();
+        let mut last_percent = 0;
+        while let Some(bytes) = tokio::time::timeout(Duration::from_secs(60), stream.next())
+            .await
+            .map_err(|_| "Cohere download stalled")?
+        {
+            let bytes = bytes.map_err(|e| e.to_string())?;
+            total += bytes.len() as u64;
+            if total > m.size_bytes {
+                return Err("Cohere download exceeds pinned size".into());
+            }
+            hash.update(&bytes);
+            file.write_all(&bytes).await.map_err(|e| e.to_string())?;
+            let pct = (total * 100 / m.size_bytes) as u32;
+            if pct != last_percent {
+                progress(&app, &m, pct.min(99), "downloading", None);
+                last_percent = pct;
+            }
+        }
+        progress(&app, &m, 99, "verifying", None);
+        file.sync_all().await.map_err(|e| e.to_string())?;
+        drop(file);
+        if total != m.size_bytes || format!("{:x}", hash.finalize()) != m.sha256 {
+            return Err("Cohere download checksum/size mismatch".into());
+        }
+        // Only verified files are published. Downloads never change live/post-call defaults.
+        tokio::fs::rename(&partial, &path)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    .await;
+    match &result {
+        Ok(()) => progress(&app, &m, 100, "ready", None),
+        Err(e) => {
+            let _ = tokio::fs::remove_file(model_path(&m).with_extension("gguf.partial")).await;
+            progress(&app, &m, 0, "error", Some(e.clone()));
+        }
+    }
+    result
+}
+
+struct Session {
+    name: String,
+    _child: Child,
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+}
+impl Session {
+    async fn response(&mut self) -> Result<serde_json::Value, String> {
+        let mut bytes = Vec::new();
+        (&mut self.output)
+            .take(2 * 1024 * 1024)
+            .read_until(b'\n', &mut bytes)
+            .await
+            .map_err(|e| e.to_string())?;
+        if bytes.last() != Some(&b'\n') {
+            return Err("Cohere helper closed or exceeded response limit".into());
+        }
+        let value: serde_json::Value = serde_json::from_slice(&bytes)
+            .map_err(|e| format!("Invalid Cohere helper response: {e}"))?;
+        if let Some(error) = value.get("error") {
+            return Err(format!("Cohere: {error}"));
+        }
+        Ok(value)
+    }
+    async fn start(m: &Model) -> Result<Self, String> {
+        let helper = helper_path()?;
+        let mut command = Command::new(helper);
+        command
+            .arg(model_path(m))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        // CUDA DLLs are packaged beside the app, outside the helper directory.
+        // Restrict the added search path to our own runtime payload.
+        #[cfg(windows)]
+        {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let runtime = exe
+                .parent()
+                .ok_or("Missing app directory")?
+                .join("runtime-deps");
+            let mut paths = vec![runtime];
+            if let Some(path) = std::env::var_os("PATH") {
+                paths.extend(std::env::split_paths(&path));
+            }
+            command.env(
+                "PATH",
+                std::env::join_paths(paths).map_err(|e| e.to_string())?,
+            );
+        }
+        // CUDA DLLs are packaged beside the app, outside the helper directory.
+        // Restrict the added search path to our own runtime payload.
+        #[cfg(windows)]
+        {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let runtime = exe
+                .parent()
+                .ok_or("Missing app directory")?
+                .join("runtime-deps");
+            let mut paths = vec![runtime];
+            if let Some(path) = std::env::var_os("PATH") {
+                paths.extend(std::env::split_paths(&path));
+            }
+            command.env(
+                "PATH",
+                std::env::join_paths(paths).map_err(|e| e.to_string())?,
+            );
+        }
+        #[cfg(windows)]
+        command.creation_flags(0x08000000);
+        let mut child = command
+            .spawn()
+            .map_err(|e| format!("Cannot start Cohere helper: {e}"))?;
+        let input = child.stdin.take().ok_or("Missing Cohere input")?;
+        let output = BufReader::new(child.stdout.take().ok_or("Missing Cohere output")?);
+        let mut session = Self {
+            name: m.name.clone(),
+            _child: child,
+            input,
+            output,
+        };
+        let ready = tokio::time::timeout(Duration::from_secs(180), session.response())
+            .await
+            .map_err(|_| "Cohere model loading timed out")??;
+        if ready.get("ready").and_then(|v| v.as_u64()) != Some(1) {
+            return Err("Cohere helper protocol mismatch".into());
+        }
+        Ok(session)
+    }
+}
+pub async fn unload() {
+    SESSION.lock().await.take();
+}
+pub struct CohereProvider {
+    name: String,
+}
+pub async fn prepare(name: &str) -> Result<Arc<CohereProvider>, String> {
+    let m = model(name)?;
+    let mut slot = SESSION.lock().await;
+    if slot.as_ref().map_or(true, |s| s.name != name) {
+        slot.take();
+        verify(m.clone()).await?;
+        *slot = Some(Session::start(&m).await?);
+    }
+    Ok(Arc::new(CohereProvider { name: name.into() }))
+}
+#[derive(Deserialize)]
+struct Output {
+    text: String,
+    words: Vec<OutputWord>,
+}
+#[derive(Deserialize)]
+struct OutputWord {
+    text: String,
+    start: i64,
+    end: i64,
+}
+fn convert(
+    value: serde_json::Value,
+    duration_ms: i64,
+    words: bool,
+) -> Result<TranscriptResult, String> {
+    let output: Output = serde_json::from_value(value).map_err(|e| e.to_string())?;
+    let mut timings = Vec::new();
+    for w in output.words {
+        if w.start < 0 || w.end < w.start || w.end > duration_ms + 100 {
+            return Err("Cohere returned word times outside the audio chunk".into());
+        }
+        timings.push(WordTiming {
+            word_id: uuid::Uuid::new_v4().to_string(),
+            text: w.text,
+            start_time: w.start.min(duration_ms),
+            end_time: w.end.min(duration_ms),
+        });
+    }
+    Ok(TranscriptResult {
+        text: output.text,
+        confidence: None,
+        is_partial: false,
+        words: words.then_some(timings),
+    })
+}
+pub fn offset_words(words: &mut Option<Vec<WordTiming>>, start_seconds: f64) {
+    if let Some(words) = words {
+        let offset = (start_seconds * 1000.0).round() as i64;
+        for w in words {
+            w.start_time += offset;
+            w.end_time += offset;
+        }
+    }
+}
+#[async_trait]
+impl TranscriptionProvider for CohereProvider {
+    async fn transcribe(
+        &self,
+        audio: Vec<f32>,
+        language: Option<String>,
+        _vocabulary: Option<&str>,
+    ) -> Result<TranscriptResult, TranscriptionError> {
+        let fail = TranscriptionError::EngineFailed;
+        if audio.is_empty() || audio.len() > 30 * 16000 || audio.iter().any(|x| !x.is_finite()) {
+            return Err(fail(
+                "Cohere expects 0–30 seconds of finite 16 kHz mono audio".into(),
+            ));
+        }
+        let language = language
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("auto");
+        if ![
+            "auto", "en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi",
+            "ar",
+        ]
+        .contains(&language)
+        {
+            return Err(TranscriptionError::UnsupportedLanguage(language.into()));
+        }
+        let _permit = REQUESTS
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| fail("Cohere request queue is full".into()))?;
+        let mut slot = SESSION.lock().await;
+        if !slot.as_ref().is_some_and(|s| s.name == self.name) {
+            return Err(TranscriptionError::ModelNotLoaded);
+        }
+        // Own the process across every await. Cancelling this future drops/kills
+        // it; an interrupted binary request can never be reused out of sync.
+        let mut s = slot.take().ok_or(TranscriptionError::ModelNotLoaded)?;
+        let words = crate::audio::word_timestamps::enabled();
+        let count = audio.len();
+        let work = async {
+            s.input
+                .write_all(format!("{language} {} {count}\n", u8::from(words)).as_bytes())
+                .await
+                .map_err(|e| e.to_string())?;
+            let bytes: Vec<u8> = audio.iter().flat_map(|v| v.to_le_bytes()).collect();
+            s.input.write_all(&bytes).await.map_err(|e| e.to_string())?;
+            s.input.flush().await.map_err(|e| e.to_string())?;
+            convert(s.response().await?, (count as i64 * 1000) / 16000, words)
+        };
+        let result = tokio::time::timeout(Duration::from_secs(120), work)
+            .await
+            .unwrap_or_else(|_| Err("Cohere inference timed out".into()));
+        if result.is_ok() {
+            *slot = Some(s);
+        }
+        result.map_err(fail)
+    }
+    async fn is_model_loaded(&self) -> bool {
+        SESSION
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|s| s.name == self.name)
+    }
+    async fn get_current_model(&self) -> Option<String> {
+        Some(self.name.clone())
+    }
+    fn provider_name(&self) -> &'static str {
+        "Cohere Transcribe 2"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn catalog_is_pinned_and_contains_both_sizes() {
+        assert_eq!(MODELS.len(), 12);
+        for m in MODELS.iter() {
+            assert_eq!(m.sha256.len(), 64);
+            assert!(!m.url.contains("/main/"));
+            assert!(!m.name.contains('/'));
+        }
+        assert!(model("../../private").is_err());
+        for family in ["nano", "full"] {
+            for q in ["Q4_K_M", "Q5_K_M", "Q6_K", "Q8_0", "F16", "BF16"] {
+                assert!(MODELS.iter().any(|m| m.family == family && m.quant == q));
+            }
+        }
+    }
+    #[test]
+    fn word_times_offset_once_and_bad_times_fail() {
+        let mut r = convert(
+            serde_json::json!({"text":"hello","words":[{"text":"hello","start":100,"end":500}]}),
+            1000,
+            true,
+        )
+        .unwrap();
+        offset_words(&mut r.words, 65.25);
+        let w = &r.words.unwrap()[0];
+        assert_eq!((w.start_time, w.end_time), (65350, 65750));
+        assert!(convert(
+            serde_json::json!({"text":"x","words":[{"text":"x","start":-1,"end":500}]}),
+            1000,
+            true
+        )
+        .is_err());
+    }
+}

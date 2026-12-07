@@ -54,6 +54,10 @@ New-Item -ItemType Directory -Force (Join-Path $tauri 'runtime-deps'), (Join-Pat
 Set-Content (Join-Path $tauri 'installer-variants/README.txt') "Ultra $variant release; one explicitly selected backend is bundled."
 Push-Location $repo
 try {
+  $cohereArgs = @('--target', $target)
+  if ($Cuda) { $cohereArgs += '--cuda' }
+  python frontend/scripts/build-cohere-helper.py @cohereArgs
+  if ($LASTEXITCODE -ne 0) { throw 'Cohere helper build failed' }
   cargo build --locked --release -p llama-helper --target $target @helperFeatures
   if ($LASTEXITCODE -ne 0) { throw 'llama-helper build failed' }
   Copy-Item "target/$target/release/llama-helper.exe" "$tauri/binaries/llama-helper-$target.exe" -Force

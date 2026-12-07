@@ -856,7 +856,9 @@ async fn transcribe_chunk_with_provider(
                         result.is_partial
                     );
 
-                    Ok((cleaned_text, result.confidence, result.is_partial, result.words))
+                    let mut words = result.words;
+                    crate::cohere::offset_words(&mut words, chunk.timestamp);
+                    Ok((cleaned_text, result.confidence, result.is_partial, words))
                 }
                 Err(e) => {
                     error!(

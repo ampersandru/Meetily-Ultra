@@ -61,7 +61,7 @@ interface VocabularyConfig {
 }
 
 interface PostCallTranscriptConfig {
-  provider: 'live' | 'whisper' | 'parakeet';
+  provider: 'live' | 'whisper' | 'parakeet' | 'cohere';
   model: string;
 }
 
@@ -494,13 +494,14 @@ export function RetranscribeDialog({
               </div>
               <Textarea
                 value={vocabularyTerms}
+                disabled={selectedModelDetails?.provider === 'cohere'}
                 onChange={(event) => setVocabularyTerms(event.target.value)}
                 maxLength={1000}
                 rows={3}
                 placeholder={'Participant names, company names, acronyms, or technical terms'}
               />
               <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>Terms are saved and applied by the selected transcription model.</span>
+                <span>{selectedModelDetails?.provider === 'cohere' ? 'Cohere does not use vocabulary hints. Saved hints remain available for Whisper and Parakeet.' : 'Terms are saved and applied by the selected transcription model.'}</span>
                 <span>{vocabularyTerms.length}/1000</span>
               </div>
               {vocabularyTerms.trim() && (

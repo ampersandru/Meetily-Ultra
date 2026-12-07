@@ -96,3 +96,5 @@ dist-labs-cuda-test/
 
 # Meetily Ultra build outputs
 dist-ultra/
+
+frontend/src-tauri/cohere-helper/
