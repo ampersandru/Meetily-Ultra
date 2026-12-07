@@ -98,7 +98,7 @@ is not the Ultra release entry point; see `ULTRA_RELEASE.md`.
 - Reproduce opt-in model inference with `frontend/scripts/test-cohere-helper.py`
   using `--helper`, `--model`, `--wav`, optional `--expect`, and `--backend cpu|cuda`. Use nonprivate
   16 kHz mono PCM16 audio up to 30 seconds. No audio fixture runs by default.
-- The Windows native suite passed 425 tests (13 opt-in tests ignored).
+- The Windows native suite passed 426 tests (13 opt-in tests ignored).
   Native synthetic tests cover catalog identity/quant coverage and timestamp
   validation/offsets. Frontend tests cover quantized download/selection, missing
   runtime, native progress restoration, independent post-call dispatch, and
