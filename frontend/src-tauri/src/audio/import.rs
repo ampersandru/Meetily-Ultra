@@ -550,8 +550,7 @@ async fn run_import<R: Runtime>(
 
     // Initialize the appropriate engine
     let cohere_engine = if use_cohere && total_segments > 0 {
-        let name = model.as_deref().ok_or_else(|| anyhow!("Select a downloaded Cohere model"))?;
-        Some(crate::cohere::prepare(name).await.map_err(anyhow::Error::msg)?)
+        Some(crate::cohere::prepare_configured(&app, model.as_deref()).await.map_err(anyhow::Error::msg)?)
     } else { None };
     let whisper_engine = if !use_parakeet && !use_cohere && total_segments > 0 {
         Some(get_or_init_whisper(&app, model.as_deref()).await?)

@@ -51,7 +51,8 @@ int main(int argc, char **argv) {
         status = transcribe_run(session, pcm.data(), count, &params);
         if (status != TRANSCRIBE_OK) { error(status); continue; }
         if (transcribe_was_truncated(session)) { std::cout << "{\"error\":\"Cohere output truncated; shorten speech chunks\"}\n" << std::flush; continue; }
-        std::cout << "{\"text\":" << quote(transcribe_full_text(session)) << ",\"words\":[";
+        std::cout << "{\"backend\":" << quote(transcribe_model_backend(transcribe_get_model(session)))
+                  << ",\"text\":" << quote(transcribe_full_text(session)) << ",\"words\":[";
         for (int i = 0; words && i < transcribe_n_words(session); ++i) {
             transcribe_word word; transcribe_word_init(&word);
             status = transcribe_get_word(session, i, &word);

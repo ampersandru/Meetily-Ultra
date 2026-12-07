@@ -108,6 +108,12 @@ export function useTranscriptionModels(transcriptModelConfig: TranscriptModelCon
     const normalizedProvider = configuredProvider === 'localWhisper' ? 'whisper' : configuredProvider;
     const configuredProviderMatch = allModels.find((model) => model.provider === normalizedProvider);
 
+    if (!userSelectedRef.current && configuredProvider === 'cohere' && !configuredMatch) {
+      setSelectedModelKey('');
+      setLoadingModels(false);
+      return;
+    }
+
     // Only set default model if user hasn't manually selected one
     if (!userSelectedRef.current) {
       if (configuredMatch) {

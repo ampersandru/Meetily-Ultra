@@ -13,6 +13,7 @@ p.add_argument('--helper', required=True)
 p.add_argument('--model', required=True)
 p.add_argument('--wav', required=True)
 p.add_argument('--expect', default='')
+p.add_argument('--backend', default='', help='Require the actual compute backend, e.g. cpu or cuda')
 args = p.parse_args()
 with wave.open(args.wav, 'rb') as wav:
     assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (16000, 1, 2)
@@ -30,6 +31,8 @@ assert len(lines) == 3 and lines[0] == {'ready': 1}, lines
 for words, output in zip([False, True], lines[1:]):
     assert 'error' not in output and output['text'].strip(), output
     assert args.expect.lower() in output['text'].lower(), output
+    if args.backend:
+        assert output.get('backend') == args.backend, output
     assert bool(output['words']) == words
     for w in output['words']:
         assert 0 <= w['start'] <= w['end'] <= count / 16 + 100, w

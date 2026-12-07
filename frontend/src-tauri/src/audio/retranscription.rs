@@ -413,8 +413,7 @@ async fn run_retranscription<R: Runtime>(
     emit_progress(&app, &meeting_id, "transcribing", 25, "Loading transcription engine...");
 
     let cohere_engine = if use_cohere {
-        let name = model.as_deref().ok_or_else(|| anyhow!("Select a downloaded Cohere model"))?;
-        Some(crate::cohere::prepare(name).await.map_err(anyhow::Error::msg)?)
+        Some(crate::cohere::prepare_configured(&app, model.as_deref()).await.map_err(anyhow::Error::msg)?)
     } else { None };
 
     // Initialize the appropriate engine once (not per-segment)

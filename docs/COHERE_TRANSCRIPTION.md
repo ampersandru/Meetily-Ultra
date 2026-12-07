@@ -11,7 +11,9 @@ or post-call default. Downloads alone never activate a model.
 Transcription Settings shows the two families and quantization selectors in both
 live and post-call sections. Each section saves its own existing configuration.
 Shared discovery in `useTranscriptionModels.ts` exposes installed Cohere models
-in the retranscription and audio/YouTube import selectors. Automatic post-call
+in the retranscription and audio/YouTube import selectors. Imports without an
+explicit model override resolve the saved Cohere choice. A missing chosen
+quantization requires an explicit selection instead of defaulting to another model. Automatic post-call
 processing resolves the exact saved Cohere model and fails if it is missing;
 it does not substitute another model or engine.
 
@@ -93,7 +95,7 @@ is not the Ultra release entry point; see `ULTRA_RELEASE.md`.
   Native synthetic tests cover catalog identity/quant coverage and timestamp
   validation/offsets. Frontend tests cover quantized download/selection, missing
   runtime, native progress restoration, independent post-call dispatch, and
-  missing-Cohere no-fallback behavior. All 45 isolated frontend files passed.
+  missing-Cohere no-fallback behavior. All 46 isolated frontend files passed.
 - Other quantizations are cataloged, not accuracy-qualified locally. Physical
   live capture with Cohere, sustained concurrent diarization, Mac inference and
   installer upgrade qualification remain separate checks. CPU smoke totals are

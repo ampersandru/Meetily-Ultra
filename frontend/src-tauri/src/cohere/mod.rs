@@ -314,6 +314,26 @@ pub async fn unload() {
 pub struct CohereProvider {
     name: String,
 }
+/// Watch-folder imports can omit a model override. Resolve the saved Cohere
+/// choice in that case; never borrow a model name from another provider.
+pub async fn prepare_configured<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    explicit: Option<&str>,
+) -> Result<Arc<CohereProvider>, String> {
+    use tauri::Manager;
+    if let Some(name) = explicit {
+        return prepare(name).await;
+    }
+    let config = crate::api::api::api_get_transcript_config(
+        app.clone(),
+        app.state::<crate::state::AppState>(),
+        None,
+    )
+    .await?
+    .filter(|c| c.provider == "cohere")
+    .ok_or("Select a downloaded Cohere model")?;
+    prepare(&config.model).await
+}
 pub async fn prepare(name: &str) -> Result<Arc<CohereProvider>, String> {
     let m = model(name)?;
     let mut slot = SESSION.lock().await;
