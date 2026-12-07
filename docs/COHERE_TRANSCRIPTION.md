@@ -83,6 +83,12 @@ the nested helper. The Ultra release verifier checks its identity and launch,
 and its architecture on macOS. The historical ActuallyFree universal packager
 is not the Ultra release entry point; see `ULTRA_RELEASE.md`.
 
+Tauri's Windows/macOS configurations replace the base `bundle.resources` array.
+Both platform overrides must explicitly include `cohere-helper/*`; the packaging
+regression test checks all three lists. A Windows installer extraction caught
+this omission before delivery. The corrected 5080 test package reuses the
+SHA-256-verified SM120 helper and uses zlib for faster local test packaging.
+
 ## Qualification and remaining limits
 
 - Windows CPU helper built against the pinned 0.6.0 source and loaded both Q8
