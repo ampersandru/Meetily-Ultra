@@ -2,7 +2,6 @@
 """Build the pinned, isolated Cohere runtime; run inside the platform C++ build environment."""
 import argparse
 import os
-import os
 import pathlib
 import shutil
 import subprocess
@@ -24,8 +23,6 @@ if sys.platform == 'win32':
     command += ['-G', 'Ninja']
 if args.cuda:
     command += ['-DCMAKE_CUDA_ARCHITECTURES=' + os.environ.get('CMAKE_CUDA_ARCHITECTURES', '75;80;86;89;120')]
-if args.cuda:
-    command += ['-DCMAKE_CUDA_ARCHITECTURES=' + os.environ.get('CMAKE_CUDA_ARCHITECTURES', '75;80;86;89;120')]
 if args.target:
     if 'apple-darwin' in args.target:
         command += [f'-DCMAKE_OSX_ARCHITECTURES={"arm64" if args.target.startswith("aarch64") else "x86_64"}',
@@ -45,9 +42,6 @@ if len(matches) != 1:
     raise SystemExit(f'Expected one Cohere helper, found {len(matches)}')
 shutil.copy2(matches[0], output / binary)
 shutil.copy2(repo / 'frontend/cohere-helper/NOTICE.md', output / 'NOTICE.md')
-source = pathlib.Path(args.source).resolve() if args.source else build / '_deps/transcribe-src'
-for name in ['LICENSE', 'THIRD-PARTY-LICENSES.md']:
-    shutil.copy2(source / name, output / name)
 source = pathlib.Path(args.source).resolve() if args.source else build / '_deps/transcribe-src'
 for name in ['LICENSE', 'THIRD-PARTY-LICENSES.md']:
     shutil.copy2(source / name, output / name)
