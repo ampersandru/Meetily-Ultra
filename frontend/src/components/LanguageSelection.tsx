@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { COHERE_LANGUAGES } from '@/lib/cohere';
 import { AlertTriangle, Globe, Info, Languages } from 'lucide-react';
 import Analytics from '@/lib/analytics';
 import { toast } from 'sonner';
@@ -137,7 +138,7 @@ export function LanguageSelection({
   const isParakeet = provider === 'parakeet';
   const availableLanguages = isParakeet
     ? LANGUAGES.filter(lang => lang.code === 'auto' || lang.code === 'auto-translate')
-    : LANGUAGES;
+    : provider === 'cohere' ? LANGUAGES.filter(lang => COHERE_LANGUAGES.includes(lang.code)) : LANGUAGES;
 
   const handleLanguageChange = async (languageCode: string) => {
     setSaving(true);

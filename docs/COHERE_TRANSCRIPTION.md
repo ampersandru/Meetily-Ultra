@@ -37,7 +37,10 @@ be reused. Model state is reused across requests and released by existing idle,
 manual, batch, and recording-stop cleanup. The capture callback never runs ASR.
 
 Live `TranscriptionEngine::Provider` consumes the existing independently sourced
-VAD chunks. Post-call and import use the same provider for existing silence-split
+VAD chunks. The Record button preflights Cohere explicitly rather than entering
+the legacy non-Parakeet Whisper path. Native startup rejects unsupported language
+hints before capture; language selectors offer the fourteen languages and auto.
+Post-call and import use the same provider for existing silence-split
 segments (25-second target). Helper words have chunk-relative **milliseconds**;
 the live/batch adapter adds recording-relative start seconds converted to ms
 exactly once. Invalid word intervals fail instead of silently fabricating times.
@@ -84,18 +87,22 @@ is not the Ultra release entry point; see `ULTRA_RELEASE.md`.
 
 - Windows CPU helper built against the pinned 0.6.0 source and loaded both Q8
   checkpoints after their pinned checksums were verified.
+- Both Q8 models also passed the same persistent-process smoke on Windows
+  CUDA 13.3 with an RTX 5080 (local SM120 build). Each response reported `CUDA0`;
+  this confirms the model used CUDA rather than a CPU fallback. Other GPU
+  architectures and macOS inference remain unqualified.
 - Both models transcribed upstream's public `samples/jfk.wav` (11 seconds),
   with and without word timing, twice through one persistent process. The smoke
   checked nonempty expected speech and in-range word intervals; this is not WER,
   caption-latency, memory, or noisy/overlapping meeting qualification.
 - Reproduce opt-in model inference with `frontend/scripts/test-cohere-helper.py`
-  using `--helper`, `--model`, `--wav`, and optional `--expect`. Use nonprivate
+  using `--helper`, `--model`, `--wav`, optional `--expect`, and `--backend cpu|cuda`. Use nonprivate
   16 kHz mono PCM16 audio up to 30 seconds. No audio fixture runs by default.
 - The Windows native suite passed 425 tests (13 opt-in tests ignored).
   Native synthetic tests cover catalog identity/quant coverage and timestamp
   validation/offsets. Frontend tests cover quantized download/selection, missing
   runtime, native progress restoration, independent post-call dispatch, and
-  missing-Cohere no-fallback behavior. All 46 isolated frontend files passed.
+  missing-Cohere no-fallback behavior. All 47 isolated frontend files passed.
 - Other quantizations are cataloged, not accuracy-qualified locally. Physical
   live capture with Cohere, sustained concurrent diarization, Mac inference and
   installer upgrade qualification remain separate checks. CPU smoke totals are

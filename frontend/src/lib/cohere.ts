@@ -6,6 +6,7 @@ export interface CohereModel {
   size_mb: number;
   status: 'Available' | 'Missing';
 }
+export const COHERE_LANGUAGES = ['auto', 'en', 'fr', 'de', 'it', 'es', 'pt', 'el', 'nl', 'pl', 'zh', 'ja', 'ko', 'vi', 'ar'];
 export interface CohereProgress {
   model: string;
   percent: number;

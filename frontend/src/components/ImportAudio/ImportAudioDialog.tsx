@@ -1,3 +1,4 @@
+import { COHERE_LANGUAGES } from '@/lib/cohere';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Spinner } from '@/components/ui/spinner';
 import {
@@ -516,7 +517,7 @@ export function ImportAudioDialog({
                               <SelectValue placeholder="Select language" />
                             </SelectTrigger>
                             <SelectContent className="max-h-60">
-                              {LANGUAGES.map((lang) => (
+                              {LANGUAGES.filter(lang => selectedModel?.provider !== 'cohere' || COHERE_LANGUAGES.includes(lang.code)).map((lang) => (
                                 <SelectItem key={lang.code} value={lang.code}>
                                   {lang.name}
                                 </SelectItem>

@@ -89,6 +89,27 @@ pub fn cohere_get_available_models() -> Vec<ModelInfo> {
 pub fn cohere_runtime_ready() -> bool {
     helper_path().is_ok()
 }
+pub fn validate_language(language: Option<&str>) -> Result<(), String> {
+    let language = language.filter(|s| !s.is_empty()).unwrap_or("auto");
+    if [
+        "auto", "en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi", "ar",
+    ]
+    .contains(&language)
+    {
+        Ok(())
+    } else {
+        Err(format!("Cohere does not support language '{language}' or speech translation. Choose Auto Detect or one of its 14 supported languages."))
+    }
+}
+#[tauri::command]
+pub async fn cohere_prepare_model(name: String) -> Result<(), String> {
+    let _guard = crate::audio::common::acquire_engine_lifecycle_lock().await;
+    validate_language(crate::get_language_preference_internal().as_deref())?;
+    crate::audio::common::prepare_for_stt().await;
+    prepare(&name).await?;
+    crate::audio::common::mark_stt_activity();
+    Ok(())
+}
 #[derive(Clone, Serialize)]
 pub struct Progress {
     pub model: String,
@@ -464,6 +485,13 @@ impl TranscriptionProvider for CohereProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unsupported_language_and_translation_are_rejected_before_capture() {
+        assert!(validate_language(None).is_ok());
+        assert!(validate_language(Some("ja")).is_ok());
+        assert!(validate_language(Some("auto-translate")).is_err());
+        assert!(validate_language(Some("ru")).is_err());
+    }
     #[test]
     fn catalog_is_pinned_and_contains_both_sizes() {
         assert_eq!(MODELS.len(), 12);

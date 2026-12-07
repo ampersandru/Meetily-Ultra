@@ -32,7 +32,8 @@ for words, output in zip([False, True], lines[1:]):
     assert 'error' not in output and output['text'].strip(), output
     assert args.expect.lower() in output['text'].lower(), output
     if args.backend:
-        assert output.get('backend') == args.backend, output
+        # The runtime reports device names (CPU, CUDA0, Metal), not just kinds.
+        assert output.get('backend', '').lower().startswith(args.backend.lower()), output
     assert bool(output['words']) == words
     for w in output['words']:
         assert 0 <= w['start'] <= w['end'] <= count / 16 + 100, w

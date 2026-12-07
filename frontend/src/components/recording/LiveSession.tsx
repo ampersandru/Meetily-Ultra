@@ -291,7 +291,7 @@ export function LiveSession({
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1">
-              {transcriptModelConfig.provider === 'localWhisper' && (
+              {(transcriptModelConfig.provider === 'localWhisper' || transcriptModelConfig.provider === 'cohere') && (
                 <Button variant="ghost" size="sm" onClick={onLanguageSettings}>
                   <Globe />
                   Language

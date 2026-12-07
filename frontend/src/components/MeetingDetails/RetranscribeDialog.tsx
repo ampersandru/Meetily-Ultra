@@ -1,3 +1,4 @@
+import { COHERE_LANGUAGES } from '@/lib/cohere';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Spinner } from '@/components/ui/spinner';
 import { RefreshCw, Globe,  AlertCircle, CheckCircle2, X, Cpu, BookOpen } from 'lucide-react';
@@ -389,7 +390,7 @@ export function RetranscribeDialog({
                     <SelectValue placeholder="Select language" />
                   </SelectTrigger>
                   <SelectContent className="max-h-60">
-                    {LANGUAGES.map((lang) => (
+                    {LANGUAGES.filter(lang => selectedModelDetails?.provider !== 'cohere' || COHERE_LANGUAGES.includes(lang.code)).map((lang) => (
                       <SelectItem key={lang.code} value={lang.code}>
                         {lang.name}
                       </SelectItem>

@@ -89,6 +89,7 @@ pub async fn validate_transcription_model_ready<R: Runtime>(app: &AppHandle<R>) 
     // Validate based on provider
     match config.provider.as_str() {
         "cohere" => {
+            crate::cohere::validate_language(crate::get_language_preference_internal().as_deref())?;
             crate::cohere::prepare(&config.model).await?;
             Ok(())
         }
