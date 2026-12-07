@@ -16,6 +16,16 @@ repo = pathlib.Path(__file__).resolve().parents[2]
 variant = 'cuda' if args.cuda else 'cpu-metal'
 build = repo / 'target' / f'cohere-{args.target or sys.platform}-{variant}'
 output = repo / 'frontend/src-tauri/cohere-helper'
+# Reuse a previously supplied checkout consistently on incremental builds;
+# otherwise CMake keeps using it while license staging looks in _deps instead.
+cache = build / 'CMakeCache.txt'
+if not args.source and cache.is_file():
+    for line in cache.read_text(encoding='utf-8').splitlines():
+        if line.startswith('FETCHCONTENT_SOURCE_DIR_TRANSCRIBE:'):
+            override = line.partition('=')[2].strip()
+            if override:
+                args.source = override
+            break
 command = ['cmake', '-S', str(repo / 'frontend/cohere-helper'), '-B', str(build),
            '-DCMAKE_BUILD_TYPE=Release', f'-DTRANSCRIBE_CUDA={"ON" if args.cuda else "OFF"}',
            '-DTRANSCRIBE_X86_CONSERVATIVE=ON']
@@ -32,6 +42,7 @@ if args.source:
     revision = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
     if revision != 'fcdf11ce393741db1bf7a84c9d3b6d74c6684866':
         raise SystemExit('Local transcribe.cpp checkout does not match pinned revision')
+    subprocess.run(['git', '-C', str(source), 'diff', '--exit-code', 'HEAD', '--'], check=True)
     command += [f'-DFETCHCONTENT_SOURCE_DIR_TRANSCRIBE={source}']
 subprocess.run(command, check=True)
 subprocess.run(['cmake', '--build', str(build), '--config', 'Release', '--target', 'cohere-helper', '-j', '4'], check=True)
