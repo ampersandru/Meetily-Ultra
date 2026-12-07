@@ -45,7 +45,10 @@ if args.source:
     subprocess.run(['git', '-C', str(source), 'diff', '--exit-code', 'HEAD', '--'], check=True)
     command += [f'-DFETCHCONTENT_SOURCE_DIR_TRANSCRIBE={source}']
 subprocess.run(command, check=True)
-subprocess.run(['cmake', '--build', str(build), '--config', 'Release', '--target', 'cohere-helper', '-j', '4'], check=True)
+jobs = int(os.environ.get('COHERE_BUILD_JOBS', '4'))
+if not 1 <= jobs <= 16:
+    raise SystemExit('COHERE_BUILD_JOBS must be between 1 and 16')
+subprocess.run(['cmake', '--build', str(build), '--config', 'Release', '--target', 'cohere-helper', '-j', str(jobs)], check=True)
 output.mkdir(parents=True, exist_ok=True)
 binary = 'cohere-helper.exe' if sys.platform == 'win32' else 'cohere-helper'
 matches = list(build.glob('**/' + binary))
