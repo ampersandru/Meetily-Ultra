@@ -406,6 +406,12 @@ pub async fn prepare(name: &str) -> Result<Arc<CohereProvider>, String> {
     let m = model(name)?;
     let mut slot = SESSION.lock().await;
     if slot.as_ref().map_or(true, |s| s.name != name) {
+        // Batch imports and live capture share STT instances. The lifecycle
+        // lease prevents a new recording here, but an existing call owns its
+        // engine until Stop; never evict it to load a different model.
+        if crate::audio::recording_commands::is_recording().await {
+            return Err("Stop recording before loading a different Cohere model".into());
+        }
         slot.take();
         crate::audio::common::unload_non_cohere_stt_engines().await;
         verify(m.clone()).await?;

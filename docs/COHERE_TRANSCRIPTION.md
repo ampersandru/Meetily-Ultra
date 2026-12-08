@@ -83,7 +83,8 @@ exact model ID with the loaded engine. Cohere has an independent status snapshot
 so reading its status does not wait for inference. Its backend is unknown until a
 helper response reports it; a CUDA-enabled Whisper build is not evidence of a
 Cohere CUDA inference. Loading Cohere frees the other STT engines under the
-existing lifecycle lease. Session destruction clears loaded state and retains
+existing lifecycle lease. Loading a different Cohere model during an active
+recording is rejected, so imports cannot evict that call's STT engine. Session destruction clears loaded state and retains
 last-inference information.
 
 `data/cohere-inference.jsonl` records model ID, observed backend, audio duration,
