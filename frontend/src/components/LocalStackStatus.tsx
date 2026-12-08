@@ -178,6 +178,17 @@ export function LocalStackStatus() {
               <span>Parakeet</span>
               <Pill ok={parakeetBackend === 'DirectML'} label={parakeetBackend === 'DirectML' ? 'DirectML encoder' : 'CPU'} />
             </div>
+            <div className="flex items-center justify-between gap-3">
+              <span>Cohere Transcribe 2</span>
+              <Pill
+                ok={/^(CUDA|Metal|Vulkan)/i.test(status?.cohere?.backend ?? status?.cohere?.lastBackend ?? '')}
+                label={(() => {
+                  const backend = status?.cohere?.backend ?? status?.cohere?.lastBackend;
+                  const label = backend?.startsWith('CUDA') ? `NVIDIA CUDA (${backend})` : backend;
+                  return label ? `${label}${status?.cohere?.loaded && status.cohere.backend ? ' active' : ' · last used'}` : 'Not observed yet';
+                })()}
+              />
+            </div>
           </div>
           <p className="mt-2 text-[11px] text-[var(--af-text-3)]">
             Cohere: {status?.cohere?.loaded ? status.cohere.model : 'Unloaded'}.

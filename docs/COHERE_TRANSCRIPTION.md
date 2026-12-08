@@ -153,3 +153,22 @@ coverage, not a WER result or a guarantee that Cohere outperforms Whisper. Priva
 fixtures/output are excluded from Git. Public synthetic regressions cover scoped
 batch caps, cancellation, speaker-boundary splitting, and exact sample retention;
 frontend tests cover engine-card selection, downloads and truthful runtime status.
+
+## Word-timestamp display spacing
+
+`VirtualizedTranscriptView.tsx` uses `lib/timed-transcript-text.ts` to match timed
+words to canonical turn text. Display spans take their spacing and punctuation
+from that text, so Cohere's bare word tokens render like Whisper's space-prefixed
+tokens. Original word IDs/times remain the click/highlight targets. This also
+works after turns merge and for scripts without spaces. If timing tokens cannot
+cover the canonical text, the row falls back to ordinary text rather than losing
+speech or inventing word times. No stored transcript or timing is rewritten, so
+existing meetings benefit immediately without another ASR pass.
+
+The Local AI acceleration panel has a dedicated Cohere row showing its observed
+backend (for example NVIDIA CUDA / CUDA0), active or last used after unload;
+unknown backends stay unknown. Frontend regressions cover spaces, punctuation,
+contractions, repeated words, unspaced scripts, incomplete timing fallback and
+acceleration state. All 50 isolated frontend files passed. A read-only check of
+the reported meeting matched all 15 timed rows and all 14 adjacent merged pairs
+exactly to saved text. Private fixture data remains outside Git.

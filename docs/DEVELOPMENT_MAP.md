@@ -6,6 +6,8 @@ live/batch interfaces, helper ownership and qualification are documented in
 That note also owns the selectable engine/download UI, exact configured-versus-loaded
 Local AI status, content-free inference audit, batch-only 25-second VAD windows,
 and preservation of existing same-meeting speaker boundaries during retranscription.
+Timed transcript rendering matches tokens to canonical text in `lib/timed-transcript-text.ts`;
+that note documents whitespace/punctuation preservation and safe fallback for old meetings.
 
 This is an orientation map for contributors and coding agents, not a substitute
 for reading the owning code. The map describes this branch's implementation;

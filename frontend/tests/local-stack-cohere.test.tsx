@@ -20,7 +20,7 @@ test('configured Cohere roles report the exact loaded model and observed backend
   const text = JSON.stringify(root.toJSON());
   expect(text).toContain('Cohere Transcribe 2');
   expect(text).toContain('cohere-transcribe-2.0-Q8_0');
-  expect(text).toContain('CUDA0');
+  expect(text).toContain('NVIDIA CUDA (CUDA0) active');
   expect(text).not.toContain('Parakeet preferred');
   const badges = root.root.findAllByType('span').map(s => s.props.children);
   expect(badges.filter(s => s === 'Loaded')).toHaveLength(1);
@@ -32,4 +32,10 @@ test('CUDA app compilation does not imply Cohere has observed a CUDA backend', a
   const text = JSON.stringify(root.toJSON());
   expect(text).toContain('Backend pending first inference');
   expect(text).toContain('backend not observed');
+});
+
+test('Cohere acceleration retains observed backend after idle unload', async () => {
+  status = { ...status, cohere: { loaded: false, model: null, backend: null, lastModel: status.postCallConfig.model, lastBackend: 'CUDA0' } };
+  await act(async () => { root = create(<LocalStackStatus />); });
+  expect(JSON.stringify(root.toJSON())).toContain('NVIDIA CUDA (CUDA0) · last used');
 });
