@@ -41,6 +41,57 @@ static REQUESTS: Lazy<Arc<Semaphore>> = Lazy::new(|| Arc::new(Semaphore::new(4))
 static DOWNLOAD: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 static PROGRESS: Lazy<std::sync::Mutex<Option<Progress>>> =
     Lazy::new(|| std::sync::Mutex::new(None));
+// Independent snapshot: Settings polling must not wait behind a 120-second inference.
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeStatus {
+    pub loaded: bool,
+    pub model: Option<String>,
+    pub backend: Option<String>,
+    pub last_model: Option<String>,
+    pub last_backend: Option<String>,
+    pub last_inference_secs: Option<u64>,
+}
+static RUNTIME: Lazy<std::sync::Mutex<RuntimeStatus>> = Lazy::new(|| std::sync::Mutex::new(RuntimeStatus::default()));
+pub fn runtime_status() -> RuntimeStatus {
+    RUNTIME.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+fn record_inference(name: &str, backend: Option<&str>, samples: usize, elapsed: u128, ok: bool) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    {
+        let mut status = RUNTIME.lock().unwrap_or_else(|e| e.into_inner());
+        status.backend = backend.map(str::to_owned);
+        status.last_model = Some(name.into());
+        status.last_backend = backend.map(str::to_owned);
+        status.last_inference_secs = Some(now);
+    }
+    // This bounded audit contains model/backend/timing only, never speech or audio.
+    let row = serde_json::json!({"time":now,"model":name,"backend":backend,"audioMs":samples * 1000 / 16000,"elapsedMs":elapsed,"ok":ok});
+    let path = crate::paths::install_data_root().join("cohere-inference.jsonl");
+    let _ = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > 2 * 1024 * 1024) { std::fs::File::create(&path)?; }
+        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+        writeln!(file, "{row}")
+    })();
+}
+#[tauri::command]
+pub async fn cohere_remove_model(state: tauri::State<'_, crate::state::AppState>, name: String) -> Result<(), String> {
+    use crate::database::repositories::setting::SettingsRepository;
+    let m = model(&name)?;
+    let _guard = crate::audio::common::acquire_engine_lifecycle_lock().await;
+    if crate::audio::recording_commands::is_recording().await { return Err("Stop recording before removing a model".into()); }
+    let _download = DOWNLOAD.try_lock().map_err(|_| "Wait for the Cohere download to finish")?;
+    let pool = state.db_manager.pool();
+    let live = SettingsRepository::get_transcript_config(pool).await.map_err(|e| e.to_string())?;
+    let post = SettingsRepository::get_post_call_transcript_config(pool).await.map_err(|e| e.to_string())?;
+    if live.is_some_and(|c| c.provider == "cohere" && c.model == name) || post.is_some_and(|(p,m)| p == "cohere" && m == name) {
+        return Err("Choose another live and post-call model before uninstalling this model".into());
+    }
+    let mut slot = SESSION.lock().await;
+    if slot.as_ref().is_some_and(|s| s.name == name) { slot.take(); }
+    tokio::fs::remove_file(model_path(&m)).await.map_err(|e| e.to_string())
+}
 pub fn model(name: &str) -> Result<Model, String> {
     MODELS
         .iter()
@@ -289,24 +340,6 @@ impl Session {
                 std::env::join_paths(paths).map_err(|e| e.to_string())?,
             );
         }
-        // CUDA DLLs are packaged beside the app, outside the helper directory.
-        // Restrict the added search path to our own runtime payload.
-        #[cfg(windows)]
-        {
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            let runtime = exe
-                .parent()
-                .ok_or("Missing app directory")?
-                .join("runtime-deps");
-            let mut paths = vec![runtime];
-            if let Some(path) = std::env::var_os("PATH") {
-                paths.extend(std::env::split_paths(&path));
-            }
-            command.env(
-                "PATH",
-                std::env::join_paths(paths).map_err(|e| e.to_string())?,
-            );
-        }
         #[cfg(windows)]
         command.creation_flags(0x08000000);
         let mut child = command
@@ -326,7 +359,21 @@ impl Session {
         if ready.get("ready").and_then(|v| v.as_u64()) != Some(1) {
             return Err("Cohere helper protocol mismatch".into());
         }
+        {
+            let mut status = RUNTIME.lock().unwrap_or_else(|e| e.into_inner());
+            status.loaded = true;
+            status.model = Some(m.name.clone());
+            status.backend = None;
+        }
         Ok(session)
+    }
+}
+impl Drop for Session {
+    fn drop(&mut self) {
+        let mut status = RUNTIME.lock().unwrap_or_else(|e| e.into_inner());
+        status.loaded = false;
+        status.model = None;
+        status.backend = None;
     }
 }
 pub async fn unload() {
@@ -360,6 +407,7 @@ pub async fn prepare(name: &str) -> Result<Arc<CohereProvider>, String> {
     let mut slot = SESSION.lock().await;
     if slot.as_ref().map_or(true, |s| s.name != name) {
         slot.take();
+        crate::audio::common::unload_non_cohere_stt_engines().await;
         verify(m.clone()).await?;
         *slot = Some(Session::start(&m).await?);
     }
@@ -449,6 +497,8 @@ impl TranscriptionProvider for CohereProvider {
         let mut s = slot.take().ok_or(TranscriptionError::ModelNotLoaded)?;
         let words = crate::audio::word_timestamps::enabled();
         let count = audio.len();
+        let started = std::time::Instant::now();
+        let mut backend: Option<String> = None;
         let work = async {
             s.input
                 .write_all(format!("{language} {} {count}\n", u8::from(words)).as_bytes())
@@ -457,11 +507,18 @@ impl TranscriptionProvider for CohereProvider {
             let bytes: Vec<u8> = audio.iter().flat_map(|v| v.to_le_bytes()).collect();
             s.input.write_all(&bytes).await.map_err(|e| e.to_string())?;
             s.input.flush().await.map_err(|e| e.to_string())?;
-            convert(s.response().await?, (count as i64 * 1000) / 16000, words)
+            let value = s.response().await?;
+            backend = value.get("backend").and_then(|v| v.as_str()).map(str::to_owned);
+            convert(value, (count as i64 * 1000) / 16000, words)
         };
         let result = tokio::time::timeout(Duration::from_secs(120), work)
             .await
             .unwrap_or_else(|_| Err("Cohere inference timed out".into()));
+        let name = self.name.clone();
+        let observed = backend.clone();
+        let ok = result.is_ok();
+        let elapsed = started.elapsed().as_millis();
+        let _ = tokio::task::spawn_blocking(move || record_inference(&name, observed.as_deref(), count, elapsed, ok)).await;
         if result.is_ok() {
             *slot = Some(s);
         }
@@ -485,6 +542,28 @@ impl TranscriptionProvider for CohereProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "Requires MEETILY_COHERE_REPLAY_AUDIO and MEETILY_COHERE_REPLAY_OUTPUT; writes private diagnostic PCM only to the supplied output folder"]
+    fn native_decode_replay_fixture() {
+        let path = std::env::var("MEETILY_COHERE_REPLAY_AUDIO").expect("audio fixture path");
+        let output = std::path::PathBuf::from(std::env::var("MEETILY_COHERE_REPLAY_OUTPUT").expect("private output directory"));
+        std::fs::create_dir_all(&output).unwrap();
+        let decoded = crate::audio::decoder::decode_audio_file(std::path::Path::new(&path)).unwrap();
+        let pcm = decoded.to_whisper_format();
+        let bytes: Vec<u8> = pcm.iter().flat_map(|v| v.to_le_bytes()).collect();
+        std::fs::write(output.join("native.f32"), bytes).unwrap();
+        let segments = crate::audio::vad::get_speech_chunks_with_limit_and_progress(&pcm, 2000, 0.50, 0.35, Some(25000), |_, _| true).unwrap();
+        let mut report = Vec::new();
+        for (i, segment) in segments.iter().enumerate() {
+            let start = (segment.start_timestamp_ms * 16.0).round() as usize;
+            let end = start + segment.samples.len();
+            let contiguous = pcm.get(start..end).is_some_and(|v| v == segment.samples.as_slice());
+            report.push(serde_json::json!({"index":i,"start":segment.start_timestamp_ms/1000.0,"end":segment.end_timestamp_ms/1000.0,"samples":segment.samples.len(),"contiguous":contiguous}));
+            std::fs::write(output.join(format!("segment-{i}.f32")), segment.samples.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>()).unwrap();
+        }
+        std::fs::write(output.join("native-segments.json"), serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+        println!("Native replay: {:.3}s decoded, {:.3}s resampled, {} segments; {} exact timeline matches",decoded.duration_seconds,pcm.len() as f64/16000.0,segments.len(),report.iter().filter(|r|r["contiguous"]==true).count());
+    }
     #[test]
     fn unsupported_language_and_translation_are_rejected_before_capture() {
         assert!(validate_language(None).is_ok());

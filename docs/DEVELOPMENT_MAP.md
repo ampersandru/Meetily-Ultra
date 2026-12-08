@@ -3,6 +3,9 @@
 Experimental Cohere Transcribe 2 / Nano integration, quantized model management,
 live/batch interfaces, helper ownership and qualification are documented in
 [COHERE_TRANSCRIPTION.md](COHERE_TRANSCRIPTION.md). Read it before changing that engine.
+That note also owns the selectable engine/download UI, exact configured-versus-loaded
+Local AI status, content-free inference audit, batch-only 25-second VAD windows,
+and preservation of existing same-meeting speaker boundaries during retranscription.
 
 This is an orientation map for contributors and coding agents, not a substitute
 for reading the owning code. The map describes this branch's implementation;

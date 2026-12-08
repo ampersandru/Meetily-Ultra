@@ -25,34 +25,48 @@ const { CohereModelManager } = await import('../src/components/CohereModelManage
 let root: ReactTestRenderer;
 afterEach(async () => { await act(async () => root?.unmount()); calls.length = 0; runtime = true; downloaded = false; status = null; });
 
-test('download selected quantization without activating either transcription default', async () => {
+test('engine card selects Cohere and hides model options until active', async () => {
   const select = mock(async () => true);
   await act(async () => { root = create(<CohereModelManager mode="live" onSelect={select} />); });
+  expect(root.root.findAllByType('select')).toHaveLength(0);
+  await act(async () => root.root.findByProps({ 'aria-label': 'Cohere Transcribe 2 for live' }).props.onClick());
+  expect(select).toHaveBeenCalledWith('cohere-nano-Q8_0');
+  await act(async () => root.update(<CohereModelManager mode="live" active selectedModel="cohere-nano-Q8_0" onSelect={select} />));
+  expect(root.root.findByProps({ 'aria-pressed': true })).toBeDefined();
   await act(async () => root.root.findByProps({ 'aria-label': 'nano quantization for live' }).props.onChange({ target: { value: 'Q5_K_M' } }));
+  expect(select).toHaveBeenLastCalledWith('cohere-nano-Q5_K_M');
+  expect(root.root.findAllByType('button').some(b => String(b.props.children).includes('Use for'))).toBe(false);
+});
+
+test('download manager downloads quantization without changing defaults', async () => {
+  const select = mock(async () => true);
+  await act(async () => { root = create(<CohereModelManager mode="downloads" onSelect={select} />); });
+  await act(async () => root.root.findByProps({ 'aria-label': 'nano quantization for downloads' }).props.onChange({ target: { value: 'Q5_K_M' } }));
   await act(async () => root.root.findAllByType('button')[0].props.onClick());
   expect(calls).toContainEqual(['cohere_download_model', { name: 'cohere-nano-Q5_K_M' }]);
   expect(select).not.toHaveBeenCalled();
-  await act(async () => root.root.findByProps({ 'aria-label': 'Use Cohere Nano · Q5_K_M for live' }).props.onClick());
-  expect(select).toHaveBeenCalledWith('cohere-nano-Q5_K_M');
 });
-test('post-call chooses full independently and missing runtime prevents selection', async () => {
+
+test('post-call family selects exact model independently and missing runtime prevents activation', async () => {
   downloaded = true; const select = mock(async () => true);
-  await act(async () => { root = create(<CohereModelManager mode="post-call" onSelect={select} />); });
-  await act(async () => root.root.findByProps({ 'aria-label': 'Use Cohere Transcribe 2 · Q8_0 for post-call' }).props.onClick());
+  await act(async () => { root = create(<CohereModelManager active mode="post-call" onSelect={select} />); });
+  await act(async () => root.root.findByProps({ 'aria-label': 'full model for post-call' }).props.onChange());
   expect(select).toHaveBeenCalledWith('cohere-full-Q8_0');
-  await act(async () => root.unmount()); runtime = false;
-  await act(async () => { root = create(<CohereModelManager mode="post-call" onSelect={select} />); });
-  expect(root.root.findAllByType('button').every(b => b.props.disabled)).toBe(true);
+  await act(async () => root.unmount()); runtime = false; select.mockClear();
+  await act(async () => { root = create(<CohereModelManager active mode="post-call" onSelect={select} />); });
+  await act(async () => root.root.findByProps({ 'aria-label': 'Cohere Transcribe 2 for post-call' }).props.onClick());
+  expect(select).not.toHaveBeenCalled();
   expect(root.root.findByProps({ role: 'alert' })).toBeDefined();
 });
-test('native transfer snapshot survives navigation and completion refreshes model choices', async () => {
+
+test('native transfer snapshot survives navigation and completion refreshes choices', async () => {
   status = { model: 'cohere-nano-Q8_0', percent: 80, phase: 'downloading' };
-  await act(async () => { root = create(<CohereModelManager mode="live" onSelect={async () => true} />); });
+  await act(async () => { root = create(<CohereModelManager mode="downloads" activeOnly />); });
   expect(root.root.findByProps({ role: 'status' })).toBeDefined();
   expect(root.root.findAllByType('button').every(b => b.props.disabled)).toBe(true);
   downloaded = true;
   await act(async () => receive({ payload: { ...status, percent: 100, phase: 'ready' } }));
-  expect(root.root.findByProps({ 'aria-label': 'Use Cohere Nano · Q8_0 for live' })).toBeDefined();
+  expect(root.toJSON()).toBe(null);
   expect(cohereBusy({ ...status, phase: 'verifying' })).toBe(true);
   expect(cohereBusy({ ...status, phase: 'error' })).toBe(false);
   expect(cohereLabel({ family: 'full', quant: 'Q8_0' })).toBe('Cohere Transcribe 2 · Q8_0');

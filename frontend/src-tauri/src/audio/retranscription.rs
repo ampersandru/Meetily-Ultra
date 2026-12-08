@@ -2,7 +2,7 @@ use crate::audio::transcription::provider::TranscriptionProvider;
 // Retranscription module - allows re-processing stored audio with different settings
 
 use crate::audio::decoder::decode_audio_file;
-use crate::audio::vad::get_speech_chunks_with_thresholds_and_progress;
+use crate::audio::vad::get_speech_chunks_with_limit_and_progress;
 use super::common::{create_transcript_segments_with_words, split_segment_at_silence, write_transcripts_json};
 use super::constants::AUDIO_EXTENSIONS;
 use crate::config::{DEFAULT_WHISPER_MODEL, DEFAULT_PARAKEET_MODEL};
@@ -246,6 +246,31 @@ fn is_manual_speaker_label(label: &str) -> bool {
     !is_generated
 }
 
+/// Source provenance wins over a previous combined label: system ASR cannot
+/// inherit the microphone's `You` identity. Unknown/source-only labels add no evidence.
+fn retain_remote_label(label: &str) -> Option<String> {
+    let parts: Vec<_> = label.split(" + ").map(str::trim)
+        .filter(|p| !p.is_empty() && !["you", "guest", "unknown"].iter().any(|v| p.eq_ignore_ascii_case(v)))
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" + "))
+}
+fn split_at_prior_speakers(segment: &crate::audio::vad::SpeechSegment, seconds: &[f64]) -> Vec<crate::audio::vad::SpeechSegment> {
+    let mut cuts: Vec<usize> = seconds.iter().filter(|s| s.is_finite()).filter_map(|s| {
+        let offset = ((*s * 1000.0 - segment.start_timestamp_ms) * 16.0).round();
+        (offset >= 1600.0 && offset <= segment.samples.len() as f64 - 1600.0).then_some(offset as usize)
+    }).collect();
+    cuts.sort_unstable(); cuts.dedup(); cuts.push(segment.samples.len());
+    let mut previous = 0;
+    cuts.into_iter().filter_map(|end| {
+        if end <= previous { return None; }
+        let start = previous; previous = end;
+        Some(crate::audio::vad::SpeechSegment { samples: segment.samples[start..end].to_vec(),
+            start_timestamp_ms: segment.start_timestamp_ms + start as f64 / 16.0,
+            end_timestamp_ms: segment.start_timestamp_ms + end as f64 / 16.0,
+            confidence: segment.confidence })
+    }).collect()
+}
+
 fn create_source_labeled_segments(
     transcripts: &[(String, f64, f64, Option<Vec<crate::database::models::WordTiming>>)],
     speaker_hints: &[Option<&str>],
@@ -281,6 +306,24 @@ async fn run_retranscription<R: Runtime>(
         "Starting retranscription for meeting {} with language {:?}, model {:?}, provider {:?}",
         meeting_id, language, model, provider
     );
+
+    let app_state = app.try_state::<AppState>().ok_or_else(|| anyhow!("App state not available"))?;
+    let pool = app_state.db_manager.pool();
+    // Same-meeting labels are existing assignments, not identities inferred from
+    // the new ASR model. Keep their boundaries before making longer ASR windows.
+    let existing_transcripts: Vec<(Option<f64>, Option<f64>, Option<String>)> = sqlx::query_as(
+        "SELECT audio_start_time, audio_end_time, speaker FROM transcripts WHERE meeting_id = ? ORDER BY audio_start_time ASC")
+        .bind(&meeting_id).fetch_all(pool).await?;
+    let mut prior_boundaries = Vec::new();
+    let mut previous_label: Option<String> = None;
+    for (start, _, label) in &existing_transcripts {
+        if let Some(label) = label.as_deref().and_then(retain_remote_label) {
+            if previous_label.as_ref().is_some_and(|previous| previous != &label) {
+                if let Some(start) = start { prior_boundaries.push(*start); }
+            }
+            previous_label = Some(label);
+        }
+    }
 
     let source_count = sources.len();
     let mut duration_seconds = 0.0f64;
@@ -336,11 +379,12 @@ async fn run_retranscription<R: Runtime>(
         let vad_progress_span = source_progress_span / 2.0;
 
         let mut source_segments = tokio::task::spawn_blocking(move || {
-            get_speech_chunks_with_thresholds_and_progress(
+            get_speech_chunks_with_limit_and_progress(
                 &audio_samples,
                 VAD_REDEMPTION_TIME_MS,
                 positive_threshold,
                 negative_threshold,
+                if use_cohere { Some(25_000) } else { None },
                 |vad_progress, segments_found| {
                     emit_progress(
                         &app_for_vad,
@@ -434,6 +478,10 @@ async fn run_retranscription<R: Runtime>(
     const MAX_SEGMENT_SAMPLES: usize = 25 * 16000; // 25 seconds at 16kHz
 
     let mut processable_segments: Vec<(crate::audio::vad::SpeechSegment, Option<&'static str>)> = Vec::new();
+    let speech_segments: Vec<_> = speech_segments.into_iter().flat_map(|(segment, hint)| {
+        let cuts = if hint == Some("You") { &[][..] } else { &prior_boundaries[..] };
+        split_at_prior_speakers(&segment, cuts).into_iter().map(move |part| (part, hint))
+    }).collect();
     for (segment, speaker_hint) in &speech_segments {
         if segment.samples.len() > MAX_SEGMENT_SAMPLES {
             debug!(
@@ -643,20 +691,13 @@ async fn run_retranscription<R: Runtime>(
     let recording_started_at = crate::api::recording_started_at_from_folder(&meeting_folder_path)
         .unwrap_or(stored_recording_start.0);
 
-    // Load existing transcripts before deleting them to preserve any manually assigned speaker names
-    let existing_transcripts: Vec<(Option<f64>, Option<f64>, Option<String>)> = sqlx::query_as(
-        "SELECT audio_start_time, audio_end_time, speaker FROM transcripts WHERE meeting_id = ? ORDER BY audio_start_time ASC",
-    )
-    .bind(&meeting_id)
-    .fetch_all(pool)
-    .await
-    .unwrap_or_default();
+    // Retain existing labels after ASR, including anonymous diarization labels.
 
     let manual_ranges: Vec<(f64, f64, String)> = existing_transcripts
         .into_iter()
         .filter_map(|(s_opt, e_opt, spk_opt)| {
-            let spk = spk_opt?;
-            if is_manual_speaker_label(&spk) {
+            let spk = retain_remote_label(&spk_opt?)?;
+            if !spk.is_empty() {
                 let s = s_opt?;
                 let e = e_opt?;
                 if e > s {
@@ -1189,6 +1230,19 @@ mod tests {
     use super::*;
     use crate::audio::common::create_transcript_segments;
 
+    #[test]
+    fn retranscription_keeps_remote_labels_and_splits_audio_at_existing_turns() {
+        assert_eq!(retain_remote_label("You + Speaker 3"), Some("Speaker 3".into()));
+        assert_eq!(retain_remote_label("Host + Speaker 2"), Some("Host + Speaker 2".into()));
+        assert_eq!(retain_remote_label("You"), None);
+        assert_eq!(retain_remote_label("Guest"), None);
+        let segment = crate::audio::vad::SpeechSegment { samples: (0..48000).map(|x| x as f32).collect(), start_timestamp_ms: 5000.0, end_timestamp_ms: 8000.0, confidence: 0.9 };
+        let parts = split_at_prior_speakers(&segment, &[6.0, 6.0, 7.0, f64::NAN, 20.0]);
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts.iter().flat_map(|p| p.samples.clone()).collect::<Vec<_>>(), segment.samples);
+        assert_eq!(parts[1].start_timestamp_ms, 6000.0);
+        assert_eq!(parts[2].end_timestamp_ms, 8000.0);
+    }
     #[test]
     fn retranscription_repairs_duration_and_preserves_metadata() {
         let dir = tempfile::tempdir().unwrap();

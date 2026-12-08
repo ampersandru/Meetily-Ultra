@@ -374,11 +374,11 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                         )}
                     </div>
                     <div className={isSavingLive ? 'pointer-events-none opacity-70' : ''} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
-                        <ParakeetModelManager
+                        {uiProvider === 'parakeet' && <ParakeetModelManager
                             selectedModel={uiProvider === 'parakeet' ? transcriptModelConfig.model : undefined}
                             onModelSelect={handleParakeetModelSelect}
                             autoSave={false}
-                        />
+                        />}
                     </div>
                 </div>
 
@@ -445,7 +445,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                     )}
                 </div>
 
-                <CohereModelManager mode="live" selectedModel={uiProvider === 'cohere' ? transcriptModelConfig.model : undefined}
+                <CohereModelManager active={uiProvider === 'cohere'} mode="live" selectedModel={uiProvider === 'cohere' ? transcriptModelConfig.model : undefined}
                     onSelect={name => saveLiveConfig('cohere', name)} onModelsChanged={refreshInstalledModels} disabled={isSavingLive} />
 
                 {/* Faster Transcription Toggle */}
@@ -620,7 +620,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                     ) : null}
                 </div>
 
-                <CohereModelManager mode="post-call" selectedModel={effectivePostCallProvider === 'cohere' ? effectivePostCallModel : undefined}
+                <CohereModelManager active={effectivePostCallProvider === 'cohere'} mode="post-call" selectedModel={effectivePostCallProvider === 'cohere' ? effectivePostCallModel : undefined}
                     onSelect={name => savePostCallConfig({ provider: 'cohere', model: name })} onModelsChanged={refreshInstalledModels} disabled={isSavingPostCall || isLoadingPostCall} />
 
                 <details

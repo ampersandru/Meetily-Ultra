@@ -8,8 +8,11 @@ Q4_K_M, Q5_K_M, Q6_K, Q8_0, F16 and BF16. Q8_0 is the initial UI choice because
 upstream recommends it for word timing. This does not change an existing live
 or post-call default. Downloads alone never activate a model.
 
-Transcription Settings shows the two families and quantization selectors in both
-live and post-call sections. Each section saves its own existing configuration.
+Transcription Settings uses a selectable Cohere engine card in both live and
+post-call sections. Nano/full and quantization controls appear only when that
+engine is selected; the exact family/quant is the saved selection. Optional model
+downloads also exposes both families and quantizations, without activating them.
+Selected models cannot be uninstalled until live/post-call selections change. Each section saves its own existing configuration.
 Shared discovery in `useTranscriptionModels.ts` exposes installed Cohere models
 in the retranscription and audio/YouTube import selectors. Imports without an
 explicit model override resolve the saved Cohere choice. A missing chosen
@@ -41,7 +44,13 @@ VAD chunks. The Record button preflights Cohere explicitly rather than entering
 the legacy non-Parakeet Whisper path. Native startup rejects unsupported language
 hints before capture; language selectors offer the fourteen languages and auto.
 Post-call and import use the same provider for existing silence-split
-segments (25-second target). Helper words have chunk-relative **milliseconds**;
+segments (25-second target). Cohere batch VAD uses a 25-second cap rather
+than inheriting the six-second live cap. Retranscription splits those windows at
+existing same-meeting remote-speaker changes and retains anonymous labels as well
+as names by temporal overlap. Microphone provenance remains `You`. These are
+existing meeting assignments, never identity inferred from an ASR model number.
+A transcript already overwritten with `Guest` requires a separate speaker pass;
+ASR cannot recover lost labels by itself. Helper words have chunk-relative **milliseconds**;
 the live/batch adapter adds recording-relative start seconds converted to ms
 exactly once. Invalid word intervals fail instead of silently fabricating times.
 ASR never changes source/speaker identity; diarization and voice profiles retain
@@ -66,6 +75,22 @@ verified complete file is renamed into `models/cohere/`. Failure removes the
 partial and leaves the selected defaults alone. Native status/events survive
 Settings navigation; the component subscribes before reading the status snapshot.
 The app must remain open. No weights, recordings or diagnostic output are tracked.
+
+## Runtime visibility and diagnostics
+
+Local AI reads native saved live/effective post-call selections and compares the
+exact model ID with the loaded engine. Cohere has an independent status snapshot,
+so reading its status does not wait for inference. Its backend is unknown until a
+helper response reports it; a CUDA-enabled Whisper build is not evidence of a
+Cohere CUDA inference. Loading Cohere frees the other STT engines under the
+existing lifecycle lease. Session destruction clears loaded state and retains
+last-inference information.
+
+`data/cohere-inference.jsonl` records model ID, observed backend, audio duration,
+elapsed time, timestamp and success only. It contains no speech/audio or raw
+helper errors and resets after two MiB; file writes are best effort. Writes run off the capture/async worker.
+Historical builds had no durable ordinary ASR log, so saved preferences alone
+cannot establish which model produced an old transcript.
 
 ## Build and packaging
 
@@ -104,11 +129,11 @@ SHA-256-verified SM120 helper and uses zlib for faster local test packaging.
 - Reproduce opt-in model inference with `frontend/scripts/test-cohere-helper.py`
   using `--helper`, `--model`, `--wav`, optional `--expect`, and `--backend cpu|cuda`. Use nonprivate
   16 kHz mono PCM16 audio up to 30 seconds. No audio fixture runs by default.
-- The Windows native suite passed 426 tests (13 opt-in tests ignored).
+- The Windows CUDA native suite passed 428 tests (14 opt-in tests ignored).
   Native synthetic tests cover catalog identity/quant coverage and timestamp
   validation/offsets. Frontend tests cover quantized download/selection, missing
   runtime, native progress restoration, independent post-call dispatch, and
-  missing-Cohere no-fallback behavior. All 47 isolated frontend files passed.
+  missing-Cohere no-fallback behavior. All 49 isolated frontend files passed (48 in the full isolated runner, plus the two new Local AI tests in their own process).
 - Other quantizations are cataloged, not accuracy-qualified locally. Physical
   live capture with Cohere, sustained concurrent diarization, Mac inference and
   installer upgrade qualification remain separate checks. CPU smoke totals are
@@ -117,3 +142,13 @@ SHA-256-verified SM120 helper and uses zlib for faster local test packaging.
 
 Model sources: https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf
 and https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf.
+
+December follow-up qualification: installed Q8 weights/helper matched the pinned
+checksums. A private five-minute recording was read without changing its database;
+native decode/VAD replay checked all 13 resulting windows against their exact positions in the 332-second PCM timeline. Direct GPU replays
+of both models recovered a phrase absent from the saved export, but some repeated
+song-title words remained inaccurate, particularly with Nano. This is diagnostic
+coverage, not a WER result or a guarantee that Cohere outperforms Whisper. Private
+fixtures/output are excluded from Git. Public synthetic regressions cover scoped
+batch caps, cancellation, speaker-boundary splitting, and exact sample retention;
+frontend tests cover engine-card selection, downloads and truthful runtime status.

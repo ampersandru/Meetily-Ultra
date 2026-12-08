@@ -644,17 +644,25 @@ pub fn get_speech_chunks_with_thresholds_and_progress<F>(
     redemption_time_ms: u32,
     positive_speech_threshold: f32,
     negative_speech_threshold: f32,
-    mut progress_callback: F,
+    progress_callback: F,
 ) -> Result<Vec<SpeechSegment>>
 where
     F: FnMut(u32, usize) -> bool,
 {
-    let mut processor = ContinuousVadProcessor::new_with_thresholds(
-        16000,
-        redemption_time_ms,
-        positive_speech_threshold,
-        negative_speech_threshold,
-    )?;
+    get_speech_chunks_with_limit_and_progress(samples_mono_16k, redemption_time_ms,
+        positive_speech_threshold, negative_speech_threshold, None, progress_callback)
+}
+
+/// Batch engines may need more acoustic context than the bounded live windows.
+/// This cap is scoped to this processor; capture keeps its existing limits.
+pub fn get_speech_chunks_with_limit_and_progress<F>(
+    samples_mono_16k: &[f32], redemption_time_ms: u32,
+    positive_speech_threshold: f32, negative_speech_threshold: f32,
+    max_speech_ms: Option<u32>, mut progress_callback: F,
+) -> Result<Vec<SpeechSegment>> where F: FnMut(u32, usize) -> bool {
+    let mut processor = ContinuousVadProcessor::new_with_thresholds(16000, redemption_time_ms,
+        positive_speech_threshold, negative_speech_threshold)?;
+    if let Some(limit) = max_speech_ms { processor.set_max_speech_duration_ms(limit); }
 
     let total_samples = samples_mono_16k.len();
 
@@ -729,6 +737,21 @@ where
 mod tests {
     use super::*;
 
+    #[test]
+    fn batch_context_cap_is_scoped_and_preserves_timeline_samples() {
+        let audio = generate_test_audio_with_speech(10.0, 16000);
+        let short = get_speech_chunks_with_limit_and_progress(&audio, 2000, 0.20, 0.10, Some(3500), |_,_| true).unwrap();
+        let long = get_speech_chunks_with_limit_and_progress(&audio, 2000, 0.20, 0.10, Some(25000), |_,_| true).unwrap();
+        assert!(!long.is_empty());
+        assert!(long.len() < short.len());
+        for segment in &long {
+            assert!(segment.samples.len() <= 26 * 16000);
+            let start = (segment.start_timestamp_ms * 16.0).round() as usize;
+            assert_eq!(audio.get(start..start + segment.samples.len()), Some(segment.samples.as_slice()));
+        }
+        let cancelled = get_speech_chunks_with_limit_and_progress(&vec![0.0; 70 * 16000], 2000, 0.5, 0.35, Some(25000), |_,_| false);
+        assert!(cancelled.is_err());
+    }
     #[test]
     fn live_nemotron_observer_receives_resampled_silence_on_the_vad_clock() {
         let mut vad = ContinuousVadProcessor::new(48000, 400).unwrap();

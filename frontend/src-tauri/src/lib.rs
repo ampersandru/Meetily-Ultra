@@ -706,6 +706,7 @@ pub fn run() {
             whisper_engine::commands::whisper_init,
             cohere::cohere_get_available_models,
             cohere::cohere_download_model,
+            cohere::cohere_remove_model,
             cohere::cohere_download_status,
             cohere::cohere_runtime_ready,
             cohere::cohere_prepare_model,
