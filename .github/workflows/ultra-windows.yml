@@ -1,6 +1,11 @@
 name: Build verified Ultra Windows installer
 on:
   workflow_dispatch:
+    inputs:
+      cuda:
+        description: 'Build CUDA GPU installer (-Cuda)'
+        type: boolean
+        default: true
 permissions:
   contents: read
 concurrency:
@@ -34,12 +39,23 @@ jobs:
           cache-on-failure: true
       - run: pnpm install --frozen-lockfile
         working-directory: frontend
-      - name: Build and verify CPU installer and native tests
+      - name: Install CUDA Toolkit
+        if: ${{ inputs.cuda != false }}
+        uses: Jimver/cuda-toolkit@v0.2.23
+        with:
+          cuda: '13.3.0'
+          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev"]'
+      - name: Build and verify Windows installer and native tests
         shell: pwsh
-        run: ./frontend/scripts/build-ultra-windows.ps1
+        run: |
+          if ("${{ inputs.cuda }}" -eq "false") {
+            ./frontend/scripts/build-ultra-windows.ps1
+          } else {
+            ./frontend/scripts/build-ultra-windows.ps1 -Cuda
+          }
       - uses: actions/upload-artifact@v4
         with:
-          name: ultra-windows
+          name: ultra-windows-cuda-beta
           path: dist-ultra/*
           if-no-files-found: error
           retention-days: 14
