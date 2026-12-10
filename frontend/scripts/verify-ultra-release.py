@@ -22,7 +22,7 @@ if PLATFORM == 'windows':
     require(pathlib.Path(seven).is_file(), '7-Zip is required for installer verification')
     run(seven,'t',str(installer))
     with tempfile.TemporaryDirectory(prefix='ultra-payload-') as folder:
-        run(seven,'x',str(installer),'-o'+folder,'-y','meetily-ultra.exe','ffmpeg.exe','llama-helper.exe','runtime-deps/*','binaries/onnxruntime/*')
+        run(seven,'x',str(installer),'-o'+folder,'-y','meetily-ultra.exe','ffmpeg.exe','llama-helper.exe','runtime-deps/*','binaries/onnxruntime/*','cohere-helper/*')
         stage = pathlib.Path(folder)
         packaged = (stage/'meetily-ultra.exe').read_bytes().replace(b'__TAURI_BUNDLE_TYPE_VAR_NSS',b'__TAURI_BUNDLE_TYPE_VAR_UNK')
         require(packaged == (PROFILE/'meetily-ultra.exe').read_bytes(), 'Wrong packaged application')
@@ -45,6 +45,9 @@ if PLATFORM == 'windows':
                 require((stage/'runtime-deps'/name).read_bytes()==(ROOT/'frontend/src-tauri/runtime-deps'/name).read_bytes(), 'Wrong CUDA runtime '+name)
             os.environ['PATH']=str(stage/'runtime-deps')+os.pathsep+os.environ['PATH']
         smoke(stage)
+        helper=stage/'cohere-helper/cohere-helper.exe'
+        require(helper.read_bytes()==(ROOT/'frontend/src-tauri/cohere-helper/cohere-helper.exe').read_bytes(), 'Wrong Cohere helper')
+        require(b'protocol 1' in run(str(helper),'--version'), 'Cohere helper smoke failed')
     suffix='-cuda' if VARIANT=='cuda' else ''
     output=DIST/f'Meetily-Ultra_{VERSION}_windows-x64{suffix}-setup.exe'
     shutil.copy2(installer,output)
@@ -73,6 +76,10 @@ else:
     for rel in ['templates/standard_meeting.json','resources/diarization/segmentation-3.0-fp16.onnx','resources/diarization/wespeaker-resnet34-LM.onnx','resources/diarization/xvec_transform.npz','icon.icns']:
         require((app/'Contents/Resources'/rel).exists(),'Missing bundled resource '+rel)
     run('codesign','--verify','--deep','--strict',str(app))
+    helper=app/'Contents/Resources/cohere-helper/cohere-helper'
+    require(helper.is_file(), 'Missing Cohere helper')
+    require(architecture in run('lipo','-archs',str(helper)).decode(), 'Wrong Cohere helper architecture')
+    require(b'protocol 1' in run(str(helper),'--version'), 'Cohere helper smoke failed')
     smoke(app/'Contents/MacOS')
     installer=next((PROFILE/'bundle/dmg').glob('*.dmg'))
     run('hdiutil','verify',str(installer))

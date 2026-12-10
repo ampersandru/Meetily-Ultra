@@ -1,3 +1,4 @@
+import { CohereModelManager } from './CohereModelManager';
 import { TranscriptLineLimitSetting } from '@/components/TranscriptLineLimitSetting';
 import { FeatureSettingsSwitch } from '@/components/FeatureSettingsSwitch';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -19,7 +20,7 @@ import { isVisibleParakeetModel } from '@/lib/parakeet';
 import { useLabs } from '@/hooks/useLabs';
 
 export interface TranscriptModelProps {
-    provider: 'localWhisper' | 'parakeet' | 'deepgram' | 'elevenLabs' | 'groq' | 'openai';
+    provider: 'localWhisper' | 'parakeet' | 'cohere' | 'deepgram' | 'elevenLabs' | 'groq' | 'openai';
     model: string;
     apiKey?: string | null;
 }
@@ -36,12 +37,12 @@ interface VocabularyConfig {
 }
 
 interface PostCallTranscriptConfig {
-    provider: 'live' | 'whisper' | 'parakeet';
+    provider: 'live' | 'whisper' | 'parakeet' | 'cohere';
     model: string;
 }
 
 interface InstalledModel {
-    provider: 'whisper' | 'parakeet';
+    provider: 'whisper' | 'parakeet' | 'cohere';
     name: string;
 }
 
@@ -175,7 +176,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
             });
     }, []);
 
-    const saveLiveConfig = async (provider: 'localWhisper' | 'parakeet', model: string): Promise<boolean> => {
+    const saveLiveConfig = async (provider: 'localWhisper' | 'parakeet' | 'cohere', model: string): Promise<boolean> => {
         if (liveSaveInFlightRef.current) return false;
         liveSaveInFlightRef.current = true;
         setIsSavingLive(true);
@@ -294,7 +295,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
             : undefined)
         || installedWhisperModels[0];
     const effectivePostCallProvider = postCallConfig.provider === 'live'
-        ? (uiProvider === 'localWhisper' ? 'whisper' : 'parakeet')
+        ? (uiProvider === 'localWhisper' ? 'whisper' : uiProvider)
         : postCallConfig.provider;
     const effectivePostCallModel = postCallConfig.provider === 'live'
         ? transcriptModelConfig.model
@@ -373,11 +374,11 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                         )}
                     </div>
                     <div className={isSavingLive ? 'pointer-events-none opacity-70' : ''} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
-                        <ParakeetModelManager
+                        {uiProvider === 'parakeet' && <ParakeetModelManager
                             selectedModel={uiProvider === 'parakeet' ? transcriptModelConfig.model : undefined}
                             onModelSelect={handleParakeetModelSelect}
                             autoSave={false}
-                        />
+                        />}
                     </div>
                 </div>
 
@@ -443,6 +444,9 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                         </Button>
                     )}
                 </div>
+
+                <CohereModelManager active={uiProvider === 'cohere'} mode="live" selectedModel={uiProvider === 'cohere' ? transcriptModelConfig.model : undefined}
+                    onSelect={name => saveLiveConfig('cohere', name)} onModelsChanged={refreshInstalledModels} disabled={isSavingLive} />
 
                 {/* Faster Transcription Toggle */}
                 <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--af-border-strong)] bg-[var(--af-panel)] p-4">
@@ -612,9 +616,12 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                     ) : postCallSaved ? (
                         <span className="inline-flex items-center gap-1 text-af-success"><Check className="h-3.5 w-3.5" /> Post-call default saved</span>
                     ) : postCallConfig.provider === 'live' ? (
-                        <span className="text-[var(--af-text-3)]">This currently follows your live model. Choosing either card makes post-call selection independent.</span>
+                        <span className="text-[var(--af-text-3)]">This currently follows your live model. Choosing a model makes post-call selection independent.</span>
                     ) : null}
                 </div>
+
+                <CohereModelManager active={effectivePostCallProvider === 'cohere'} mode="post-call" selectedModel={effectivePostCallProvider === 'cohere' ? effectivePostCallModel : undefined}
+                    onSelect={name => savePostCallConfig({ provider: 'cohere', model: name })} onModelsChanged={refreshInstalledModels} disabled={isSavingPostCall || isLoadingPostCall} />
 
                 <details
                     open={whisperManagerOpen}
@@ -643,7 +650,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                             <Label htmlFor="transcription-vocabulary" className="text-sm font-medium">Global vocabulary hints</Label>
                         </div>
                         <p className="mt-1 text-xs text-muted-foreground">
-                            Help Parakeet or Whisper recognize names, companies, products, acronyms, and technical terms. Parakeet uses contextual phrase boosting; Whisper uses up to 224 prompt tokens.
+                            Cohere does not use these hints. Help Parakeet or Whisper recognize names, companies, products, acronyms, and technical terms. Parakeet uses contextual phrase boosting; Whisper uses up to 224 prompt tokens.
                         </p>
                     </div>
                 </div>

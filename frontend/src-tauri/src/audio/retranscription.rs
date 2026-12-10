@@ -1,7 +1,8 @@
+use crate::audio::transcription::provider::TranscriptionProvider;
 // Retranscription module - allows re-processing stored audio with different settings
 
 use crate::audio::decoder::decode_audio_file;
-use crate::audio::vad::get_speech_chunks_with_thresholds_and_progress;
+use crate::audio::vad::get_speech_chunks_with_limit_and_progress;
 use super::common::{create_transcript_segments_with_words, split_segment_at_silence, write_transcripts_json};
 use super::constants::AUDIO_EXTENSIONS;
 use crate::config::{DEFAULT_WHISPER_MODEL, DEFAULT_PARAKEET_MODEL};
@@ -245,6 +246,31 @@ fn is_manual_speaker_label(label: &str) -> bool {
     !is_generated
 }
 
+/// Source provenance wins over a previous combined label: system ASR cannot
+/// inherit the microphone's `You` identity. Unknown/source-only labels add no evidence.
+fn retain_remote_label(label: &str) -> Option<String> {
+    let parts: Vec<_> = label.split(" + ").map(str::trim)
+        .filter(|p| !p.is_empty() && !["you", "guest", "unknown"].iter().any(|v| p.eq_ignore_ascii_case(v)))
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" + "))
+}
+fn split_at_prior_speakers(segment: &crate::audio::vad::SpeechSegment, seconds: &[f64]) -> Vec<crate::audio::vad::SpeechSegment> {
+    let mut cuts: Vec<usize> = seconds.iter().filter(|s| s.is_finite()).filter_map(|s| {
+        let offset = ((*s * 1000.0 - segment.start_timestamp_ms) * 16.0).round();
+        (offset >= 1600.0 && offset <= segment.samples.len() as f64 - 1600.0).then_some(offset as usize)
+    }).collect();
+    cuts.sort_unstable(); cuts.dedup(); cuts.push(segment.samples.len());
+    let mut previous = 0;
+    cuts.into_iter().filter_map(|end| {
+        if end <= previous { return None; }
+        let start = previous; previous = end;
+        Some(crate::audio::vad::SpeechSegment { samples: segment.samples[start..end].to_vec(),
+            start_timestamp_ms: segment.start_timestamp_ms + start as f64 / 16.0,
+            end_timestamp_ms: segment.start_timestamp_ms + end as f64 / 16.0,
+            confidence: segment.confidence })
+    }).collect()
+}
+
 fn create_source_labeled_segments(
     transcripts: &[(String, f64, f64, Option<Vec<crate::database::models::WordTiming>>)],
     speaker_hints: &[Option<&str>],
@@ -274,11 +300,38 @@ async fn run_retranscription<R: Runtime>(
 
     // Determine which provider to use (default to whisper)
     let use_parakeet = provider.as_deref() == Some("parakeet");
+    let use_cohere = provider.as_deref() == Some("cohere");
+    let cohere_labs = crate::cohere::labs::snapshot();
+    let cohere_window_ms = cohere_labs.window_ms();
+    let cohere_short_context = use_cohere && cohere_labs.short_context;
+    let cohere_words = cohere_labs.capture_words();
+    if cohere_labs.align_whisper && !use_cohere && !use_parakeet {
+        crate::cohere::labs::validate_alignment(&cohere_labs).map_err(anyhow::Error::msg)?;
+        crate::cohere::validate_language(language.as_deref()).map_err(anyhow::Error::msg)?;
+    }
 
     info!(
         "Starting retranscription for meeting {} with language {:?}, model {:?}, provider {:?}",
         meeting_id, language, model, provider
     );
+
+    let app_state = app.try_state::<AppState>().ok_or_else(|| anyhow!("App state not available"))?;
+    let pool = app_state.db_manager.pool();
+    // Same-meeting labels are existing assignments, not identities inferred from
+    // the new ASR model. Keep their boundaries before making longer ASR windows.
+    let existing_transcripts: Vec<(Option<f64>, Option<f64>, Option<String>)> = sqlx::query_as(
+        "SELECT audio_start_time, audio_end_time, speaker FROM transcripts WHERE meeting_id = ? ORDER BY audio_start_time ASC")
+        .bind(&meeting_id).fetch_all(pool).await?;
+    let mut prior_boundaries = Vec::new();
+    let mut previous_label: Option<String> = None;
+    for (start, _, label) in &existing_transcripts {
+        if let Some(label) = label.as_deref().and_then(retain_remote_label) {
+            if previous_label.as_ref().is_some_and(|previous| previous != &label) {
+                if let Some(start) = start { prior_boundaries.push(*start); }
+            }
+            previous_label = Some(label);
+        }
+    }
 
     let source_count = sources.len();
     let mut duration_seconds = 0.0f64;
@@ -334,11 +387,12 @@ async fn run_retranscription<R: Runtime>(
         let vad_progress_span = source_progress_span / 2.0;
 
         let mut source_segments = tokio::task::spawn_blocking(move || {
-            get_speech_chunks_with_thresholds_and_progress(
+            let segments = get_speech_chunks_with_limit_and_progress(
                 &audio_samples,
                 VAD_REDEMPTION_TIME_MS,
                 positive_threshold,
                 negative_threshold,
+                if use_cohere { Some(cohere_window_ms) } else { None },
                 |vad_progress, segments_found| {
                     emit_progress(
                         &app_for_vad,
@@ -354,7 +408,10 @@ async fn run_retranscription<R: Runtime>(
                     );
                     !RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst)
                 },
-            )
+            )?;
+            Ok::<_, anyhow::Error>(if cohere_short_context {
+                crate::cohere::labs::merge_short(segments, &audio_samples, cohere_window_ms)
+            } else { segments })
         })
         .await
         .map_err(|e| anyhow!("VAD task panicked: {}", e))?
@@ -410,8 +467,12 @@ async fn run_retranscription<R: Runtime>(
 
     emit_progress(&app, &meeting_id, "transcribing", 25, "Loading transcription engine...");
 
+    let cohere_engine = if use_cohere {
+        Some(crate::cohere::prepare_configured(&app, model.as_deref()).await.map_err(anyhow::Error::msg)?)
+    } else { None };
+
     // Initialize the appropriate engine once (not per-segment)
-    let whisper_engine = if !use_parakeet {
+    let whisper_engine = if !use_parakeet && !use_cohere {
         Some(get_or_init_whisper(&app, model.as_deref()).await?)
     } else {
         None
@@ -425,18 +486,22 @@ async fn run_retranscription<R: Runtime>(
     // Split very long segments at silence boundaries for better transcription quality.
     // Hard cuts at arbitrary sample positions lose words at boundaries. Instead, scan
     // for the lowest-energy window near the target split point and cut there.
-    const MAX_SEGMENT_SAMPLES: usize = 25 * 16000; // 25 seconds at 16kHz
+    let max_segment_samples: usize = if use_cohere { cohere_window_ms as usize * 16 } else { 25 * 16000 }; // 25 seconds at 16kHz
 
     let mut processable_segments: Vec<(crate::audio::vad::SpeechSegment, Option<&'static str>)> = Vec::new();
+    let speech_segments: Vec<_> = speech_segments.into_iter().flat_map(|(segment, hint)| {
+        let cuts = if hint == Some("You") || (use_cohere && cohere_labs.word_speaker_turns) { &[][..] } else { &prior_boundaries[..] };
+        split_at_prior_speakers(&segment, cuts).into_iter().map(move |part| (part, hint))
+    }).collect();
     for (segment, speaker_hint) in &speech_segments {
-        if segment.samples.len() > MAX_SEGMENT_SAMPLES {
+        if segment.samples.len() > max_segment_samples {
             debug!(
                 "Splitting large segment ({:.0}ms, {} samples) at silence boundaries",
                 segment.end_timestamp_ms - segment.start_timestamp_ms,
                 segment.samples.len()
             );
 
-            let sub_segments = split_segment_at_silence(segment, MAX_SEGMENT_SAMPLES);
+            let sub_segments = split_segment_at_silence(segment, max_segment_samples);
             debug!("Split into {} sub-segments", sub_segments.len());
             processable_segments.extend(
                 sub_segments
@@ -455,6 +520,7 @@ async fn run_retranscription<R: Runtime>(
     let mut all_transcripts: Vec<(String, f64, f64, Option<Vec<crate::database::models::WordTiming>>)> = Vec::new(); // (text, start_ms, end_ms, words)
     let mut speaker_hints: Vec<Option<&'static str>> = Vec::new();
     let mut total_confidence = 0.0f32;
+    let mut cohere_pending = std::collections::HashMap::new();
 
     for (i, (segment, speaker_hint)) in processable_segments.iter().enumerate() {
         // Check for cancellation before each segment
@@ -495,7 +561,21 @@ async fn run_retranscription<R: Runtime>(
 
         // Transcribe this segment
         let chunk_start_sec = segment.start_timestamp_ms / 1000.0;
-        let (text, conf, words) = if use_parakeet {
+        let (text, conf, words) = if let Some(engine) = &cohere_engine {
+            if !cohere_pending.contains_key(&i) {
+                cohere_pending.clear();
+                let take = if cohere_labs.small_batches { 2 } else { 1 };
+                let inputs: Vec<_> = processable_segments.iter().enumerate().skip(i).take(take)
+                    .filter(|(_,candidate)| candidate.0.samples.len() >= 1600).collect();
+                let audio = inputs.iter().map(|(_,candidate)| candidate.0.samples.clone()).collect();
+                let results = engine.batch(audio, language.clone(), cohere_words).await
+                    .map_err(|e| anyhow!("Cohere post-call batch failed: {e}"))?;
+                for ((index,_),result) in inputs.into_iter().zip(results) { cohere_pending.insert(index,result); }
+            }
+            let mut result = cohere_pending.remove(&i).ok_or_else(||anyhow!("Missing Cohere result for window {i}"))?;
+            crate::cohere::offset_words(&mut result.words, chunk_start_sec);
+            (result.text, 0.0f32, result.words)
+        } else if use_parakeet {
             let engine = parakeet_engine.as_ref().unwrap();
             if crate::audio::word_timestamps::enabled() {
                 let (text, words) = engine
@@ -545,6 +625,20 @@ async fn run_retranscription<R: Runtime>(
             total_confidence += conf;
         } else {
             debug!("Segment {}/{}: {:.1}s — empty transcription", i + 1, processable_count, segment_duration_sec);
+        }
+    }
+
+    if cohere_labs.align_whisper && !use_cohere && !use_parakeet && !all_transcripts.is_empty() {
+        let aligner = crate::cohere::prepare(&cohere_labs.alignment_model).await.map_err(anyhow::Error::msg)?;
+        let count=all_transcripts.len();
+        for (index, (text, start, end, words)) in all_transcripts.iter_mut().enumerate() {
+            emit_progress(&app,&meeting_id,"transcribing",80+(index*4/count.max(1)) as u32,&format!("Aligning Whisper words with Cohere ({}/{})",index+1,count));
+            if RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst) { return Err(anyhow!("Post-call alignment cancelled")); }
+            let source = processable_segments.iter().find(|candidate| candidate.0.start_timestamp_ms == *start && candidate.0.end_timestamp_ms == *end && candidate.1 == speaker_hints[index])
+                .ok_or_else(||anyhow!("Cannot locate original alignment audio for window {index}"))?;
+            let mut aligned = Some(aligner.align(source.0.samples.clone(), language.clone(), text).await.map_err(anyhow::Error::msg)?);
+            crate::cohere::offset_words(&mut aligned, *start / 1000.0);
+            *words = aligned;
         }
     }
 
@@ -632,20 +726,13 @@ async fn run_retranscription<R: Runtime>(
     let recording_started_at = crate::api::recording_started_at_from_folder(&meeting_folder_path)
         .unwrap_or(stored_recording_start.0);
 
-    // Load existing transcripts before deleting them to preserve any manually assigned speaker names
-    let existing_transcripts: Vec<(Option<f64>, Option<f64>, Option<String>)> = sqlx::query_as(
-        "SELECT audio_start_time, audio_end_time, speaker FROM transcripts WHERE meeting_id = ? ORDER BY audio_start_time ASC",
-    )
-    .bind(&meeting_id)
-    .fetch_all(pool)
-    .await
-    .unwrap_or_default();
+    // Retain existing labels after ASR, including anonymous diarization labels.
 
     let manual_ranges: Vec<(f64, f64, String)> = existing_transcripts
         .into_iter()
         .filter_map(|(s_opt, e_opt, spk_opt)| {
-            let spk = spk_opt?;
-            if is_manual_speaker_label(&spk) {
+            let spk = retain_remote_label(&spk_opt?)?;
+            if !spk.is_empty() {
                 let s = s_opt?;
                 let e = e_opt?;
                 if e > s {
@@ -751,6 +838,7 @@ async fn run_retranscription<R: Runtime>(
         .map_err(|e| anyhow!("Failed to link named speakers: {e}"))?;
     tx.commit().await
         .map_err(|e| anyhow!("Failed to commit transaction: {}", e))?;
+    if let Err(e)=crate::cohere::speaker_turns::remove(&meeting_id).await {warn!("Stale word-speaker cache cleanup failed: {e}");}
     crate::diarization::voice_profiles::auto_save_named_voices(app.clone(), pool.clone(), meeting_id.clone(), None);
 
     info!(
@@ -1178,6 +1266,19 @@ mod tests {
     use super::*;
     use crate::audio::common::create_transcript_segments;
 
+    #[test]
+    fn retranscription_keeps_remote_labels_and_splits_audio_at_existing_turns() {
+        assert_eq!(retain_remote_label("You + Speaker 3"), Some("Speaker 3".into()));
+        assert_eq!(retain_remote_label("Host + Speaker 2"), Some("Host + Speaker 2".into()));
+        assert_eq!(retain_remote_label("You"), None);
+        assert_eq!(retain_remote_label("Guest"), None);
+        let segment = crate::audio::vad::SpeechSegment { samples: (0..48000).map(|x| x as f32).collect(), start_timestamp_ms: 5000.0, end_timestamp_ms: 8000.0, confidence: 0.9 };
+        let parts = split_at_prior_speakers(&segment, &[6.0, 6.0, 7.0, f64::NAN, 20.0]);
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts.iter().flat_map(|p| p.samples.clone()).collect::<Vec<_>>(), segment.samples);
+        assert_eq!(parts[1].start_timestamp_ms, 6000.0);
+        assert_eq!(parts[2].end_timestamp_ms, 8000.0);
+    }
     #[test]
     fn retranscription_repairs_duration_and_preserves_metadata() {
         let dir = tempfile::tempdir().unwrap();

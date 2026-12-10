@@ -1015,6 +1015,9 @@ async fn stop_recording_inner<R: Runtime>(
         }
     };
 
+    // Final ASR has drained; release the optional helper even if Settings
+    // changed the selected provider while this session was running.
+    crate::cohere::unload().await;
     match config.as_deref() {
         Some("parakeet") => {
             info!("ðŸ¦œ Unloading Parakeet model...");

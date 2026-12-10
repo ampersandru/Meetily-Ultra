@@ -423,7 +423,16 @@ pub async fn force_unload_all_models() -> Result<(), String> {
 
 /// Snapshot of what is loaded locally for the Local Stack settings page.
 #[command]
-pub async fn get_local_stack_status() -> Result<serde_json::Value, String> {
+pub async fn get_local_stack_status(state: tauri::State<'_, crate::state::AppState>) -> Result<serde_json::Value, String> {
+    use crate::database::repositories::setting::SettingsRepository;
+    let pool = state.db_manager.pool();
+    let live = SettingsRepository::get_transcript_config(pool).await.map_err(|e| e.to_string())?;
+    let live_config = live.map(|c| serde_json::json!({"provider":c.provider,"model":c.model}));
+    let post = SettingsRepository::get_post_call_transcript_config(pool).await.map_err(|e| e.to_string())?;
+    let post_config = match post {
+        Some((provider, model)) if provider != "live" => Some(serde_json::json!({"provider":provider,"model":model})),
+        _ => live_config.clone(),
+    };
     let whisper_loaded = {
         let engine = {
             let guard = WHISPER_ENGINE.lock().unwrap();
@@ -485,6 +494,9 @@ pub async fn get_local_stack_status() -> Result<serde_json::Value, String> {
 
     Ok(serde_json::json!({
         "recording": recording,
+        "liveConfig": live_config,
+        "postCallConfig": post_config,
+        "cohere": crate::cohere::runtime_status(),
         "whisper": {
             "loaded": whisper_loaded,
             "model": whisper_model,

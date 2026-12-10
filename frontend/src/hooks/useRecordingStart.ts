@@ -98,6 +98,16 @@ export function useRecordingStart(
     const preferParakeet = provider === 'parakeet' || provider.includes('parakeet');
 
     try {
+      if (provider === 'cohere') {
+        try {
+          await invoke('cohere_prepare_model', { name: transcriptModelConfig.model });
+          return true;
+        } catch (error) {
+          runtimeErrorRef.current = String(error);
+          toast.error('Cohere transcription unavailable', { description: String(error) });
+          return false;
+        }
+      }
       if (preferParakeet) {
         await invoke('parakeet_init');
         const hasModels = await invoke<boolean>('parakeet_has_available_models');
