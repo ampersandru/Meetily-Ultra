@@ -535,7 +535,7 @@ mod tests {
 }
 
 async fn auto_index_ready(pool: &SqlitePool, meeting_id: &str) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM meetings m JOIN summary_processes s ON s.meeting_id=m.id WHERE m.id=? AND m.search_post_transcribed_at IS NOT NULL AND lower(s.status)='completed' AND julianday(s.end_time)>=julianday(m.search_post_transcribed_at))")
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM meetings m JOIN summary_processes s ON s.meeting_id=m.id WHERE m.id=? AND m.search_post_transcribed_at IS NOT NULL AND lower(s.status)='completed' AND julianday(s.start_time)>=julianday(m.search_post_transcribed_at))")
                 .bind(meeting_id).fetch_one(pool).await
 }
 
@@ -545,7 +545,7 @@ mod auto_index_tests {
     #[tokio::test]
     async fn requires_successful_post_call_pass_and_a_newer_completed_summary() {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        sqlx::raw_sql("CREATE TABLE meetings(id TEXT,search_post_transcribed_at TEXT);CREATE TABLE summary_processes(meeting_id TEXT,status TEXT,end_time TEXT);INSERT INTO meetings VALUES('a',NULL);INSERT INTO summary_processes VALUES('a','completed','2026-12-10T12:00:00Z');").execute(&pool).await.unwrap();
+        sqlx::raw_sql("CREATE TABLE meetings(id TEXT,search_post_transcribed_at TEXT);CREATE TABLE summary_processes(meeting_id TEXT,status TEXT,start_time TEXT,end_time TEXT);INSERT INTO meetings VALUES('a',NULL);INSERT INTO summary_processes VALUES('a','completed','2026-12-10T12:00:00Z','2026-12-10T12:00:00Z');").execute(&pool).await.unwrap();
         assert!(!auto_index_ready(&pool, "a").await.unwrap());
         sqlx::query("UPDATE meetings SET search_post_transcribed_at='2026-12-10T13:00:00Z'")
             .execute(&pool)
@@ -556,6 +556,8 @@ mod auto_index_tests {
             .execute(&pool)
             .await
             .unwrap();
+        assert!(!auto_index_ready(&pool, "a").await.unwrap());
+        sqlx::query("UPDATE summary_processes SET start_time='2026-12-10T13:01:00Z'").execute(&pool).await.unwrap();
         assert!(auto_index_ready(&pool, "a").await.unwrap());
         sqlx::query("UPDATE summary_processes SET status='failed'")
             .execute(&pool)

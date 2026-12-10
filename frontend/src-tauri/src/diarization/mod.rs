@@ -1000,17 +1000,12 @@ pub async fn diarize_meeting<R: tauri::Runtime>(
 ) -> Result<MeetingDiarizationResult, String> {
     let _operation_guard = operation_guard().await;
     let pool = state.db_manager.pool();
-    let mut selected_engine = engine.unwrap_or_else(get_active_engine);
+    let selected_engine = engine.unwrap_or_else(get_active_engine);
     if !matches!(selected_engine.as_str(), "pyannote" | "nemotron") { return Err("Unknown diarization engine".into()); }
-    // If the selected engine is missing models, try to fallback to the other if available
+    // Selected-engine failures must remain explicit, including a model removed
+    // between a batch preflight and this operation acquiring its guard.
     if !models_available_for_engine(&selected_engine) {
-        if selected_engine == "nemotron" && pyannote_models_available() {
-            log::info!("Nemotron-3 model not found, falling back to Pyannote for diarization");
-            selected_engine = "pyannote".to_string();
-        } else if selected_engine == "pyannote" && nemotron_models_available() {
-            log::info!("Pyannote models not found, falling back to Nemotron-3 for diarization");
-            selected_engine = "nemotron".to_string();
-        }
+        return Err(format!("The selected {} diarization model is not installed", selected_engine));
     }
     // Counts saved by older UI versions must not silently switch the engine.
     let num_speakers = if selected_engine == "nemotron" { None } else { num_speakers };

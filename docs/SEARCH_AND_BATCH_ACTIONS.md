@@ -23,7 +23,7 @@ helper activity is not a GPU utilization measurement.
 Windows developers should set CARGO_HOME to a short writable path before fetching
 this pinned submodule (for example H:\mc). Its optional upstream web UI contains
 paths too long for Cargo's Git checkout under the usual user cache. Windows CI
-uses C:\mc. No change to model selections or user data is required.
+uses C:\mc. Deep local worktrees may also need a short CARGO_TARGET_DIR or a short checkout path for nvcc-generated dependency files. No change to model selections or user data is required.
 
 ## Index completion and recovery
 
@@ -31,7 +31,7 @@ Migration 20261210000000 preserves configured remote settings, converts the old
 Disabled provider into the disabled semantic-search switch, and adds an opt-in
 auto-index flag plus meetings.search_post_transcribed_at. A successful post-call
 transcription records that timestamp. SummaryService schedules indexing natively
-only after a completed summary whose end time is at or after that pass. The
+only after a completed summary whose start time is at or after that pass. A summary started on an older transcript cannot trigger indexing just by finishing late. The
 task survives closing the meeting view. Manual and automatic writes serialize.
 Missing-only backfill skips meetings already indexed for the active provider;
 empty meetings remain skipped. Changing provider requires indexing that provider.
