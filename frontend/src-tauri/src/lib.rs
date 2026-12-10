@@ -834,6 +834,7 @@ pub fn run() {
             embeddings::commands::index_meeting_embeddings,
             embeddings::commands::backfill_embeddings,
             embeddings::commands::get_embedding_index_stats,
+            embeddings::commands::get_meeting_index_status,
             mcp::commands::get_mcp_settings,
             mcp::commands::save_mcp_settings,
             mcp::commands::get_mcp_status,

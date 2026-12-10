@@ -7,12 +7,14 @@ use sqlx::Row;
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager, Runtime};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchOptions {
     pub transcribe: bool,
     pub speakers: bool,
     pub summary: bool,
+    #[serde(default)]
+    pub reindex: bool,
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +28,7 @@ pub struct BatchEntry {
 pub struct BatchStatus {
     pub running: bool,
     pub entries: Vec<BatchEntry>,
+    pub options: BatchOptions,
 }
 static JOB: OnceLock<Mutex<BatchStatus>> = OnceLock::new();
 struct RunningGuard;
@@ -61,7 +64,7 @@ fn validate(ids: &mut Vec<String>, options: &BatchOptions) -> Result<(), String>
     if ids.is_empty() || ids.len() > 500 {
         return Err("Select between 1 and 500 meetings".into());
     }
-    if !options.transcribe && !options.speakers && !options.summary {
+    if !options.transcribe && !options.speakers && !options.summary && !options.reindex {
         return Err("Choose at least one batch action".into());
     }
     Ok(())
@@ -87,6 +90,7 @@ pub async fn start_meeting_batch<R: Runtime>(
         }
         *current = BatchStatus {
             running: true,
+            options: options.clone(),
             entries: meeting_ids
                 .iter()
                 .map(|id| BatchEntry {
@@ -251,11 +255,22 @@ async fn run_meeting<R: Runtime>(
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         }
     }
+    if options.reindex {
+        stage(id, "indexing for search", None);
+        let settings = crate::embeddings::config::load_settings(pool).await.map_err(|e| e.to_string())?;
+        crate::embeddings::indexer::index_meeting(pool, &settings, id).await.map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reindex_can_run_alone_and_old_clients_remain_compatible() {
+        let old: BatchOptions = serde_json::from_str(r#"{"transcribe":false,"speakers":true,"summary":false}"#).unwrap();
+        assert!(!old.reindex);
+        assert!(validate(&mut vec!["a".into()], &BatchOptions { reindex:true, ..Default::default() }).is_ok());
+    }
     #[test]
     fn batch_requires_work_and_deduplicates_meetings() {
         let mut ids = vec!["a".into(), "a".into()];
@@ -264,7 +279,8 @@ mod tests {
             &BatchOptions {
                 transcribe: false,
                 speakers: false,
-                summary: false
+                summary: false,
+                reindex: false
             }
         )
         .is_err());
@@ -273,7 +289,8 @@ mod tests {
             &BatchOptions {
                 transcribe: true,
                 speakers: false,
-                summary: false
+                summary: false,
+                reindex: false
             }
         )
         .is_ok());
@@ -283,7 +300,8 @@ mod tests {
             &BatchOptions {
                 transcribe: true,
                 speakers: false,
-                summary: false
+                summary: false,
+                reindex: false
             }
         )
         .is_err());

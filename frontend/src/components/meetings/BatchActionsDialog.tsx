@@ -30,6 +30,7 @@ export function BatchActionsDialog({
     transcribe: false,
     speakers: false,
     summary: false,
+    reindex: false,
   });
   const [status, setStatus] = useState<Status | null>(null);
   const [starting, setStarting] = useState(false);
@@ -78,6 +79,7 @@ export function BatchActionsDialog({
               ['transcribe', 'Post-call transcribe'],
               ['speakers', 'Re-identify speakers'],
               ['summary', 'Rerun AI summary + recreate action items'],
+              ['reindex', 'Reindex selected meetings'],
             ] as const
           ).map(([key, label]) => (
             <label key={key} className="flex items-center gap-3 text-sm">
@@ -94,7 +96,7 @@ export function BatchActionsDialog({
           ))}
         </div>
         <p className="text-xs text-af-text-3">
-          Runs transcription, speakers, then summary. Edited or completed action
+          Runs transcription, speakers, summary, then search indexing. Edited or completed action
           items are kept. Closing this dialog does not stop the batch.
         </p>
         {status && status.entries.length > 0 && (

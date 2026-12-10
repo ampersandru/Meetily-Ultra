@@ -23,6 +23,19 @@ pub struct LocalEmbeddingModelStatus {
     pub download_url: String,
 }
 
+/// Reads only index metadata for the selected provider; never starts a model.
+#[tauri::command]
+pub async fn get_meeting_index_status(state: State<'_, AppState>, meeting_id: String) -> Result<bool, String> {
+    let pool = state.db_manager.pool();
+    let settings = load_settings(pool).await.map_err(|e| e.to_string())?;
+    let Some(model) = settings.active_model_id() else { return Ok(false) };
+    meeting_has_index(pool, &meeting_id, &model).await.map_err(|e|e.to_string())
+}
+async fn meeting_has_index(pool: &sqlx::SqlitePool, meeting_id: &str, model: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM embedding_chunks WHERE meeting_id=? AND model_id=?)")
+        .bind(meeting_id).bind(model).fetch_one(pool).await
+}
+
 #[tauri::command]
 pub async fn get_embedding_settings(
     state: State<'_, AppState>,
@@ -215,4 +228,16 @@ pub async fn get_embedding_index_stats(
     get_index_stats(state.db_manager.pool(), &settings)
         .await
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod index_status_tests {
+    #[tokio::test]
+    async fn status_is_scoped_to_meeting_and_model() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().connect("sqlite::memory:").await.unwrap();
+        sqlx::raw_sql("CREATE TABLE embedding_chunks(meeting_id TEXT,model_id TEXT); INSERT INTO embedding_chunks VALUES('a','remote:test');").execute(&pool).await.unwrap();
+        assert!(super::meeting_has_index(&pool,"a","remote:test").await.unwrap());
+        assert!(!super::meeting_has_index(&pool,"a","embeddinggemma2-local").await.unwrap());
+        assert!(!super::meeting_has_index(&pool,"b","remote:test").await.unwrap());
+    }
 }

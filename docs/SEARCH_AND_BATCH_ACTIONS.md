@@ -87,3 +87,26 @@ The release verifier also rejects helper payloads without the native `gemma-embe
 Local inference caps embedding context at 8K even when GGUF training metadata advertises 262K. Oversized single speaker turns and note paragraphs are split into bounded overlapping Unicode-safe windows before inference, retaining their tails and labels without altering canonical text.
 
 The helper sizes each local embedding context to the actual token batch, bounded by the requested limit and 8K. Short chunks therefore do not reserve an entire advertised training context.
+
+## Batch visibility and meeting index status
+The main layout mounts BatchProgress independently of the selection dialog. It polls
+the native queue once per second, shows the current stage, and expands to show all
+queued/completed/failed meetings. Closing or navigating does not cancel native work;
+app shutdown still interrupts it. Reindex is a fourth optional batch stage, after
+transcription/speakers/summary, and replaces only each selected meeting’s index after
+successful embedding. A failed earlier stage skips indexing that meeting.
+MeetingHeader polls get_meeting_index_status every five seconds. This checks chunk
+existence for the configured embedding model without loading an inference runtime;
+it reports index presence, not a guarantee that every later edit has been reindexed.
+
+## Category titles and saved live model restoration
+meetings.generated_title stores the undecorated AI title. Summary saves and single/
+bulk category moves derive Category - AI Title - YYYY-MM-DD atomically with legacy
+chunk display names; removing a category restores the AI title. Manual renames retain
+ownership. Legacy category/date recording titles are recognized narrowly when a new
+summary supplies an AI title; no AI title is invented for older unsummarized meetings.
+The saved transcription API now treats Cohere as a local provider requiring no key.
+Previously its API-key lookup errored while Local AI read the DB selection directly,
+leaving the selector on its initial Parakeet default. No model or recording is changed.
+
+Verification for these updates: 48 isolated frontend files and TypeScript passed; 441 native tests passed with 13 optional/model-dependent tests ignored. New tests use synthetic queue records and in-memory SQLite data; no audio/model inference fixture was run for this update.
