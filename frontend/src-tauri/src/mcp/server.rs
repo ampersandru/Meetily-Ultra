@@ -162,7 +162,9 @@ async fn handle_connection(
         }
     }
 
-    let header_str = String::from_utf8_lossy(&buf[..header_end]);
+    // Body reads can grow/reallocate buf after headers have been parsed.
+    // Own the header text so method/path never borrow the mutable input buffer.
+    let header_str = String::from_utf8_lossy(&buf[..header_end]).into_owned();
     let mut lines = header_str.lines();
     let request_line = lines.next().unwrap_or("");
     let mut parts = request_line.split_whitespace();
@@ -354,4 +356,43 @@ async fn write_http(
     );
     stream.write_all(resp.as_bytes()).await?;
     stream.flush().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    async fn request(token:&str)->String {
+        let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address=listener.local_addr().unwrap();
+        let pool=sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect(":memory:").await.unwrap();
+        let settings=McpSettings{bearer_token:"unit-test-token".into(),..Default::default()};
+        let task=tokio::spawn(async move {
+            let (stream,_)=listener.accept().await.unwrap();
+            handle_connection(stream,pool,settings).await.unwrap();
+        });
+        let mut client=TcpStream::connect(address).await.unwrap();
+        let body=r#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#;
+        let headers=format!("POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",body.len());
+        client.write_all(headers.as_bytes()).await.unwrap();
+        // Exercise body reads after the parser has received the headers.
+        tokio::task::yield_now().await;
+        for chunk in body.as_bytes().chunks(5) {
+            client.write_all(chunk).await.unwrap();tokio::task::yield_now().await;
+        }
+        let mut response=Vec::new();
+        tokio::time::timeout(std::time::Duration::from_secs(5),client.read_to_end(&mut response)).await.unwrap().unwrap();
+        task.await.unwrap();String::from_utf8(response).unwrap()
+    }
+    #[tokio::test]
+    async fn fragmented_authenticated_ping_preserves_header_method_and_body(){
+        let response=request("unit-test-token").await;
+        assert!(response.starts_with("HTTP/1.1 200"));
+        let value:Value=serde_json::from_str(response.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(value["id"],7);assert_eq!(value["result"],json!({}));
+    }
+    #[tokio::test]
+    async fn authentication_is_still_required_after_fragmented_body_reads(){
+        let response=request("wrong-token").await;
+        assert!(response.starts_with("HTTP/1.1 401"));assert!(response.contains("unauthorized"));
+    }
 }

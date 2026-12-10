@@ -254,6 +254,10 @@ pub async fn generate_with_builtin(
     let response: Response = serde_json::from_str(&response_json)
         .with_context(|| format!("Failed to parse response: {}", response_json))?;
 
+    generation_text(response)
+}
+
+fn generation_text(response: Response) -> Result<String> {
     match response {
         Response::Response { text, error } => {
             if let Some(err_msg) = error {
@@ -264,6 +268,7 @@ pub async fn generate_with_builtin(
             }
         }
         Response::Error { message } => Err(anyhow!("Sidecar error: {}", message)),
+        Response::Embeddings { .. } => Err(anyhow!("Unexpected embedding response to a generation request")),
     }
 }
 
@@ -321,7 +326,8 @@ pub async fn embed_texts_with_path(
     }
 
     let manager = get_sidecar_manager().await?;
-    manager.ensure_running().await?;
+    crate::audio::common::prepare_for_llm().await;
+    manager.ensure_running(model_path.clone()).await?;
 
     let request = Request::Embed {
         texts,
@@ -426,5 +432,16 @@ mod tests {
             }
             _ => panic!("Wrong response type"),
         }
+    }
+}
+
+#[cfg(test)]
+mod embedding_response_tests {
+    use super::*;
+    #[test]
+    fn generation_requires_a_text_response_not_an_embedding_vector() {
+        assert_eq!(generation_text(Response::Response{text:"ok".into(),error:None}).unwrap(),"ok");
+        assert!(generation_text(Response::Embeddings{embeddings:vec![vec![1.0]],dimensions:1,max_context:2048,error:None}).is_err());
+        assert!(generation_text(Response::Response{text:String::new(),error:Some("failed".into())}).is_err());
     }
 }

@@ -604,3 +604,6 @@ Voice Profiles remains opt-in beta after promotion; see its qualification in
 AI summary speaker-name suggestions, display-only identity boundaries and cache/navigation ownership are documented in [SUMMARY_SPEAKER_SUGGESTIONS.md](SUMMARY_SPEAKER_SUGGESTIONS.md).
 
 Meetily Ultra branding, isolated application identity, manual updates, platform packaging and release verification are documented in [ULTRA_RELEASE.md](ULTRA_RELEASE.md).
+
+Native compilation fixes for PR #3's semantic search/MCP additions and the local
+integration qualification are recorded in [PR3_NATIVE_BUILD.md](PR3_NATIVE_BUILD.md).
