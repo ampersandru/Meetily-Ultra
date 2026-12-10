@@ -34,7 +34,11 @@ pub fn format_for_embeddinggemma(text: &str, title: Option<&str>, is_query: bool
             .map(str::trim)
             .filter(|t| !t.is_empty())
             .unwrap_or("none");
-        format!("title: {} | text: {}", title_str, text.trim())
+        format!(
+            "title: {} | text: {}",
+            title_str.chars().take(200).collect::<String>(),
+            text.trim()
+        )
     }
 }
 
@@ -90,11 +94,9 @@ pub async fn embed_texts(
     match settings.provider.as_str() {
         "local" => {
             let model_path = settings.resolved_local_model_path();
-            let ctx = if settings.max_context > 0 {
-                Some(settings.max_context as u32)
-            } else {
-                Some(2048)
-            };
+            // GGUF training metadata may advertise 262K tokens; the embedding
+            // workload is bounded to the model's supported 8K retrieval context.
+            let ctx = Some(settings.max_context.clamp(256, 8192) as u32);
             let out = crate::summary::summary_engine::client::embed_texts_with_path(
                 &model_path,
                 formatted,
@@ -104,7 +106,7 @@ pub async fn embed_texts(
             Ok(EmbedBatchResult {
                 embeddings: out.embeddings,
                 dimensions: out.dimensions,
-                max_context: out.max_context,
+                max_context: out.max_context.min(8192),
             })
         }
         "remote" => {
@@ -228,8 +230,8 @@ pub async fn probe_remote_server(
                     for item in arr {
                         if let Some(id) = item.get("id").and_then(Value::as_str) {
                             models.push(id.to_string());
-                            let is_target = requested_model.trim().is_empty()
-                                || id == requested_model.trim();
+                            let is_target =
+                                requested_model.trim().is_empty() || id == requested_model.trim();
                             if is_target {
                                 if let Some(ctx) = extract_context_from_model_json(item) {
                                     detected_max_context = detected_max_context.max(ctx);
@@ -288,7 +290,11 @@ pub async fn probe_remote_server(
         base_url,
         api_key,
         &selected_model,
-        &[format_for_embeddinggemma("Meetily Ultra connectivity test", None, true)],
+        &[format_for_embeddinggemma(
+            "Meetily Ultra connectivity test",
+            None,
+            true,
+        )],
         if detected_max_context > 0 {
             detected_max_context
         } else {

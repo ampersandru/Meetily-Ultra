@@ -157,6 +157,38 @@ fn chunk_text_blocks(source_type: &'static str, text: &str, start_index: i64) ->
     chunks
 }
 
+// A single nonstop speaker turn or note paragraph can exceed the normal buffer
+// target. Split before inference so the model never silently loses its tail.
+fn bounded_pending_chunks(chunks: Vec<PendingChunk>) -> Vec<PendingChunk> {
+    let mut result = Vec::new();
+    for chunk in chunks {
+        let chars: Vec<char> = chunk.content.chars().collect();
+        let mut start = 0;
+        while start < chars.len() {
+            let mut end = (start + TARGET_CHUNK_CHARS).min(chars.len());
+            if end < chars.len() {
+                if let Some(space) = chars[start + TARGET_CHUNK_CHARS / 2..end]
+                    .iter()
+                    .rposition(|c| c.is_whitespace())
+                {
+                    end = start + TARGET_CHUNK_CHARS / 2 + space + 1;
+                }
+            }
+            result.push(PendingChunk {
+                source_type: chunk.source_type,
+                speaker_label: chunk.speaker_label.clone(),
+                chunk_index: result.len() as i64,
+                content: chars[start..end].iter().collect(),
+            });
+            if end == chars.len() {
+                break;
+            }
+            start = end.saturating_sub(CHUNK_OVERLAP_CHARS).max(start + 1);
+        }
+    }
+    result
+}
+
 pub async fn index_meeting(
     pool: &SqlitePool,
     settings: &EmbeddingSettings,
@@ -259,6 +291,8 @@ pub async fn index_meeting(
     {
         pending.extend(chunk_text_blocks("notes", &notes_md, 0));
     }
+
+    let pending = bounded_pending_chunks(pending);
 
     if pending.is_empty() {
         delete_meeting_embeddings(pool, meeting_id).await?;
@@ -557,12 +591,45 @@ mod auto_index_tests {
             .await
             .unwrap();
         assert!(!auto_index_ready(&pool, "a").await.unwrap());
-        sqlx::query("UPDATE summary_processes SET start_time='2026-12-10T13:01:00Z'").execute(&pool).await.unwrap();
+        sqlx::query("UPDATE summary_processes SET start_time='2026-12-10T13:01:00Z'")
+            .execute(&pool)
+            .await
+            .unwrap();
         assert!(auto_index_ready(&pool, "a").await.unwrap());
         sqlx::query("UPDATE summary_processes SET status='failed'")
             .execute(&pool)
             .await
             .unwrap();
         assert!(!auto_index_ready(&pool, "a").await.unwrap());
+    }
+}
+
+#[cfg(test)]
+mod chunk_bounds_tests {
+    use super::*;
+    fn chunks(text: String) -> Vec<PendingChunk> {
+        bounded_pending_chunks(vec![PendingChunk {
+            source_type: "transcript",
+            speaker_label: Some("Host".into()),
+            chunk_index: 0,
+            content: text,
+        }])
+    }
+    #[test]
+    fn oversized_speaker_turn_retains_tail_and_label() {
+        let out = chunks(format!("{}TAILMARKER", "word ".repeat(6000)));
+        assert!(out.len() > 1);
+        assert!(out.last().unwrap().content.ends_with("TAILMARKER"));
+        assert!(out
+            .iter()
+            .all(|c| c.content.chars().count() <= TARGET_CHUNK_CHARS
+                && c.speaker_label.as_deref() == Some("Host")));
+    }
+    #[test]
+    fn unicode_without_spaces_remains_bounded_and_complete() {
+        let out = chunks(format!("{}END", "漢".repeat(3000)));
+        assert!(out.len() > 3);
+        assert!(out.last().unwrap().content.ends_with("END"));
+        assert!(out.iter().all(|c| c.content.chars().count() <= 900));
     }
 }
