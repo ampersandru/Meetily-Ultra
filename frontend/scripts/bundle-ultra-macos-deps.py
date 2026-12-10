@@ -3,7 +3,10 @@ import hashlib, os, pathlib, shutil, stat, subprocess, sys
 app=pathlib.Path(sys.argv[1]).resolve()
 frameworks=app/'Contents/Frameworks'; frameworks.mkdir(exist_ok=True)
 repo=pathlib.Path(__file__).resolve().parents[2]
-seen={}; fingerprints={}; queue=[(p,p) for p in (app/'Contents/MacOS').iterdir() if p.is_file()]
+helper=app/'Contents/Resources/cohere-helper/cohere-helper'
+executables=[p for p in (app/'Contents/MacOS').iterdir() if p.is_file()]
+if helper.is_file():executables.append(helper)
+seen={}; fingerprints={}; queue=[(p,p) for p in executables]
 def run(*args):return subprocess.check_output(args,text=True)
 def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 while queue:
@@ -30,13 +33,13 @@ while queue:
    shutil.copyfile(origin,destination)
    destination.chmod(destination.stat().st_mode|stat.S_IWUSR)
    queue.append((origin,destination))
-  relative='@loader_path/'+name if binary.parent==frameworks else '@executable_path/../Frameworks/'+name
+  relative='@loader_path/'+os.path.relpath(destination,binary.parent)
   if binary==destination:
    run('install_name_tool','-id','@rpath/'+name,str(binary))
   else:run('install_name_tool','-change',dependency,relative,str(binary))
 for binary in sorted(frameworks.iterdir()):
  run('codesign','--force','--sign','-','--timestamp=none',str(binary))
 # Sidecars also need fresh signatures after install_name_tool changes.
-for binary in (app/'Contents/MacOS').iterdir():
+for binary in executables:
  if binary.is_file():run('codesign','--force','--sign','-','--timestamp=none',str(binary))
 print('Vendored and signed',len(list(frameworks.iterdir())),'non-system dependencies')

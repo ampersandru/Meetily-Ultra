@@ -45,3 +45,10 @@ test('translations are partitioned once rather than repeated after every image',
   const rows = interleaveTranscriptImages([segment],[picture('a',600),picture('b',1800)],false,{turn:'intro milieu fin'});
   expect(rows.map(row => row.translatedText).join('')).toBe('intro milieu fin');
 });
+
+test('speaker and image projections retain the original persisted row identity',()=>{
+ const projected={...segment,id:'turn:word-speaker:0',sourceId:'turn',displayOnlySpeakerTurn:true};
+ const rows=interleaveTranscriptImages([projected],[picture('image',600)]);
+ expect(rows.every(row=>row.sourceId==='turn' && row.displayOnlySpeakerTurn)).toBe(true);
+ expect(rows.map(row=>row.text).join('')).toBe(segment.text);
+});

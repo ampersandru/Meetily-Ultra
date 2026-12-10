@@ -111,6 +111,7 @@
             "icons/icon.ico"
         ],
         "resources": [
+            "cohere-helper/*",
             "templates/*.json",
             "resources/diarization/*",
             "runtime-deps/*",

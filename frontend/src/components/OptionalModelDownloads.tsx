@@ -1,4 +1,5 @@
 'use client';
+import { CohereModelManager } from '@/components/CohereModelManager';
 
 import { CheckCircle2 } from 'lucide-react';
 import { useOptionalModelDownloads, OptionalModel } from '@/contexts/OptionalModelDownloadsContext';
@@ -10,7 +11,7 @@ export function OptionalModelDownloads({ activeOnly = false, allowUninstall = fa
   const { jobs, startDownload, uninstallModel } = useOptionalModelDownloads();
   const models: OptionalModel[] = ['whisper', 'nemotron'];
   const visible = models.filter(model => !activeOnly || jobs[model].status !== 'idle');
-  if (!visible.length) return null;
+  if (!visible.length) return <CohereModelManager mode="downloads" activeOnly={activeOnly} allowUninstall={allowUninstall} />;
   return (
     <section aria-label="Optional model downloads" className="w-full space-y-3 rounded-2xl border border-af-border bg-af-panel-2/40 p-5 text-af-text">
       <div>
@@ -21,7 +22,7 @@ export function OptionalModelDownloads({ activeOnly = false, allowUninstall = fa
           </span>
         </h3>
         <p className="mt-1 text-sm text-af-text-2">
-          Downloads continue while you use Meetily Ultra and automatically enable the model when complete. Keep the app open until downloads finish.
+          Downloads continue while you use Meetily Ultra. Whisper and Nemotron enable when complete; choose Cohere separately in Transcription settings. Keep the app open until downloads finish.
         </p>
       </div>
       {visible.map(model => {
@@ -61,6 +62,7 @@ export function OptionalModelDownloads({ activeOnly = false, allowUninstall = fa
           </div>
         );
       })}
+      <CohereModelManager mode="downloads" activeOnly={activeOnly} allowUninstall={allowUninstall} />
     </section>
   );
 }

@@ -17,6 +17,9 @@ import {
 
 type StackStatus = TranscriptionAccelerationStatus & {
   recording: boolean;
+  liveConfig?: { provider: string; model: string };
+  postCallConfig?: { provider: string; model: string };
+  cohere?: { loaded: boolean; model: string | null; backend: string | null; lastModel?: string; lastBackend?: string; lastInferenceSecs?: number };
   embeddings?: { selected: boolean; enabled: boolean; installed: boolean; loaded: boolean; model: string | null; backend: string };
   whisper: { loaded: boolean; model: string | null };
   parakeet: { loaded: boolean; model: string | null; backend: 'CPU' | 'DirectML' };
@@ -119,8 +122,7 @@ export function LocalStackStatus() {
       <div>
         <h3 className="text-base font-semibold text-[var(--af-text)]">Local stack</h3>
         <p className="mt-1 text-sm text-[var(--af-text-3)]">
-          What is loaded on this PC. STT and the local LLM never stay loaded together,
-          so their model memory is not shared.
+          Saved transcription selections and models currently loaded on this PC. Cohere backend is reported by actual inference.
         </p>
       </div>
 
@@ -130,37 +132,25 @@ export function LocalStackStatus() {
           <div className="flex flex-wrap gap-2"><Pill ok={status.embeddings.loaded} label={status.embeddings.loaded ? 'Helper active' : 'Unloaded'} /><Pill ok={status.embeddings.installed} label={status.embeddings.installed ? 'Installed' : 'Not installed'} /><Pill ok={status.embeddings.enabled} label={status.embeddings.enabled ? 'Search enabled' : 'Search disabled'} /></div>
           <p className="mt-2 text-xs text-af-text-3">{status.embeddings.model} · {status.embeddings.backend} build</p>
         </div>}
-        <div className="rounded-2xl border border-af-border bg-af-panel-2/40 p-4">
-          <div className="mb-2 flex items-center gap-2 text-sm font-medium text-[var(--af-text)]">
-            <Zap size={16} className="text-af-warning" /> Live STT (Parakeet preferred)
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Pill
-              ok={!!status?.parakeet.loaded}
-              label={status?.parakeet.loaded ? 'Loaded' : 'Unloaded'}
-            />
-            <Pill ok={parakeetBackend === 'DirectML'} label={parakeetBackend === 'DirectML' ? 'DirectML encoder' : 'CPU'} />
-            {status?.parakeet.model && (
-              <span className="text-xs text-[var(--af-text-2)]">{status.parakeet.model}</span>
-            )}
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-af-border bg-af-panel-2/40 p-4">
-          <div className="mb-2 flex items-center gap-2 text-sm font-medium text-[var(--af-text)]">
-            <Cpu size={16} className="text-af-accent" /> Post-call STT (Whisper)
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Pill
-              ok={!!status?.whisper.loaded}
-              label={status?.whisper.loaded ? 'Loaded' : 'Unloaded'}
-            />
-            <Pill ok={whisperBackend != null && whisperBackend !== 'CPU'} label={whisperBackendLabel} />
-            {status?.whisper.model && (
-              <span className="text-xs text-[var(--af-text-2)]">{status.whisper.model}</span>
-            )}
-          </div>
-        </div>
+        {(['live', 'post-call'] as const).map(mode => {
+          const config = mode === 'live' ? status?.liveConfig : status?.postCallConfig;
+          const engine = config?.provider === 'cohere' ? status?.cohere : config?.provider === 'parakeet' ? status?.parakeet : (config?.provider === 'whisper' || config?.provider === 'localWhisper') ? status?.whisper : undefined;
+          const loaded = !!engine?.loaded && engine.model === config?.model;
+          const backend = config?.provider === 'cohere' ? (loaded ? status?.cohere?.backend : null)
+            : config?.provider === 'parakeet' ? parakeetBackend : (config?.provider === 'whisper' || config?.provider === 'localWhisper') ? whisperBackendLabel : null;
+          const label = config?.provider === 'cohere' ? 'Cohere Transcribe 2' : config?.provider === 'parakeet' ? 'Parakeet' : (config?.provider === 'whisper' || config?.provider === 'localWhisper') ? 'Whisper' : config?.provider;
+          return <div key={mode} className="rounded-2xl border border-af-border bg-af-panel-2/40 p-4">
+            <div className="mb-2 flex items-center gap-2 text-sm font-medium text-[var(--af-text)]">
+              <Cpu size={16} className="text-af-accent" /> {mode === 'live' ? 'Live' : 'Post-call'} STT{label ? ` (${label})` : ''}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Pill ok={loaded} label={loaded ? 'Loaded' : 'Unloaded'} />
+              {backend && <Pill ok={backend !== 'CPU'} label={backend} />}
+              {loaded && config?.provider === 'cohere' && !backend && <span className="text-xs">Backend pending first inference</span>}
+            </div>
+            <p className="mt-2 break-all text-xs text-[var(--af-text-2)]">{config?.model || 'No saved selection'}</p>
+          </div>;
+        })}
 
         <div className="rounded-2xl border border-af-border bg-af-panel-2/40 p-4">
           <div className="mb-2 flex items-center gap-2 text-sm font-medium text-[var(--af-text)]">
@@ -194,10 +184,21 @@ export function LocalStackStatus() {
               <span>Parakeet</span>
               <Pill ok={parakeetBackend === 'DirectML'} label={parakeetBackend === 'DirectML' ? 'DirectML encoder' : 'CPU'} />
             </div>
+            <div className="flex items-center justify-between gap-3">
+              <span>Cohere Transcribe 2</span>
+              <Pill
+                ok={/^(CUDA|Metal|Vulkan)/i.test(status?.cohere?.backend ?? status?.cohere?.lastBackend ?? '')}
+                label={(() => {
+                  const backend = status?.cohere?.backend ?? status?.cohere?.lastBackend;
+                  const label = backend?.startsWith('CUDA') ? `NVIDIA CUDA (${backend})` : backend;
+                  return label ? `${label}${status?.cohere?.loaded && status.cohere.backend ? ' active' : ' · last used'}` : 'Not observed yet';
+                })()}
+              />
+            </div>
           </div>
           <p className="mt-2 text-[11px] text-[var(--af-text-3)]">
-            Whisper acceleration was auto-selected for this installation. Estimated STT model
-            memory loaded: ~{status?.vramHintMb ?? 0} MB.
+            Cohere: {status?.cohere?.loaded ? status.cohere.model : 'Unloaded'}.
+            Last inference: {status?.cohere?.lastModel || 'none'} · {status?.cohere?.lastBackend || 'backend not observed'} · {formatAgo(status?.cohere?.lastInferenceSecs)}.
           </p>
           {parakeetBackend === 'DirectML' && <p className="mt-1 text-[11px] text-[var(--af-text-3)]">
             Parakeet sends supported encoder operations to DirectML. Its decoder and preprocessor use CPU.

@@ -126,6 +126,10 @@ export interface PaginatedTranscriptsResponse {
  *   - `hooks/usePaginatedTranscripts.ts`                (details, paginated)
  */
 export interface TranscriptSegmentData {
+  /** Original persisted row for display-only line/speaker/image projections. */
+  sourceId?: string;
+  /** Experimental speaker projection; inline name edits would affect its original row. */
+  displayOnlySpeakerTurn?: boolean;
   id: string;
   timestamp: number; // audio_start_time in seconds
   endTime?: number; // audio_end_time in seconds

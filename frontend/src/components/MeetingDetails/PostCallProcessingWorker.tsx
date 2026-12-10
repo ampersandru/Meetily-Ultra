@@ -49,12 +49,12 @@ interface RetranscriptionError {
 }
 
 interface ModelChoice {
-  provider: 'whisper' | 'parakeet';
+  provider: 'whisper' | 'parakeet' | 'cohere';
   name: string;
 }
 
 interface PostCallTranscriptConfig {
-  provider: 'live' | 'whisper' | 'parakeet';
+  provider: 'live' | 'whisper' | 'parakeet' | 'cohere';
   model: string;
 }
 
@@ -62,11 +62,13 @@ async function resolveEnhancementModel(
   configuredProvider?: string,
   configuredModel?: string,
 ): Promise<ModelChoice> {
-  const [whisperModels, parakeetModels] = await Promise.all([
+  const [whisperModels, parakeetModels, cohereModels] = await Promise.all([
     invoke<RawModelInfo[]>('whisper_get_available_models').catch(() => []),
     invoke<RawModelInfo[]>('parakeet_get_available_models').catch(() => []),
+    invoke<RawModelInfo[]>('cohere_get_available_models').catch(() => []),
   ]);
   const available: ModelChoice[] = [
+    ...cohereModels.filter(m => m.status === 'Available').map(m => ({ provider: 'cohere' as const, name: m.name })),
     ...parakeetModels
       .filter((model) => model.status === 'Available' && isVisibleParakeetModel(model.name))
       .map((model) => ({ provider: 'parakeet' as const, name: model.name })),
@@ -81,6 +83,7 @@ async function resolveEnhancementModel(
     (model) => model.provider === normalizedProvider && model.name === configuredModel,
   );
   if (configured) return configured;
+  if (normalizedProvider === 'cohere') throw new Error('The selected Cohere model is not downloaded. Select/download it in Transcription settings.');
   if (normalizedProvider === 'whisper' || normalizedProvider === 'parakeet') {
     const sameProvider = available.find((model) => model.provider === normalizedProvider);
     if (sameProvider) return sameProvider;

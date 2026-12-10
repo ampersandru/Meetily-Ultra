@@ -1497,6 +1497,10 @@ pub async fn diarize_meeting<R: tauri::Runtime>(
     }
 
     persist_speaker_labels(pool, &meeting_id, updates).await.map_err(|e| format!("Failed to save speaker labels: {e}"))?;
+    if let Err(error)=crate::cohere::speaker_turns::save(pool,&meeting_id,&result.segments,&speaker_label).await {
+        log::warn!("Word-aware speaker display could not be saved: {error}");
+        let _=tauri::Emitter::emit(&app,"word-speaker-turns-error",serde_json::json!({"meetingId":meeting_id,"error":error}));
+    }
 
     // Link contacts whose saved voice profile named a cluster in this meeting.
     // The labels are already saved, so a voice whose contact is gone is

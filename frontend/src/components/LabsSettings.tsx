@@ -5,6 +5,7 @@
  * Every feature says where it shows up once on, since most of them live in
  * other screens (the meeting player, a contact's page, the record flow).
  */
+import { CohereLabsSettings } from '@/components/CohereLabsSettings';
 import { useEffect, useState, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { AudioWaveform, FolderCog, FolderOpen, Gauge, MousePointerClick, Plus, Trash2, VolumeX, Workflow, X, type LucideIcon } from 'lucide-react';
@@ -291,6 +292,7 @@ export function LabsSettings() {
         </div>
       </section>
 
+      <CohereLabsSettings />
       {GROUPS.map((group) => {
         const features = group.features.filter((feature) => !feature.windowsOnly || platform === 'windows');
         if (features.length === 0) return null;

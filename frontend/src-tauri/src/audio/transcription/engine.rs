@@ -88,6 +88,11 @@ pub async fn validate_transcription_model_ready<R: Runtime>(app: &AppHandle<R>) 
 
     // Validate based on provider
     match config.provider.as_str() {
+        "cohere" => {
+            crate::cohere::validate_language(crate::get_language_preference_internal().as_deref())?;
+            crate::cohere::prepare(&config.model).await?;
+            Ok(())
+        }
         "localWhisper" => {
             info!("🔍 Validating Whisper model...");
             // Ensure whisper engine is initialized first
@@ -212,11 +217,13 @@ pub async fn get_or_init_transcription_engine<R: Runtime>(
                 }
             }
         }
-        "localWhisper" | _ => {
+        "cohere" => Ok(TranscriptionEngine::Provider(crate::cohere::prepare(&config.model).await?)),
+        "localWhisper" => {
             info!("🎤 Initializing Whisper transcription engine");
             let whisper_engine = get_or_init_whisper(app).await?;
             Ok(TranscriptionEngine::Whisper(whisper_engine))
         }
+        other => Err(format!("Unsupported transcription provider: {other}")),
     }
 }
 

@@ -6,6 +6,8 @@ const storage = new Map<string, string>();
 const events = new Map<string, (event: any) => void>();
 const keys = new Set<(event: any) => void>();
 const calls: Array<[string, any]> = [];
+let cohereConfig = false;
+let cohereInstalled = true;
 Object.assign(globalThis, { React,
   sessionStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) },
   window: { addEventListener: (_: string, fn: any) => keys.add(fn), removeEventListener: (_: string, fn: any) => keys.delete(fn) },
@@ -15,8 +17,9 @@ mock.module('@tauri-apps/api/event', () => ({ listen: async (name: string, fn: a
 } }));
 mock.module('@tauri-apps/api/core', () => ({ invoke: async (name: string, args: any) => {
   calls.push([name, args]);
-  if (name === 'api_get_post_call_transcript_config') return { provider: 'parakeet', model: 'parakeet-tdt-0.6b-v2' };
+  if (name === 'api_get_post_call_transcript_config') return cohereConfig ? { provider: 'cohere', model: 'cohere-nano-Q8_0' } : { provider: 'parakeet', model: 'parakeet-tdt-0.6b-v2' };
   if (name === 'parakeet_get_available_models') return [{ name: 'parakeet-tdt-0.6b-v2', status: 'Available' }];
+  if (name === 'cohere_get_available_models') return cohereConfig && cohereInstalled ? [{ name: 'cohere-nano-Q8_0', status: 'Available' }] : [];
   if (name === 'whisper_get_available_models') return [];
 } }));
 mock.module('@/hooks/useDiarizationEngine', () => ({ useDiarizationEngine: () => ({ engine: 'nemotron', isNemotron: true }) }));
@@ -95,4 +98,24 @@ test('cancel targets the meeting and retains ownership until native completion',
   expect(calls.some(([name]) => name === 'diarize_meeting')).toBe(false);
   await act(async () => button('Keep live transcript').props.onClick());
   expect(completeA).toHaveBeenCalledTimes(1);
+});
+
+
+test('Cohere post-call selection reaches native processing without changing the live engine', async () => {
+  cohereConfig = true;
+  await act(async () => { root = create(<App />); });
+  await act(async () => button('Auto-detect & continue').props.onClick());
+  const args = calls.find(([name]) => name === 'start_retranscription_command')?.[1];
+  expect(args.provider).toBe('cohere'); expect(args.model).toBe('cohere-nano-Q8_0');
+  expect(calls.some(([name]) => name === 'api_save_transcript_config')).toBe(false);
+  await act(async () => events.get('retranscription-error')!({ payload: { meeting_id: 'a', error: 'fixture finished' } }));
+  cohereConfig = false;
+});
+
+test('missing selected Cohere model never substitutes Whisper or Parakeet', async () => {
+  cohereConfig = true; cohereInstalled = false;
+  await act(async () => { root = create(<App />); });
+  await act(async () => button('Auto-detect & continue').props.onClick());
+  expect(calls.some(([name]) => name === 'start_retranscription_command')).toBe(false);
+  cohereConfig = false; cohereInstalled = true;
 });
