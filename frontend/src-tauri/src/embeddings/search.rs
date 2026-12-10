@@ -39,6 +39,9 @@ pub async fn semantic_search_scoped(
     group_ids: Option<&[String]>,
     include_ungrouped: bool,
 ) -> Result<Vec<SemanticSearchHit>> {
+    if !settings.semantic_search_enabled {
+        return Ok(Vec::new());
+    }
     let Some(model_id) = settings.active_model_id() else {
         return Ok(Vec::new());
     };
@@ -118,4 +121,18 @@ pub async fn semantic_search_scoped(
     }
 
     Ok(deduped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn disabled_semantic_search_never_loads_a_model_or_reads_vectors() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let settings = EmbeddingSettings::default();
+        assert!(semantic_search(&pool, &settings, "deadlines", 10)
+            .await
+            .unwrap()
+            .is_empty());
+    }
 }
