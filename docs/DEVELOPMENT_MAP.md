@@ -607,3 +607,5 @@ Meetily Ultra branding, isolated application identity, manual updates, platform 
 
 Native compilation fixes for PR #3's semantic search/MCP additions and the local
 integration qualification are recorded in [PR3_NATIVE_BUILD.md](PR3_NATIVE_BUILD.md).
+
+[SEARCH_AND_BATCH_ACTIONS.md](SEARCH_AND_BATCH_ACTIONS.md) owns PR #3 local/remote embedding startup, unified Search controls, automatic/missing-only indexing, native meeting batches, and group-scoped workspace Ask AI.

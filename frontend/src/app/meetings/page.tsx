@@ -53,6 +53,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { createGroupFromPicker, GroupChip, GroupDot, groupOptions } from '@/components/groups/GroupBits';
 import { openGroupEditor } from '@/components/groups/GroupEditor';
+import { BatchActionsDialog } from '@/components/meetings/BatchActionsDialog';
 import { ExportMeetingsDialog } from '@/components/meetings/ExportMeetingsDialog';
 import { dateSection, formatDuration, parseDate, useCurrentDayKey } from '@/lib/dates';
 import { displayTitle } from '@/lib/meeting-titles';
@@ -102,6 +103,7 @@ export default function MeetingsPage() {
   const [personMeetings, setPersonMeetings] = useState<Set<string> | null>(null);
   const [range, setRange] = useState<Range>('any');
   const [sort, setSort] = useState<Sort>('newest');
+  const [batchOpen, setBatchOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [anchor, setAnchor] = useState<string | null>(null);
@@ -482,6 +484,7 @@ export default function MeetingsPage() {
                 </Button>
               }
             />
+            <Button variant="secondary" size="sm" onClick={() => setBatchOpen(true)}><Layers />Batch Actions</Button>
             <Button variant="secondary" size="sm" onClick={() => setExportIds([...selected])}>
               <Download />
               Export
@@ -497,6 +500,7 @@ export default function MeetingsPage() {
         </div>
       )}
 
+      <BatchActionsDialog open={batchOpen} onOpenChange={setBatchOpen} meetingIds={[...selected]} />
       <ExportMeetingsDialog open={exportIds !== null} onOpenChange={(next) => !next && setExportIds(null)} meetings={exportList(exportIds ?? [])} />
 
       <DeleteMeetingsDialog

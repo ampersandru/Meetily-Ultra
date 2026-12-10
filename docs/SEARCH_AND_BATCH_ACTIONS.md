@@ -1,0 +1,81 @@
+# Search, workspace Ask AI, and meeting batch actions
+
+## Embedding runtime and settings
+
+SearchSettings owns one shared settings snapshot and renders EmbeddingSettings
+once. Semantic Search is the enable switch; provider choices are Local and Remote.
+The provider panel owns the one download control and saves provider changes.
+Downloads are serialized natively and reuse a completed GGUF rather than fetching
+it again. Failed indexing reports counts and the first failure. Full reindex
+replaces each meeting atomically only after its replacement vectors exist.
+
+The original packaged llama.cpp rejected `gemma-embedding2`; published crate
+0.1.161 still lacks that architecture. llama-helper now pins utilityai/llama-cpp-rs
+at ec2789616730dc5bfbd49432bfcffb86918bd101, whose llama.cpp submodule is
+1579b02545274244eb159d204218d8dfab37baf0. It supports the projected 768-dimensional
+output, mean pooling, and the current vocabulary API. Embedding startup initializes
+the sidecar manager without requiring a prior summary. Model switching/inference
+is serialized, and ping/request exchanges share one lock so replies cannot cross.
+Local indexing pauses during recording. Local AI shows the selected embedding
+model, installation status, helper activity, and compiled acceleration backend;
+helper activity is not a GPU utilization measurement.
+
+Windows developers should set CARGO_HOME to a short writable path before fetching
+this pinned submodule (for example H:\mc). Its optional upstream web UI contains
+paths too long for Cargo's Git checkout under the usual user cache. Windows CI
+uses C:\mc. No change to model selections or user data is required.
+
+## Index completion and recovery
+
+Migration 20261210000000 preserves configured remote settings, converts the old
+Disabled provider into the disabled semantic-search switch, and adds an opt-in
+auto-index flag plus meetings.search_post_transcribed_at. A successful post-call
+transcription records that timestamp. SummaryService schedules indexing natively
+only after a completed summary whose end time is at or after that pass. The
+task survives closing the meeting view. Manual and automatic writes serialize.
+Missing-only backfill skips meetings already indexed for the active provider;
+empty meetings remain skipped. Changing provider requires indexing that provider.
+Auto-index failures are logged; Reindex Missing Meetings supplies a manual retry.
+
+## Meeting batch ownership
+
+All meetings opens Batch Actions from the multi-selection bar. The native
+meeting_batch module owns one in-process queue of at most 500 selected IDs and
+its polled status. For each meeting it awaits transcription, selected-engine
+speaker identification, then summary/action-item recreation, as requested.
+It reuses retranscription's source-preserving implementation and operation guard.
+Selected speaker models must be installed; the batch does not choose a substitute.
+A failed stage stops that meeting and continues to the next. Closing the dialog
+does not cancel work. Keep the app open; queue resumption after app restart and
+batch cancellation are not implemented. Summary generation uses saved model
+settings, standard_meeting, and the meeting's language override. The native
+action extractor recognizes common English action headings, lists, and tables;
+custom/unrecognized sections stay in the summary. Existing sync_ai rules retain
+manual, edited, and completed items. Raw transcript text/timing is not changed
+by action extraction or indexing.
+
+## Workspace Ask AI
+
+The sidebar's Ask AI entry sits above All meetings. All current groups and
+Ungrouped start checked. Ungrouped means meetings whose group_id is NULL.
+Filters are applied in SQL before semantic ranking and keyword evidence retrieval,
+not after a global top-k. The chat uses the configured summary AI and selected
+embedding provider, with keyword evidence also covering not-yet-indexed records.
+Chat history is isolated by the selected groups; selection is held while a request
+runs. Sources link to meeting details. Answers cite numbered evidence and are
+instructed to treat records as untrusted data and disclose missing evidence.
+Retrieval is bounded (up to 20,000 keyword source rows and 16 final excerpts), so
+it is not an exhaustive analysis of every meeting or a guarantee of LLM accuracy.
+Only text records are indexed; image/audio multimodal embeddings are not enabled.
+
+## Verification
+
+Targeted coverage exercises provider/download deduplication, persisted auto-index,
+missing versus full backfill, group defaults and selection requests, SQL group/
+ungrouped boundaries, native batch submission, migration compatibility, safe
+failed reindexing, completion ordering, and conservative action extraction.
+The real downloaded EmbeddingGemma 2 Q8 GGUF was tested on CPU with synthetic
+public-domain-style text: output is 768 finite normalized values, related text
+ranks above unrelated text, and persistent-session repeats are stable.
+Production frontend/native regression and CUDA installer qualification are
+separate checks; no private meetings are test fixtures or committed artifacts.

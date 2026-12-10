@@ -66,6 +66,7 @@ pub mod parakeet_engine;
 pub mod paths;
 pub mod state;
 pub mod summary;
+mod meeting_batch;
 pub mod tray;
 pub mod utils;
 pub mod whisper_engine;
@@ -823,6 +824,8 @@ pub fn run() {
             api::api_get_meetings,
             api::api_search_transcripts,
             database::repositories::person::api_global_search,
+            meeting_batch::start_meeting_batch,
+            meeting_batch::get_meeting_batch_status,
             embeddings::commands::get_embedding_settings,
             embeddings::commands::save_embedding_settings,
             embeddings::commands::test_remote_embedding_server,
@@ -931,6 +934,7 @@ pub fn run() {
             live_assistant::ask_live_assistant,
             live_assistant::ask_person,
             live_assistant::api_ask_meeting,
+            live_assistant::api_ask_workspace,
             live_assistant::ollama_embed,
             // Built-in AI commands
             summary::summary_engine::commands::builtin_ai_list_models,

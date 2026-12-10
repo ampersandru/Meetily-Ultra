@@ -13,11 +13,10 @@ import {
   Loader2,
   RefreshCw,
   Sparkles,
-  XCircle,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
-interface EmbeddingSettingsData {
+export interface EmbeddingSettingsData {
   provider: 'disabled' | 'local' | 'remote';
   localModelPath: string;
   remoteBaseUrl: string;
@@ -26,6 +25,9 @@ interface EmbeddingSettingsData {
   dimensions: number;
   maxContext: number;
   imageEmbeddingsEnabled: boolean;
+  semanticSearchEnabled: boolean;
+  defaultSearchMode: 'hybrid' | 'keyword' | 'semantic';
+  autoIndexAfterProcessing: boolean;
 }
 
 interface RemoteProbeResult {
@@ -53,17 +55,13 @@ interface IndexStats {
   activeModelId: string | null;
 }
 
-export function EmbeddingSettings() {
-  const [settings, setSettings] = useState<EmbeddingSettingsData>({
-    provider: 'disabled',
-    localModelPath: '',
-    remoteBaseUrl: '',
-    remoteApiKey: '',
-    remoteModel: 'embeddinggemma2',
-    dimensions: 0,
-    maxContext: 2048,
-    imageEmbeddingsEnabled: false,
-  });
+export function EmbeddingSettings({
+  settings,
+  setSettings,
+}: {
+  settings: EmbeddingSettingsData;
+  setSettings: React.Dispatch<React.SetStateAction<EmbeddingSettingsData>>;
+}) {
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [probe, setProbe] = useState<RemoteProbeResult | null>(null);
   const [probeError, setProbeError] = useState<string | null>(null);
@@ -73,7 +71,6 @@ export function EmbeddingSettings() {
   const [saving, setSaving] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [downloadPct, setDownloadPct] = useState<number | null>(null);
-  const [indexing, setIndexing] = useState(false);
 
   const loadAll = useCallback(async () => {
     try {
@@ -88,7 +85,7 @@ export function EmbeddingSettings() {
     } catch (e) {
       console.error('Failed to load embedding settings:', e);
     }
-  }, []);
+  }, [setSettings]);
 
   useEffect(() => {
     void loadAll();
@@ -98,11 +95,14 @@ export function EmbeddingSettings() {
     let cleanup: (() => void) | undefined;
     import('@tauri-apps/api/event')
       .then(({ listen }) =>
-        listen<{ percent?: number }>('embedding-model-download-progress', (ev) => {
-          if (typeof ev.payload?.percent === 'number') {
-            setDownloadPct(Math.round(ev.payload.percent));
-          }
-        }),
+        listen<{ percent?: number }>(
+          'embedding-model-download-progress',
+          (ev) => {
+            if (typeof ev.payload?.percent === 'number') {
+              setDownloadPct(Math.round(ev.payload.percent));
+            }
+          },
+        ),
       )
       .then((unlisten) => {
         cleanup = unlisten;
@@ -121,7 +121,9 @@ export function EmbeddingSettings() {
       const st = await invoke<IndexStats>('get_embedding_index_stats');
       setIndexStats(st);
     } catch (e) {
-      toast.error(typeof e === 'string' ? e : 'Failed to save embedding settings');
+      toast.error(
+        typeof e === 'string' ? e : 'Failed to save embedding settings',
+      );
     } finally {
       setSaving(false);
     }
@@ -135,11 +137,14 @@ export function EmbeddingSettings() {
     setTesting(true);
     setProbeError(null);
     try {
-      const res = await invoke<RemoteProbeResult>('test_remote_embedding_server', {
-        baseUrl: settings.remoteBaseUrl,
-        apiKey: settings.remoteApiKey || null,
-        model: settings.remoteModel || null,
-      });
+      const res = await invoke<RemoteProbeResult>(
+        'test_remote_embedding_server',
+        {
+          baseUrl: settings.remoteBaseUrl,
+          apiKey: settings.remoteApiKey || null,
+          model: settings.remoteModel || null,
+        },
+      );
       setProbe(res);
       if (res.models.length > 0) {
         setAvailableModels(res.models);
@@ -167,33 +172,21 @@ export function EmbeddingSettings() {
     setDownloading(true);
     setDownloadPct(0);
     try {
-      const status = await invoke<LocalModelStatus>('download_local_embedding_model');
+      const status = await invoke<LocalModelStatus>(
+        'download_local_embedding_model',
+      );
       setLocalStatus(status);
-      setSettings((prev) => ({ ...prev, localModelPath: status.path, provider: 'local' }));
+      await handleSave({
+        ...settings,
+        localModelPath: status.path,
+        provider: 'local',
+      });
       toast.success('Downloaded embeddinggemma2 GGUF');
     } catch (e) {
       toast.error(typeof e === 'string' ? e : 'Download failed');
     } finally {
       setDownloading(false);
       setDownloadPct(null);
-    }
-  };
-
-  const handleBackfill = async () => {
-    setIndexing(true);
-    try {
-      const res = await invoke<{ indexedMeetings: number; totalChunks: number; skippedMeetings: number }>(
-        'backfill_embeddings',
-      );
-      toast.success(
-        `Indexed ${res.indexedMeetings} meeting(s) (${res.totalChunks} chunks; ${res.skippedMeetings} already indexed)`,
-      );
-      const st = await invoke<IndexStats>('get_embedding_index_stats');
-      setIndexStats(st);
-    } catch (e) {
-      toast.error(typeof e === 'string' ? e : 'Indexing failed');
-    } finally {
-      setIndexing(false);
     }
   };
 
@@ -206,16 +199,16 @@ export function EmbeddingSettings() {
             Semantic Search Embeddings (EmbeddingGemma 2)
           </h3>
           <p className="mt-1 text-[13px] text-af-text-3">
-            Embed past transcripts, summaries, and notes for hybrid semantic + keyword search and MCP Q&amp;A.
+            Embed past transcripts, summaries, and notes for hybrid semantic +
+            keyword search and MCP Q&amp;A.
           </p>
         </div>
       </div>
 
       {/* Provider selector */}
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-2 gap-2">
         {(
           [
-            { id: 'disabled', label: 'Disabled', icon: XCircle },
             { id: 'local', label: 'Local (CUDA / Metal)', icon: Cpu },
             { id: 'remote', label: 'Remote Server', icon: Globe },
           ] as const
@@ -225,7 +218,7 @@ export function EmbeddingSettings() {
             <button
               key={id}
               type="button"
-              onClick={() => setSettings((prev) => ({ ...prev, provider: id }))}
+              onClick={() => void handleSave({ ...settings, provider: id })}
               className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-[13px] font-medium transition-colors ${
                 active
                   ? 'border-af-accent bg-af-accent/10 text-af-text'
@@ -248,20 +241,30 @@ export function EmbeddingSettings() {
                 On-device EmbeddingGemma 2 (GGUF via llama-helper)
               </div>
               <p className="text-[12px] text-af-text-3">
-                Uses your local GPU (CUDA / Metal / Vulkan / ROCm) when available, falling back to CPU.
+                Uses your local GPU (CUDA / Metal / Vulkan / ROCm) when
+                available, falling back to CPU.
               </p>
             </div>
             {localStatus?.installed ? (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-af-success/15 px-2.5 py-1 text-xs font-medium text-af-success">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                Installed ({(localStatus.sizeBytes / (1024 * 1024)).toFixed(0)} MB)
+                Installed ({(localStatus.sizeBytes / (1024 * 1024)).toFixed(
+                  0,
+                )}{' '}
+                MB)
               </span>
             ) : (
-              <Button size="sm" variant="secondary" onClick={handleDownloadLocal} disabled={downloading}>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={handleDownloadLocal}
+                disabled={downloading}
+              >
                 {downloading ? (
                   <>
                     <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                    Downloading{downloadPct !== null ? ` ${downloadPct}%` : '...'}
+                    Downloading
+                    {downloadPct !== null ? ` ${downloadPct}%` : '...'}
                   </>
                 ) : (
                   <>
@@ -279,8 +282,16 @@ export function EmbeddingSettings() {
             <input
               type="text"
               value={settings.localModelPath}
-              onChange={(e) => setSettings((prev) => ({ ...prev, localModelPath: e.target.value }))}
-              placeholder={localStatus?.path || 'models/embeddings/embeddinggemma-2-Q8_0.gguf'}
+              onChange={(e) =>
+                setSettings((prev) => ({
+                  ...prev,
+                  localModelPath: e.target.value,
+                }))
+              }
+              placeholder={
+                localStatus?.path ||
+                'models/embeddings/embeddinggemma-2-Q8_0.gguf'
+              }
               className="w-full rounded-lg border border-af-border bg-af-panel-2 px-3 py-1.5 text-[13px] text-af-text"
             />
           </div>
@@ -298,7 +309,12 @@ export function EmbeddingSettings() {
               <input
                 type="url"
                 value={settings.remoteBaseUrl}
-                onChange={(e) => setSettings((prev) => ({ ...prev, remoteBaseUrl: e.target.value }))}
+                onChange={(e) =>
+                  setSettings((prev) => ({
+                    ...prev,
+                    remoteBaseUrl: e.target.value,
+                  }))
+                }
                 placeholder="https://embed.example.com/v1"
                 className="w-full rounded-lg border border-af-border bg-af-panel-2 px-3 py-1.5 text-[13px] text-af-text"
               />
@@ -310,7 +326,12 @@ export function EmbeddingSettings() {
               <input
                 type="password"
                 value={settings.remoteApiKey}
-                onChange={(e) => setSettings((prev) => ({ ...prev, remoteApiKey: e.target.value }))}
+                onChange={(e) =>
+                  setSettings((prev) => ({
+                    ...prev,
+                    remoteApiKey: e.target.value,
+                  }))
+                }
                 placeholder="sk-... (leave empty if none)"
                 className="w-full rounded-lg border border-af-border bg-af-panel-2 px-3 py-1.5 text-[13px] text-af-text"
               />
@@ -325,12 +346,20 @@ export function EmbeddingSettings() {
               {availableModels.length > 0 ? (
                 <select
                   value={settings.remoteModel}
-                  onChange={(e) => setSettings((prev) => ({ ...prev, remoteModel: e.target.value }))}
+                  onChange={(e) =>
+                    setSettings((prev) => ({
+                      ...prev,
+                      remoteModel: e.target.value,
+                    }))
+                  }
                   className="w-full rounded-lg border border-af-border bg-af-panel-2 px-3 py-1.5 text-[13px] text-af-text"
                 >
-                  {!availableModels.includes(settings.remoteModel) && settings.remoteModel && (
-                    <option value={settings.remoteModel}>{settings.remoteModel}</option>
-                  )}
+                  {!availableModels.includes(settings.remoteModel) &&
+                    settings.remoteModel && (
+                      <option value={settings.remoteModel}>
+                        {settings.remoteModel}
+                      </option>
+                    )}
                   {availableModels.map((m) => (
                     <option key={m} value={m}>
                       {m}
@@ -341,13 +370,23 @@ export function EmbeddingSettings() {
                 <input
                   type="text"
                   value={settings.remoteModel}
-                  onChange={(e) => setSettings((prev) => ({ ...prev, remoteModel: e.target.value }))}
+                  onChange={(e) =>
+                    setSettings((prev) => ({
+                      ...prev,
+                      remoteModel: e.target.value,
+                    }))
+                  }
                   placeholder="embeddinggemma2"
                   className="w-full rounded-lg border border-af-border bg-af-panel-2 px-3 py-1.5 text-[13px] text-af-text"
                 />
               )}
             </div>
-            <Button size="sm" variant="secondary" onClick={handleTestRemote} disabled={testing}>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={handleTestRemote}
+              disabled={testing}
+            >
               {testing ? (
                 <>
                   <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
@@ -379,14 +418,18 @@ export function EmbeddingSettings() {
                 <div>
                   <span className="text-af-text-4 block">Max Context</span>
                   <span className="font-mono font-medium text-af-text">
-                    {(probe?.maxContext ?? settings.maxContext).toLocaleString()} tokens
+                    {(
+                      probe?.maxContext ?? settings.maxContext
+                    ).toLocaleString()}{' '}
+                    tokens
                   </span>
                 </div>
                 <div>
                   <span className="text-af-text-4 block">Image Embeddings</span>
                   <span className="inline-flex items-center gap-1 font-medium text-af-text">
                     <ImageIcon className="h-3 w-3" />
-                    {(probe?.imageEmbeddingsEnabled ?? settings.imageEmbeddingsEnabled)
+                    {(probe?.imageEmbeddingsEnabled ??
+                    settings.imageEmbeddingsEnabled)
                       ? 'Enabled'
                       : 'Disabled'}
                   </span>
@@ -409,25 +452,14 @@ export function EmbeddingSettings() {
           <Database className="h-3.5 w-3.5" />
           {indexStats ? (
             <span>
-              {indexStats.indexedMeetings}/{indexStats.totalMeetings} meetings indexed ({indexStats.totalChunks} chunks)
+              {indexStats.indexedMeetings}/{indexStats.totalMeetings} meetings
+              indexed ({indexStats.totalChunks} chunks)
             </span>
           ) : (
             <span>Loading index stats...</span>
           )}
         </div>
         <div className="flex items-center gap-2">
-          {settings.provider !== 'disabled' && (
-            <Button size="sm" variant="secondary" onClick={handleBackfill} disabled={indexing}>
-              {indexing ? (
-                <>
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                  Indexing...
-                </>
-              ) : (
-                'Index past meetings'
-              )}
-            </Button>
-          )}
           <Button size="sm" onClick={() => handleSave()} disabled={saving}>
             {saving ? 'Saving...' : 'Save Embedding Settings'}
           </Button>

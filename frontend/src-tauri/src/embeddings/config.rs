@@ -24,6 +24,8 @@ pub struct EmbeddingSettings {
     /// "hybrid" | "keyword" | "semantic"
     #[serde(default = "default_search_mode")]
     pub default_search_mode: String,
+    #[serde(default)]
+    pub auto_index_after_processing: bool,
 }
 
 fn default_true() -> bool {
@@ -37,7 +39,7 @@ fn default_search_mode() -> String {
 impl Default for EmbeddingSettings {
     fn default() -> Self {
         Self {
-            provider: "disabled".to_string(),
+            provider: "local".to_string(),
             local_model_path: String::new(),
             remote_base_url: String::new(),
             remote_api_key: String::new(),
@@ -45,8 +47,9 @@ impl Default for EmbeddingSettings {
             dimensions: 0,
             max_context: 2048,
             image_embeddings_enabled: false,
-            semantic_search_enabled: true,
+            semantic_search_enabled: false,
             default_search_mode: "hybrid".to_string(),
+            auto_index_after_processing: false,
         }
     }
 }
@@ -89,7 +92,7 @@ pub async fn load_settings(pool: &SqlitePool) -> Result<EmbeddingSettings, sqlx:
     let row = sqlx::query(
         "SELECT provider, local_model_path, remote_base_url, remote_api_key, remote_model,
                 dimensions, max_context, image_embeddings_enabled,
-                semantic_search_enabled, default_search_mode
+                semantic_search_enabled, default_search_mode, auto_index_after_processing
          FROM embedding_settings WHERE id = 'default'",
     )
     .fetch_optional(pool)
@@ -100,7 +103,13 @@ pub async fn load_settings(pool: &SqlitePool) -> Result<EmbeddingSettings, sqlx:
     };
 
     Ok(EmbeddingSettings {
-        provider: row.try_get("provider").unwrap_or_else(|_| "disabled".into()),
+        auto_index_after_processing: row
+            .try_get::<i64, _>("auto_index_after_processing")
+            .unwrap_or(0)
+            != 0,
+        provider: row
+            .try_get("provider")
+            .unwrap_or_else(|_| "disabled".into()),
         local_model_path: row.try_get("local_model_path").unwrap_or_default(),
         remote_base_url: row.try_get("remote_base_url").unwrap_or_default(),
         remote_api_key: row.try_get("remote_api_key").unwrap_or_default(),
@@ -109,8 +118,14 @@ pub async fn load_settings(pool: &SqlitePool) -> Result<EmbeddingSettings, sqlx:
             .unwrap_or_else(|_| "embeddinggemma2".into()),
         dimensions: row.try_get("dimensions").unwrap_or(0),
         max_context: row.try_get("max_context").unwrap_or(2048),
-        image_embeddings_enabled: row.try_get::<i64, _>("image_embeddings_enabled").unwrap_or(0) != 0,
-        semantic_search_enabled: row.try_get::<i64, _>("semantic_search_enabled").unwrap_or(1) != 0,
+        image_embeddings_enabled: row
+            .try_get::<i64, _>("image_embeddings_enabled")
+            .unwrap_or(0)
+            != 0,
+        semantic_search_enabled: row
+            .try_get::<i64, _>("semantic_search_enabled")
+            .unwrap_or(1)
+            != 0,
         default_search_mode: row
             .try_get("default_search_mode")
             .unwrap_or_else(|_| "hybrid".into()),
@@ -125,8 +140,8 @@ pub async fn save_settings(
         "INSERT INTO embedding_settings
             (id, provider, local_model_path, remote_base_url, remote_api_key, remote_model,
              dimensions, max_context, image_embeddings_enabled,
-             semantic_search_enabled, default_search_mode, updated_at)
-         VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+             semantic_search_enabled, default_search_mode, auto_index_after_processing, updated_at)
+         VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
          ON CONFLICT(id) DO UPDATE SET
             provider = excluded.provider,
             local_model_path = excluded.local_model_path,
@@ -138,6 +153,7 @@ pub async fn save_settings(
             image_embeddings_enabled = excluded.image_embeddings_enabled,
             semantic_search_enabled = excluded.semantic_search_enabled,
             default_search_mode = excluded.default_search_mode,
+            auto_index_after_processing = excluded.auto_index_after_processing,
             updated_at = datetime('now')",
     )
     .bind(&settings.provider)
@@ -147,10 +163,61 @@ pub async fn save_settings(
     .bind(&settings.remote_model)
     .bind(settings.dimensions)
     .bind(settings.max_context)
-    .bind(if settings.image_embeddings_enabled { 1i64 } else { 0i64 })
-    .bind(if settings.semantic_search_enabled { 1i64 } else { 0i64 })
+    .bind(if settings.image_embeddings_enabled {
+        1i64
+    } else {
+        0i64
+    })
+    .bind(if settings.semantic_search_enabled {
+        1i64
+    } else {
+        0i64
+    })
     .bind(&settings.default_search_mode)
+    .bind(if settings.auto_index_after_processing {
+        1i64
+    } else {
+        0i64
+    })
     .execute(pool)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn upgrade_preserves_remote_settings_and_round_trips_auto_index() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::raw_sql("CREATE TABLE meetings(id TEXT PRIMARY KEY);")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::raw_sql(include_str!(
+            "../../migrations/20261209000000_add_embeddings_and_mcp.sql"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE embedding_settings SET provider='remote',remote_base_url='http://localhost:8080',semantic_search_enabled=1").execute(&pool).await.unwrap();
+        sqlx::raw_sql(include_str!(
+            "../../migrations/20261210000000_search_auto_index.sql"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut settings = load_settings(&pool).await.unwrap();
+        assert_eq!(settings.provider, "remote");
+        assert!(settings.semantic_search_enabled);
+        assert!(!settings.auto_index_after_processing);
+        settings.auto_index_after_processing = true;
+        save_settings(&pool, &settings).await.unwrap();
+        assert!(
+            load_settings(&pool)
+                .await
+                .unwrap()
+                .auto_index_after_processing
+        );
+    }
 }

@@ -782,6 +782,8 @@ async fn run_retranscription<R: Runtime>(
         warn!("Failed to update metadata.json: {}", e);
     }
 
+    sqlx::query("UPDATE meetings SET search_post_transcribed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id=?")
+        .bind(&meeting_id).execute(pool).await?;
     emit_progress(&app, &meeting_id, "complete", 100, "Retranscription complete");
 
     Ok(RetranscriptionResult {
@@ -1467,4 +1469,11 @@ mod tests {
         assert!(!AUDIO_EXTENSIONS.contains(&"txt"));
         assert!(!AUDIO_EXTENSIONS.contains(&"pdf"));
     }
+}
+
+pub(crate) async fn retranscribe_for_batch<R: Runtime>(app: AppHandle<R>, meeting_id: String, folder: String, provider: String, model: String) -> Result<RetranscriptionResult, String> {
+    let guard = RetranscriptionGuard::acquire(&meeting_id)?;
+    let vocabulary = VocabularyRepository::get_effective(app.state::<AppState>().db_manager.pool(), Some(&meeting_id)).await.map_err(|e| e.to_string())?;
+    let _operation_guard = crate::diarization::operation_guard().await;
+    start_retranscription(guard, app, meeting_id, folder, None, Some(model), Some(provider), vocabulary).await.map_err(|e| e.to_string())
 }

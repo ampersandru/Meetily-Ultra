@@ -692,6 +692,7 @@ impl SummaryService {
                             meeting_id
                         );
                         emit_progress("completed", "Summary ready", Some(result_json));
+                        crate::embeddings::indexer::schedule_auto_index(pool.clone(), meeting_id.clone());
                     }
                 }
             }

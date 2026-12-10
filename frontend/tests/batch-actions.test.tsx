@@ -1,0 +1,24 @@
+import React from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { afterEach, expect, mock, test } from 'bun:test';
+const calls:any[]=[];
+let running=false;
+mock.module('@tauri-apps/api/core',()=>({invoke:async(command:string,args:any)=>{calls.push([command,args]);if(command==='start_meeting_batch')running=true;return {running,entries:[]}}}));
+mock.module('sonner',()=>({toast:{success:()=>{},error:()=>{}}}));
+mock.module('@/components/ui/button',()=>({Button:({children,...props}:any)=><button {...props}>{children}</button>}));
+mock.module('@/components/ui/dialog',()=>Object.fromEntries(['Dialog','DialogContent','DialogDescription','DialogFooter','DialogHeader','DialogTitle'].map(key=>[key,({children,...props}:any)=><div {...props}>{children}</div>])));
+const {BatchActionsDialog}=await import('../src/components/meetings/BatchActionsDialog');
+let root:ReactTestRenderer;
+afterEach(async()=>{await act(async()=>root?.unmount());calls.length=0;running=false});
+test('selected batch operations are handed to a native job; closing does not cancel',async()=>{
+ let closed=false;
+ await act(async()=>{root=create(<BatchActionsDialog open onOpenChange={()=>closed=true} meetingIds={['a','b']}/>)});
+ const run=()=>root.root.findAllByType('button').find(n=>n.props.children==='Run batch')!;
+ expect(run().props.disabled).toBe(true);
+ await act(async()=>root.root.findAllByType('input')[0].props.onChange({target:{checked:true}}));
+ await act(async()=>root.root.findAllByType('input')[2].props.onChange({target:{checked:true}}));
+ await act(async()=>run().props.onClick());
+ expect(calls).toContainEqual(['start_meeting_batch',{meetingIds:['a','b'],options:{transcribe:true,speakers:false,summary:true}}]);
+ await act(async()=>root.root.findAllByType('button').find(n=>n.props.children==='Close')!.props.onClick());expect(closed).toBe(true);
+ expect(calls.some(([name])=>name.includes('cancel'))).toBe(false);
+});

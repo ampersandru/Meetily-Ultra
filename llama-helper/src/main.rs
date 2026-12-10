@@ -8,11 +8,11 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use encoding_rs;
-use llama_cpp_2::context::params::LlamaContextParams;
+use llama_cpp_2::context::params::{LlamaContextParams, LlamaPoolingType};
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::params::LlamaModelParams;
-use llama_cpp_2::model::{AddBos, LlamaModel};
+use llama_cpp_2::model::LlamaModel;
 use serde::{Deserialize, Serialize};
 
 // ============================================================================
@@ -499,9 +499,7 @@ impl ModelState {
             .new_context(&self.backend, ctx_params)
             .context("unable to create the llama_context")?;
 
-        let tokens_list = model
-            .str_to_token(&prompt, AddBos::Always)
-            .with_context(|| "failed to tokenize prompt")?;
+        let tokens_list = model.vocab().tokenize(prompt.as_bytes(), true, true);
 
         eprintln!("📝 Tokenized prompt: {} tokens", tokens_list.len());
 
@@ -537,6 +535,7 @@ impl ModelState {
             if sampling.uses_penalties() {
                 LlamaSampler::chain_simple([
                     LlamaSampler::penalties(
+                        model.vocab().n_tokens(),
                         sampling.penalty_last_n,
                         sampling.repeat_penalty,
                         sampling.frequency_penalty,
@@ -550,6 +549,7 @@ impl ModelState {
         } else if sampling.uses_penalties() {
             LlamaSampler::chain_simple([
                 LlamaSampler::penalties(
+                        model.vocab().n_tokens(),
                     sampling.penalty_last_n,
                     sampling.repeat_penalty,
                     sampling.frequency_penalty,
@@ -580,7 +580,7 @@ impl ModelState {
             let token = sampler.as_mut().sample(&ctx, batch.n_tokens() - 1);
             sampler.as_mut().accept(token);
 
-            if model.is_eog_token(token) {
+            if model.vocab().is_eog(token) {
                 eprintln!(
                     "✓ End-of-generation token reached (generated {} chars)",
                     output.len()
@@ -588,18 +588,7 @@ impl ModelState {
                 break;
             }
 
-            let output_bytes = match model.token_to_piece_bytes(token, 32, true, None) {
-                Err(llama_cpp_2::TokenToStringError::InsufficientBufferSpace(size)) => {
-                    let required_size: usize = size
-                        .checked_neg()
-                        .context("Invalid token piece buffer size")?
-                        .try_into()
-                        .context("Invalid token piece buffer size")?;
-                    model.token_to_piece_bytes(token, required_size, true, None)
-                }
-                result => result,
-            }
-            .context("Failed to convert token to bytes")?;
+            let output_bytes = model.vocab().token_to_piece(token, true, None);
 
             let mut token_text = String::with_capacity(32);
             let _ = decoder.decode_to_string(&output_bytes, &mut token_text, false);
@@ -677,20 +666,19 @@ impl ModelState {
             .with_n_ctx(NonZeroU32::new(n_ctx))
             .with_n_batch(n_batch)
             .with_n_ubatch(n_ubatch)
-            .with_embeddings(true);
+            .with_embeddings(true)
+            .with_pooling_type(LlamaPoolingType::Mean);
 
         let mut ctx = model
             .new_context(&self.backend, ctx_params)
             .context("Failed to create embedding context")?;
 
         let mut embeddings = Vec::with_capacity(texts.len());
-        let mut dimensions = model.n_embd() as usize;
+        let mut dimensions = model.n_embd_out() as usize;
 
         for text in &texts {
             ctx.clear_kv_cache();
-            let mut tokens = model
-                .str_to_token(text, AddBos::Always)
-                .context("Failed to tokenize embedding input")?;
+            let mut tokens = model.vocab().tokenize(text.as_bytes(), true, true);
 
             if tokens.is_empty() {
                 embeddings.push(vec![0.0; dimensions]);
@@ -715,10 +703,10 @@ impl ModelState {
 
             let raw = ctx
                 .embeddings_seq_ith(0)
-                .or_else(|_| ctx.embeddings_ith(last_idx as i32))
-                .context("Failed to extract embeddings from context")?;
+                                .context("Failed to extract embeddings from context")?;
 
             dimensions = raw.len();
+            anyhow::ensure!(raw.iter().all(|v| v.is_finite()), "Embedding contains non-finite values");
             let norm: f32 = raw.iter().map(|v| v * v).sum::<f32>().sqrt();
             let normalized = if norm > 1e-12 {
                 raw.iter().map(|v| v / norm).collect()

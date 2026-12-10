@@ -9,6 +9,7 @@ use super::provider::embed_texts;
 const TARGET_CHUNK_CHARS: usize = 900;
 const CHUNK_OVERLAP_CHARS: usize = 150;
 const EMBED_BATCH_SIZE: usize = 16;
+static INDEX_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Debug, Clone)]
 struct PendingChunk {
@@ -33,6 +34,8 @@ pub struct BackfillResult {
     pub indexed_meetings: usize,
     pub total_chunks: usize,
     pub skipped_meetings: usize,
+    pub failed_meetings: usize,
+    pub first_error: Option<String>,
 }
 
 pub fn encode_vector(vec: &[f32]) -> Vec<u8> {
@@ -50,7 +53,10 @@ pub fn decode_vector(bytes: &[u8]) -> Vec<f32> {
         .collect()
 }
 
-pub async fn delete_meeting_embeddings(pool: &SqlitePool, meeting_id: &str) -> Result<(), sqlx::Error> {
+pub async fn delete_meeting_embeddings(
+    pool: &SqlitePool,
+    meeting_id: &str,
+) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM embedding_chunks WHERE meeting_id = ?")
         .bind(meeting_id)
         .execute(pool)
@@ -95,11 +101,7 @@ pub async fn get_index_stats(
     })
 }
 
-fn chunk_text_blocks(
-    source_type: &'static str,
-    text: &str,
-    start_index: i64,
-) -> Vec<PendingChunk> {
+fn chunk_text_blocks(source_type: &'static str, text: &str, start_index: i64) -> Vec<PendingChunk> {
     let cleaned = text.trim();
     if cleaned.is_empty() {
         return Vec::new();
@@ -160,6 +162,7 @@ pub async fn index_meeting(
     settings: &EmbeddingSettings,
     meeting_id: &str,
 ) -> Result<usize> {
+    let _index_guard = INDEX_LOCK.lock().await;
     let model_id = settings
         .active_model_id()
         .ok_or_else(|| anyhow!("Embeddings are not enabled or configured"))?;
@@ -316,9 +319,13 @@ pub async fn index_meeting(
     }
     tx.commit().await?;
 
+    // Update only detected metadata: a long-running backfill must not overwrite newer provider/toggle changes.
     // Update cached dimensions/max_context if newly discovered
     if detected_dims > 0 && (settings.dimensions != detected_dims as i64) {
-        let mut updated = settings.clone();
+        let mut updated = super::config::load_settings(pool).await?;
+        if updated.active_model_id() != settings.active_model_id() {
+            return Ok(pending.len());
+        }
         updated.dimensions = detected_dims as i64;
         if detected_ctx > 0 {
             updated.max_context = detected_ctx as i64;
@@ -338,21 +345,16 @@ pub async fn backfill_all_meetings(
         .active_model_id()
         .ok_or_else(|| anyhow!("Embeddings are not enabled or configured"))?;
 
-    if force {
-        sqlx::query("DELETE FROM embedding_chunks")
-            .execute(pool)
+    let meeting_ids: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM meetings ORDER BY created_at DESC")
+            .fetch_all(pool)
             .await?;
-    }
-
-    let meeting_ids: Vec<String> = sqlx::query_scalar(
-        "SELECT id FROM meetings ORDER BY created_at DESC",
-    )
-    .fetch_all(pool)
-    .await?;
 
     let mut indexed_meetings = 0usize;
     let mut total_chunks = 0usize;
     let mut skipped_meetings = 0usize;
+    let mut failed_meetings = 0usize;
+    let mut first_error = None;
 
     for meeting_id in meeting_ids {
         if !force {
@@ -378,6 +380,10 @@ pub async fn backfill_all_meetings(
             }
             Ok(_) => skipped_meetings += 1,
             Err(e) => {
+                failed_meetings += 1;
+                if first_error.is_none() {
+                    first_error = Some(e.to_string());
+                }
                 log::warn!("Failed to index meeting {}: {}", meeting_id, e);
             }
         }
@@ -387,6 +393,8 @@ pub async fn backfill_all_meetings(
         indexed_meetings,
         total_chunks,
         skipped_meetings,
+        failed_meetings,
+        first_error,
     })
 }
 
@@ -403,4 +411,156 @@ fn extract_visible_summary(raw: &str) -> String {
         }
     }
     trimmed.to_string()
+}
+
+/// Trigger only after a newly saved summary follows a successful post-call pass.
+/// The native task owns indexing if the meeting view is closed.
+pub fn schedule_auto_index(pool: SqlitePool, meeting_id: String) {
+    tauri::async_runtime::spawn(async move {
+        let result: Result<()> = async {
+            let settings = super::config::load_settings(&pool).await?;
+            if !settings.semantic_search_enabled || !settings.auto_index_after_processing {
+                return Ok(());
+            }
+            let ready = auto_index_ready(&pool, &meeting_id).await?;
+            if ready {
+                index_meeting(&pool, &settings, &meeting_id).await?;
+            }
+            Ok(())
+        }
+        .await;
+        if let Err(error) = result {
+            log::warn!(
+                "Automatic search indexing failed for {}: {}",
+                meeting_id,
+                error
+            );
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    #[tokio::test]
+    async fn missing_only_skips_existing_and_failed_force_preserves_index() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::raw_sql("CREATE TABLE meetings(id TEXT PRIMARY KEY,title TEXT,created_at TEXT);CREATE TABLE transcripts(meeting_id TEXT,transcript TEXT,speaker TEXT);CREATE TABLE summary_processes(meeting_id TEXT,result TEXT);CREATE TABLE meeting_notes(meeting_id TEXT,notes_markdown TEXT);
+   INSERT INTO meetings VALUES('a','A','2026'),('b','B','2026');INSERT INTO transcripts VALUES('a','Existing meeting',NULL),('b','Missing meeting',NULL);").execute(&pool).await.unwrap();
+        sqlx::raw_sql(include_str!(
+            "../../migrations/20261209000000_add_embeddings_and_mcp.sql"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::raw_sql(include_str!(
+            "../../migrations/20261210000000_search_auto_index.sql"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for n in 0..3 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut data = vec![];
+                loop {
+                    let mut buf = [0u8; 4096];
+                    let count = socket.read(&mut buf).await.unwrap();
+                    if count == 0 {
+                        break;
+                    }
+                    data.extend_from_slice(&buf[..count]);
+                    if let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let header = String::from_utf8_lossy(&data[..pos]);
+                        let len = header
+                            .lines()
+                            .find_map(|l| {
+                                l.to_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .and_then(|s| s.trim().parse::<usize>().ok())
+                            })
+                            .unwrap_or(0);
+                        if data.len() >= pos + 4 + len {
+                            break;
+                        }
+                    }
+                }
+                let (status, body) = if n == 0 {
+                    ("200 OK", r#"{"data":[{"index":0,"embedding":[1.0,0.0]}]}"#)
+                } else {
+                    ("500 Error", "test failure")
+                };
+                let response = format!(
+                    "HTTP/1.1 {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    status,
+                    body.len(),
+                    body
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        let settings = EmbeddingSettings {
+            provider: "remote".into(),
+            remote_base_url: format!("http://{}", addr),
+            remote_model: "test".into(),
+            dimensions: 2,
+            ..Default::default()
+        };
+        save_settings(&pool, &settings).await.unwrap();
+        sqlx::query("INSERT INTO embedding_chunks(id,meeting_id,source_type,chunk_index,content,model_id,dimensions,vector) VALUES('old','a','transcript',0,'original','remote:test',2,?)").bind(encode_vector(&[0.,1.])).execute(&pool).await.unwrap();
+        let result = backfill_all_meetings(&pool, &settings, false)
+            .await
+            .unwrap();
+        assert_eq!(result.indexed_meetings, 1);
+        assert_eq!(result.skipped_meetings, 1);
+        assert_eq!(result.failed_meetings, 0);
+        let result = backfill_all_meetings(&pool, &settings, true).await.unwrap();
+        assert_eq!(result.failed_meetings, 2);
+        assert!(result.first_error.is_some());
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM embedding_chunks")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 2);
+        let old: String = sqlx::query_scalar("SELECT content FROM embedding_chunks WHERE id='old'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(old, "original");
+        server.await.unwrap();
+    }
+}
+
+async fn auto_index_ready(pool: &SqlitePool, meeting_id: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM meetings m JOIN summary_processes s ON s.meeting_id=m.id WHERE m.id=? AND m.search_post_transcribed_at IS NOT NULL AND lower(s.status)='completed' AND julianday(s.end_time)>=julianday(m.search_post_transcribed_at))")
+                .bind(meeting_id).fetch_one(pool).await
+}
+
+#[cfg(test)]
+mod auto_index_tests {
+    use super::*;
+    #[tokio::test]
+    async fn requires_successful_post_call_pass_and_a_newer_completed_summary() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::raw_sql("CREATE TABLE meetings(id TEXT,search_post_transcribed_at TEXT);CREATE TABLE summary_processes(meeting_id TEXT,status TEXT,end_time TEXT);INSERT INTO meetings VALUES('a',NULL);INSERT INTO summary_processes VALUES('a','completed','2026-12-10T12:00:00Z');").execute(&pool).await.unwrap();
+        assert!(!auto_index_ready(&pool, "a").await.unwrap());
+        sqlx::query("UPDATE meetings SET search_post_transcribed_at='2026-12-10T13:00:00Z'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(!auto_index_ready(&pool, "a").await.unwrap());
+        sqlx::query("UPDATE summary_processes SET end_time='2026-12-10T14:00:00Z'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(auto_index_ready(&pool, "a").await.unwrap());
+        sqlx::query("UPDATE summary_processes SET status='failed'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(!auto_index_ready(&pool, "a").await.unwrap());
+    }
 }

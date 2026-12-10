@@ -73,6 +73,8 @@ lazy_static::lazy_static! {
     static ref SIDECAR_MANAGER: Arc<Mutex<Option<Arc<SidecarManager>>>> = Arc::new(Mutex::new(None));
 }
 
+static INFERENCE_LOCK: Mutex<()> = Mutex::const_new(());
+
 // Model path cache to avoid repeated filesystem I/O and model lookups
 static MODEL_PATH_CACHE: Lazy<RwLock<HashMap<String, PathBuf>>> = Lazy::new(|| {
     RwLock::new(HashMap::new())
@@ -88,10 +90,11 @@ pub async fn init_sidecar_manager(app_data_dir: PathBuf) -> Result<()> {
 
 /// Get the global sidecar manager
 async fn get_sidecar_manager() -> Result<Arc<SidecarManager>> {
-    let global_manager = SIDECAR_MANAGER.lock().await;
-    global_manager
-        .clone()
-        .ok_or_else(|| anyhow!("Sidecar manager not initialized. Call init_sidecar_manager first."))
+    let mut global_manager = SIDECAR_MANAGER.lock().await;
+    if global_manager.is_none() {
+        *global_manager = Some(Arc::new(SidecarManager::new(crate::paths::install_data_root())?));
+    }
+    Ok(global_manager.clone().unwrap())
 }
 
 /// Get cached model path with read-through caching to avoid repeated filesystem I/O
@@ -169,6 +172,7 @@ pub async fn generate_with_builtin(
     let model_def = models::get_model_by_name(model_name)
         .ok_or_else(|| anyhow!("Unknown model: {}", model_name))?;
 
+    let _inference_guard = INFERENCE_LOCK.lock().await;
     // Resolve model path with caching (avoids repeated filesystem I/O)
     let model_path = get_cached_model_path(app_data_dir, model_name)?;
 
@@ -318,6 +322,8 @@ pub async fn embed_texts_with_path(
     texts: Vec<String>,
     context_size: Option<u32>,
 ) -> Result<LocalEmbeddingOutput> {
+    let _inference_guard = INFERENCE_LOCK.lock().await;
+    if crate::audio::recording_commands::is_recording().await { return Err(anyhow!("Local indexing is paused during recording")); }
     if !model_path.exists() {
         return Err(anyhow!(
             "Local embedding model not found at {}",
@@ -444,4 +450,9 @@ mod embedding_response_tests {
         assert!(generation_text(Response::Embeddings{embeddings:vec![vec![1.0]],dimensions:1,max_context:2048,error:None}).is_err());
         assert!(generation_text(Response::Response{text:String::new(),error:Some("failed".into())}).is_err());
     }
+}
+
+pub async fn loaded_model_path() -> Option<PathBuf> {
+    let manager = SIDECAR_MANAGER.lock().await.clone()?;
+    manager.loaded_model_path().await
 }

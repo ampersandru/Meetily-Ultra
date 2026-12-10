@@ -3,41 +3,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
-import {
-  CheckCircle2,
-  Cpu,
-  Database,
-  Download,
-  Loader2,
-  RefreshCw,
-  Search,
-  Sparkles,
-} from 'lucide-react';
+import { Database, Loader2, RefreshCw, Search, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
+import {
+  EmbeddingSettings,
+  type EmbeddingSettingsData,
+} from './EmbeddingSettings';
 
 type SearchMode = 'hybrid' | 'keyword' | 'semantic';
-
-interface EmbeddingSettingsData {
-  provider: 'disabled' | 'local' | 'remote';
-  localModelPath: string;
-  remoteBaseUrl: string;
-  remoteApiKey: string;
-  remoteModel: string;
-  dimensions: number;
-  maxContext: number;
-  imageEmbeddingsEnabled: boolean;
-  semanticSearchEnabled: boolean;
-  defaultSearchMode: SearchMode;
-}
-
-interface LocalModelStatus {
-  installed: boolean;
-  path: string;
-  sizeBytes: number;
-  filename: string;
-  downloadUrl: string;
-}
 
 interface IndexStats {
   totalMeetings: number;
@@ -48,7 +22,7 @@ interface IndexStats {
 
 export function SearchSettings() {
   const [settings, setSettings] = useState<EmbeddingSettingsData>({
-    provider: 'disabled',
+    provider: 'local',
     localModelPath: '',
     remoteBaseUrl: '',
     remoteApiKey: '',
@@ -56,25 +30,21 @@ export function SearchSettings() {
     dimensions: 0,
     maxContext: 2048,
     imageEmbeddingsEnabled: false,
-    semanticSearchEnabled: true,
+    semanticSearchEnabled: false,
     defaultSearchMode: 'hybrid',
+    autoIndexAfterProcessing: false,
   });
-  const [localStatus, setLocalStatus] = useState<LocalModelStatus | null>(null);
   const [indexStats, setIndexStats] = useState<IndexStats | null>(null);
   const [saving, setSaving] = useState(false);
-  const [downloading, setDownloading] = useState(false);
-  const [downloadPct, setDownloadPct] = useState<number | null>(null);
   const [reindexing, setReindexing] = useState(false);
 
   const loadAll = useCallback(async () => {
     try {
-      const [s, ls, st] = await Promise.all([
+      const [s, st] = await Promise.all([
         invoke<EmbeddingSettingsData>('get_embedding_settings'),
-        invoke<LocalModelStatus>('get_local_embedding_model_status'),
         invoke<IndexStats>('get_embedding_index_stats'),
       ]);
       setSettings(s);
-      setLocalStatus(ls);
       setIndexStats(st);
     } catch (e) {
       console.error('Failed to load search settings:', e);
@@ -86,21 +56,10 @@ export function SearchSettings() {
   }, [loadAll]);
 
   useEffect(() => {
-    let cleanup: (() => void) | undefined;
-    import('@tauri-apps/api/event')
-      .then(({ listen }) =>
-        listen<{ percent?: number }>('embedding-model-download-progress', (ev) => {
-          if (typeof ev.payload?.percent === 'number') {
-            setDownloadPct(Math.round(ev.payload.percent));
-          }
-        }),
-      )
-      .then((unlisten) => {
-        cleanup = unlisten;
-      })
+    void invoke<IndexStats>('get_embedding_index_stats')
+      .then(setIndexStats)
       .catch(() => {});
-    return () => cleanup?.();
-  }, []);
+  }, [settings.provider, settings.remoteModel, settings.localModelPath]);
 
   const persist = async (next: EmbeddingSettingsData, message?: string) => {
     setSaving(true);
@@ -117,38 +76,19 @@ export function SearchSettings() {
     }
   };
 
-  const handleDownloadLocal = async () => {
-    setDownloading(true);
-    setDownloadPct(0);
-    try {
-      const status = await invoke<LocalModelStatus>('download_local_embedding_model');
-      setLocalStatus(status);
-      const next: EmbeddingSettingsData = {
-        ...settings,
-        localModelPath: status.path,
-        provider: 'local',
-        semanticSearchEnabled: true,
-      };
-      await persist(next, 'Downloaded and enabled local EmbeddingGemma 2');
-    } catch (e) {
-      toast.error(typeof e === 'string' ? e : 'Download failed');
-    } finally {
-      setDownloading(false);
-      setDownloadPct(null);
-    }
-  };
-
-  const handleRescanAndReindex = async () => {
+  const handleRescanAndReindex = async (force: boolean) => {
     setReindexing(true);
     try {
       const res = await invoke<{
         indexedMeetings: number;
         totalChunks: number;
         skippedMeetings: number;
-      }>('backfill_embeddings', { force: true });
-      toast.success(
-        `Reindexed ${res.indexedMeetings} meeting(s) and notes (${res.totalChunks} chunks)`,
-      );
+        failedMeetings: number;
+        firstError?: string;
+      }>('backfill_embeddings', { force });
+      const message = `Indexed ${res.indexedMeetings} meeting(s) (${res.totalChunks} chunks; ${res.failedMeetings} failed)`;
+      if (res.failedMeetings) toast.error(`${message}: ${res.firstError || "Indexing failed"}`);
+      else toast.success(message);
       const st = await invoke<IndexStats>('get_embedding_index_stats');
       setIndexStats(st);
     } catch (e) {
@@ -158,7 +98,8 @@ export function SearchSettings() {
     }
   };
 
-  const hasProvider = settings.provider !== 'disabled';
+  const hasProvider =
+    settings.semanticSearchEnabled && settings.provider !== 'disabled';
 
   return (
     <div className="space-y-5">
@@ -171,7 +112,8 @@ export function SearchSettings() {
               Semantic Search
             </h3>
             <p className="mt-1 text-[13px] text-af-text-3">
-              Find meetings, transcripts, summaries, and notes by meaning — even when exact words differ.
+              Find meetings, transcripts, summaries, and notes by meaning — even
+              when exact words differ.
             </p>
           </div>
           <Switch
@@ -180,7 +122,9 @@ export function SearchSettings() {
             onCheckedChange={(checked) => {
               void persist(
                 { ...settings, semanticSearchEnabled: checked },
-                checked ? 'Semantic search enabled' : 'Semantic search disabled',
+                checked
+                  ? 'Semantic search enabled'
+                  : 'Semantic search disabled',
               );
             }}
           />
@@ -232,93 +176,35 @@ export function SearchSettings() {
                     <Search className="h-3.5 w-3.5" />
                     {opt.label}
                   </div>
-                  <div className="mt-1 text-[11px] text-af-text-3">{opt.desc}</div>
+                  <div className="mt-1 text-[11px] text-af-text-3">
+                    {opt.desc}
+                  </div>
                 </button>
               );
             })}
           </div>
         </div>
-      </section>
-
-      {/* Local EmbeddingGemma 2 download & status */}
-      <section className="rounded-2xl border border-af-border bg-af-panel-2/40 p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <h3 className="flex items-center gap-2 text-[15px] font-semibold text-af-text">
-              <Cpu className="h-4 w-4 text-af-accent" />
-              Local EmbeddingGemma 2
-            </h3>
-            <p className="mt-1 text-[13px] leading-relaxed text-af-text-3">
-              Downloads Google&apos;s EmbeddingGemma 2 (Q8_0 GGUF, ~320 MB) to run completely on-device via{' '}
-              <code className="text-[12px]">llama-helper</code> with GPU acceleration (CUDA / Metal / Vulkan / ROCm) or CPU fallback.
-              No transcripts or notes leave your computer. To use a remote embedding server instead, configure it in the{' '}
-              <strong>Semantic Search Embeddings</strong> section below.
+        <div className="flex items-center justify-between gap-4 border-t border-af-border pt-4">
+          <div>
+            <h4 className="text-sm font-medium text-af-text">
+              Automatically index completed meetings
+            </h4>
+            <p className="text-xs text-af-text-3">
+              Update the search index after post-call transcription and AI
+              summary finish.
             </p>
           </div>
-          {localStatus?.installed ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-af-success/15 px-2.5 py-1 text-xs font-medium text-af-success">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              Downloaded ({(localStatus.sizeBytes / (1024 * 1024)).toFixed(0)} MB)
-            </span>
-          ) : (
-            <span className="inline-flex items-center rounded-full bg-af-panel px-2.5 py-1 text-xs font-medium text-af-text-3">
-              {downloading
-                ? `Downloading${downloadPct !== null ? ` ${downloadPct}%` : '...'}`
-                : 'Not downloaded'}
-            </span>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-af-border bg-af-panel px-4 py-3">
-          <div className="text-[12px] text-af-text-3 truncate">
-            {localStatus?.installed ? (
-              <span>
-                Active provider:{' '}
-                <strong className="text-af-text">
-                  {settings.provider === 'local'
-                    ? 'Local EmbeddingGemma 2'
-                    : settings.provider === 'remote'
-                      ? `Remote (${settings.remoteModel})`
-                      : 'Disabled'}
-                </strong>
-              </span>
-            ) : (
-              <span>File: {localStatus?.filename || 'embeddinggemma-2-Q8_0.gguf'}</span>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            {!localStatus?.installed ? (
-              <Button size="sm" onClick={handleDownloadLocal} disabled={downloading}>
-                {downloading ? (
-                  <>
-                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                    Downloading{downloadPct !== null ? ` ${downloadPct}%` : '...'}
-                  </>
-                ) : (
-                  <>
-                    <Download className="mr-1.5 h-3.5 w-3.5" />
-                    Download &amp; Use Locally
-                  </>
-                )}
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                variant={settings.provider === 'local' ? 'secondary' : 'default'}
-                disabled={saving || settings.provider === 'local'}
-                onClick={() =>
-                  void persist(
-                    { ...settings, provider: 'local', semanticSearchEnabled: true },
-                    'Switched to local EmbeddingGemma 2',
-                  )
-                }
-              >
-                {settings.provider === 'local' ? 'Using Local Model' : 'Use Local Model'}
-              </Button>
-            )}
-          </div>
+          <Switch
+            checked={settings.autoIndexAfterProcessing}
+            disabled={saving}
+            onCheckedChange={(checked) =>
+              void persist({ ...settings, autoIndexAfterProcessing: checked })
+            }
+          />
         </div>
       </section>
+
+      <EmbeddingSettings settings={settings} setSettings={setSettings} />
 
       {/* Rescan & reindex all meetings and notes */}
       <section className="rounded-2xl border border-af-border bg-af-panel-2/40 p-5 space-y-3">
@@ -338,7 +224,15 @@ export function SearchSettings() {
             size="sm"
             variant="secondary"
             disabled={reindexing || !hasProvider}
-            onClick={handleRescanAndReindex}
+            onClick={() => void handleRescanAndReindex(false)}
+          >
+            Reindex Missing Meetings
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={reindexing || !hasProvider}
+            onClick={() => void handleRescanAndReindex(true)}
           >
             {reindexing ? (
               <>
@@ -355,7 +249,8 @@ export function SearchSettings() {
         </div>
         {!hasProvider && (
           <p className="text-[12px] text-af-text-4">
-            Download local EmbeddingGemma 2 above or configure a remote server below to enable indexing.
+            Enable semantic search and select a local model or remote server to
+            index meetings.
           </p>
         )}
       </section>

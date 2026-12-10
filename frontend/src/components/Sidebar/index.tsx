@@ -32,6 +32,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Sparkles,
   Settings,
   Trash2,
   Upload,
@@ -491,6 +492,11 @@ const Sidebar: React.FC = () => {
                   <Layers />
                 </RailIcon>
                 <RailLabel expanded={expanded}>Groups</RailLabel>
+              </button>
+            </RailTip>
+            <RailTip show={!expanded} label="Ask AI">
+              <button type="button" onClick={() => router.push('/ask-ai')} className={navClass(pathname === '/ask-ai')} aria-current={pathname === '/ask-ai' ? 'page' : undefined}>
+                <RailIcon><Sparkles /></RailIcon><RailLabel expanded={expanded}>Ask AI</RailLabel>
               </button>
             </RailTip>
             <RailTip show={!expanded} label="All meetings">

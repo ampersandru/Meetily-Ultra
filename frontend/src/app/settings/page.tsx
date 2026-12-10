@@ -21,7 +21,6 @@ import { SummaryModelSettings } from '@/components/SummaryModelSettings';
 import { MeetingDetectionSettings } from '@/components/MeetingDetectionSettings';
 import { OptionalModelDownloads } from '@/components/OptionalModelDownloads';
 import { LocalStackStatus } from '@/components/LocalStackStatus';
-import { EmbeddingSettings } from '@/components/EmbeddingSettings';
 import { McpServerSettings } from '@/components/McpServerSettings';
 import { SearchSettings } from '@/components/SearchSettings';
 import { AboutSettings } from '@/components/AboutSettings';
@@ -175,7 +174,6 @@ function SettingsInner() {
             {active === 'search' && (
               <>
                 <SearchSettings />
-                <EmbeddingSettings />
               </>
             )}
             {active === 'detection' && <MeetingDetectionSettings />}

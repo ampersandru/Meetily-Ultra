@@ -28,6 +28,17 @@ pub async fn semantic_search(
     query: &str,
     limit: usize,
 ) -> Result<Vec<SemanticSearchHit>> {
+    semantic_search_scoped(pool, settings, query, limit, None, true).await
+}
+
+pub async fn semantic_search_scoped(
+    pool: &SqlitePool,
+    settings: &EmbeddingSettings,
+    query: &str,
+    limit: usize,
+    group_ids: Option<&[String]>,
+    include_ungrouped: bool,
+) -> Result<Vec<SemanticSearchHit>> {
     let Some(model_id) = settings.active_model_id() else {
         return Ok(Vec::new());
     };
@@ -50,9 +61,12 @@ pub async fn semantic_search(
                 c.content, c.vector
          FROM embedding_chunks c
          JOIN meetings m ON m.id = c.meeting_id
-         WHERE c.model_id = ?",
+         WHERE c.model_id = ? AND (? OR m.group_id IN (SELECT value FROM json_each(?)) OR (? AND m.group_id IS NULL))",
     )
     .bind(&model_id)
+    .bind(group_ids.is_none())
+    .bind(serde_json::to_string(&group_ids.unwrap_or_default())?)
+    .bind(include_ungrouped)
     .fetch_all(pool)
     .await?;
 
@@ -68,11 +82,16 @@ pub async fn semantic_search(
             continue;
         }
         let content: String = row.try_get("content").unwrap_or_default();
-        let snippet: String = content.chars().take(240).collect();
+        let snippet: String = content
+            .chars()
+            .take(if group_ids.is_some() { 1200 } else { 240 })
+            .collect();
         scored.push(SemanticSearchHit {
             meeting_id: row.try_get("meeting_id").unwrap_or_default(),
             meeting_title: row.try_get("meeting_title").unwrap_or_default(),
-            source_type: row.try_get("source_type").unwrap_or_else(|_| "transcript".into()),
+            source_type: row
+                .try_get("source_type")
+                .unwrap_or_else(|_| "transcript".into()),
             speaker_label: row.try_get("speaker_label").ok().flatten(),
             snippet,
             score,

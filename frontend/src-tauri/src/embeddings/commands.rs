@@ -24,7 +24,9 @@ pub struct LocalEmbeddingModelStatus {
 }
 
 #[tauri::command]
-pub async fn get_embedding_settings(state: State<'_, AppState>) -> Result<EmbeddingSettings, String> {
+pub async fn get_embedding_settings(
+    state: State<'_, AppState>,
+) -> Result<EmbeddingSettings, String> {
     load_settings(state.db_manager.pool())
         .await
         .map_err(|e| format!("Failed to load embedding settings: {}", e))
@@ -76,11 +78,43 @@ pub async fn get_local_embedding_model_status(
     })
 }
 
+static DOWNLOAD_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[tauri::command]
 pub async fn download_local_embedding_model(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<LocalEmbeddingModelStatus, String> {
+    let _download_guard = DOWNLOAD_LOCK.lock().await;
+    let installed = default_local_embedding_model_path();
+    if let Ok(meta) = tokio::fs::metadata(&installed).await {
+        if meta.len() > 1024 * 1024 {
+            let mut file = tokio::fs::File::open(&installed)
+                .await
+                .map_err(|e| e.to_string())?;
+            let mut magic = [0u8; 4];
+            if tokio::io::AsyncReadExt::read_exact(&mut file, &mut magic)
+                .await
+                .is_ok()
+                && &magic == b"GGUF"
+            {
+                let mut settings = load_settings(state.db_manager.pool())
+                    .await
+                    .map_err(|e| e.to_string())?;
+                settings.local_model_path = installed.to_string_lossy().into();
+                save_settings(state.db_manager.pool(), &settings)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                return Ok(LocalEmbeddingModelStatus {
+                    installed: true,
+                    path: installed.to_string_lossy().into(),
+                    size_bytes: meta.len(),
+                    filename: LOCAL_EMBEDDING_FILENAME.into(),
+                    download_url: LOCAL_EMBEDDING_HF_URL.into(),
+                });
+            }
+        }
+    }
     let dir = default_local_embedding_dir();
     tokio::fs::create_dir_all(&dir)
         .await
@@ -138,7 +172,9 @@ pub async fn download_local_embedding_model(
         .await
         .unwrap_or_default();
     settings.local_model_path = dest.to_string_lossy().to_string();
-    let _ = save_settings(state.db_manager.pool(), &settings).await;
+    save_settings(state.db_manager.pool(), &settings)
+        .await
+        .map_err(|e| format!("Model downloaded, but settings could not be saved: {}", e))?;
 
     get_local_embedding_model_status(state).await
 }
