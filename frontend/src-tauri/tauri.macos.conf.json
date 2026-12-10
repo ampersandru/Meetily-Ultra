@@ -5,6 +5,7 @@
         ],
         "createUpdaterArtifacts": false,
         "resources": [
+            "cohere-helper/*",
             "templates/*.json",
             "resources/diarization/*"
         ],

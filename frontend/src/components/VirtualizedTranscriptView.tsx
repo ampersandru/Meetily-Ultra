@@ -1,4 +1,5 @@
 'use client';
+import { timedTranscriptText } from '@/lib/timed-transcript-text';
 import { splitTranscriptLines, useTranscriptLineLimit } from '@/lib/transcript-line-limit';
 
 /**
@@ -222,7 +223,8 @@ const TurnRow = memo(function TurnRow({
   const shown = shownText(text, textMode) || (text.trim() === '' ? '[Silence]' : text);
   const clickable = !!speaker && !turn.provisional && (!!onSpeakerClick || !!onRenameSpeaker);
   const currentMs = active && activeTime != null ? activeTime * 1000 : null;
-  const showWords = Boolean(labs.wordTimestamps && turn.words && turn.words.length > 0 && !isStreaming);
+  const wordDisplay = useMemo(() => timedTranscriptText(text, turn.words ?? []), [text, turn.words]);
+  const showWords = Boolean(labs.wordTimestamps && wordDisplay && !isStreaming);
 
   const translationText = useMemo(() => {
     if (!translations || translationMode === 'original') return null;
@@ -346,7 +348,7 @@ const TurnRow = memo(function TurnRow({
                     )}
                     title={onSeek ? `Seek to ${clock(w.startTime / 1000)}` : undefined}
                   >
-                    {w.text}
+                    {wordDisplay![idx]}
                   </span>
                 );
               })}

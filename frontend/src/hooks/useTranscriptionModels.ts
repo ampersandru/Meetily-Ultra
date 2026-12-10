@@ -9,7 +9,7 @@ export interface RawModelInfo {
 }
 
 export interface ModelOption {
-  provider: 'whisper' | 'parakeet';
+  provider: 'whisper' | 'parakeet' | 'cohere';
   name: string;
   displayName: string;
   size_mb: number;
@@ -84,6 +84,13 @@ export function useTranscriptionModels(transcriptModelConfig: TranscriptModelCon
       setHasParakeetModel(false);
     }
 
+    try {
+      const cohere = await invoke<RawModelInfo[]>('cohere_get_available_models');
+      allModels.push(...cohere.filter(m => m.status === 'Available').map(m => ({
+        provider: 'cohere' as const, name: m.name, displayName: `Cohere: ${m.name}`, size_mb: m.size_mb,
+      })));
+    } catch (err) { console.error('Failed to fetch Cohere models:', err); }
+
     setAvailableModels(allModels);
 
     // Set default model based on user's saved configuration
@@ -96,10 +103,16 @@ export function useTranscriptionModels(transcriptModelConfig: TranscriptModelCon
     const configuredMatch = allModels.find(
       (m) =>
         ((configuredProvider === 'localWhisper' || configuredProvider === 'whisper') && m.provider === 'whisper' && m.name === configuredModel) ||
-        (configuredProvider === 'parakeet' && m.provider === 'parakeet' && m.name === configuredModel)
+        ((configuredProvider === 'parakeet' || configuredProvider === 'cohere') && m.provider === configuredProvider && m.name === configuredModel)
     );
     const normalizedProvider = configuredProvider === 'localWhisper' ? 'whisper' : configuredProvider;
     const configuredProviderMatch = allModels.find((model) => model.provider === normalizedProvider);
+
+    if (!userSelectedRef.current && configuredProvider === 'cohere' && !configuredMatch) {
+      setSelectedModelKey('');
+      setLoadingModels(false);
+      return;
+    }
 
     // Only set default model if user hasn't manually selected one
     if (!userSelectedRef.current) {

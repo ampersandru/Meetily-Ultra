@@ -102,6 +102,12 @@ pub async fn unload_stt_if_idle() {
 }
 
 async fn unload_both_stt_engines() {
+    crate::cohere::unload().await;
+    unload_non_cohere_stt_engines().await;
+}
+
+/// Caller holds the STT lifecycle lease; never release an engine mid-capture.
+pub(crate) async fn unload_non_cohere_stt_engines() {
     {
         use crate::parakeet_engine::commands::PARAKEET_ENGINE;
         let engine = {
@@ -213,6 +219,7 @@ pub(crate) async fn unload_engine_after_batch(use_parakeet: bool) {
         return;
     }
 
+    crate::cohere::unload().await;
     if use_parakeet {
         use crate::parakeet_engine::commands::PARAKEET_ENGINE;
         let engine = {

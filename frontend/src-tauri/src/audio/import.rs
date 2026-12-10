@@ -1,8 +1,8 @@
+use crate::audio::transcription::provider::TranscriptionProvider;
 // Audio file import module - allows importing external audio files as new meetings
 
 use crate::api::TranscriptSegment;
 use crate::audio::decoder::{decode_audio_file, decode_audio_file_with_progress};
-use crate::audio::vad::get_speech_chunks_with_progress;
 use crate::config::{DEFAULT_WHISPER_MODEL, DEFAULT_PARAKEET_MODEL};
 use crate::database::repositories::vocabulary::VocabularyRepository;
 use crate::parakeet_engine::ParakeetEngine;
@@ -360,6 +360,7 @@ async fn run_import<R: Runtime>(
         }
     };
     let use_parakeet = effective_provider == "parakeet";
+    let use_cohere = effective_provider == "cohere";
     let state = app.try_state::<AppState>().ok_or_else(|| anyhow!("Database not initialized"))?;
     let vocabulary = VocabularyRepository::get_effective(state.db_manager.pool(), None).await?;
 
@@ -470,9 +471,10 @@ async fn run_import<R: Runtime>(
     let app_for_vad = app.clone();
 
     let speech_segments = tokio::task::spawn_blocking(move || {
-        get_speech_chunks_with_progress(
+        crate::audio::vad::get_speech_chunks_with_limit_and_progress(
             &audio_samples,
             VAD_REDEMPTION_TIME_MS,
+            0.50, 0.35, if use_cohere { Some(25_000) } else { None },
             |vad_progress, segments_found| {
                 let overall_progress = 25 + (vad_progress as f32 * 0.05) as u32;
                 emit_progress(
@@ -547,7 +549,10 @@ async fn run_import<R: Runtime>(
     emit_progress(&app, "transcribing", 30, "Loading transcription engine...");
 
     // Initialize the appropriate engine
-    let whisper_engine = if !use_parakeet && total_segments > 0 {
+    let cohere_engine = if use_cohere && total_segments > 0 {
+        Some(crate::cohere::prepare_configured(&app, model.as_deref()).await.map_err(anyhow::Error::msg)?)
+    } else { None };
+    let whisper_engine = if !use_parakeet && !use_cohere && total_segments > 0 {
         Some(get_or_init_whisper(&app, model.as_deref()).await?)
     } else {
         None
@@ -619,7 +624,12 @@ async fn run_import<R: Runtime>(
 
         // Transcribe
         let chunk_start_sec = segment.start_timestamp_ms / 1000.0;
-        let (text, conf, words) = if use_parakeet {
+        let (text, conf, words) = if let Some(engine) = &cohere_engine {
+            let mut result = engine.transcribe(segment.samples.clone(), language.clone(), None).await
+                .map_err(|e| anyhow!("Cohere transcription failed on segment {}: {}", i, e))?;
+            crate::cohere::offset_words(&mut result.words, chunk_start_sec);
+            (result.text, 0.0f32, result.words)
+        } else if use_parakeet {
             let engine = parakeet_engine.as_ref().unwrap();
             if crate::audio::word_timestamps::enabled() {
                 let (text, words) = engine

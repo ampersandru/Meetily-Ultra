@@ -1,6 +1,7 @@
 {
     "bundle": {
         "resources": [
+            "cohere-helper/*",
             "templates/*.json",
             "resources/diarization/*",
             "runtime-deps/*",
