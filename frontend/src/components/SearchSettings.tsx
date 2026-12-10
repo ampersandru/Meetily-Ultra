@@ -251,8 +251,8 @@ export function SearchSettings() {
             <p className="mt-1 text-[13px] leading-relaxed text-af-text-3">
               Downloads Google&apos;s EmbeddingGemma 2 (Q8_0 GGUF, ~320 MB) to run completely on-device via{' '}
               <code className="text-[12px]">llama-helper</code> with GPU acceleration (CUDA / Metal / Vulkan / ROCm) or CPU fallback.
-              No transcripts or notes leave your computer. To use a remote embedding server instead, configure it under{' '}
-              <strong>Remote AI</strong>.
+              No transcripts or notes leave your computer. To use a remote embedding server instead, configure it in the{' '}
+              <strong>Semantic Search Embeddings</strong> section below.
             </p>
           </div>
           {localStatus?.installed ? (
@@ -355,7 +355,7 @@ export function SearchSettings() {
         </div>
         {!hasProvider && (
           <p className="text-[12px] text-af-text-4">
-            Download local EmbeddingGemma 2 above or configure a remote server under Remote AI to enable indexing.
+            Download local EmbeddingGemma 2 above or configure a remote server below to enable indexing.
           </p>
         )}
       </section>
