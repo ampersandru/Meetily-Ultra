@@ -14,7 +14,10 @@ parser.add_argument('--source', help='Optional local checkout of the pinned tran
 args = parser.parse_args()
 repo = pathlib.Path(__file__).resolve().parents[2]
 variant = 'cuda' if args.cuda else 'cpu-metal'
-build = repo / 'target' / f'cohere-{args.target or sys.platform}-{variant}'
+# An isolated checkout can share Cargo's target cache without sharing CMake's
+# absolute source path. A dedicated build directory preserves the old cache.
+build_override = os.environ.get('COHERE_BUILD_DIR')
+build = pathlib.Path(build_override).resolve() if build_override else repo / 'target' / f'cohere-{args.target or sys.platform}-{variant}'
 output = repo / 'frontend/src-tauri/cohere-helper'
 # Reuse a previously supplied checkout consistently on incremental builds;
 # otherwise CMake keeps using it while license staging looks in _deps instead.

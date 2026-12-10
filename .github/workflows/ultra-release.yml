@@ -75,7 +75,8 @@ jobs:
       - name: Use short Cargo cache for Windows native sources
         if: runner.os == 'Windows'
         shell: pwsh
-        run: "'CARGO_HOME=C:\mc' >> $env:GITHUB_ENV"
+        run: |
+          'CARGO_HOME=C:\mc' >> $env:GITHUB_ENV
       - uses: dtolnay/rust-toolchain@stable
         if: matrix.platform != 'macos-x64' || inputs.reuse_intel_run == ''
         with:
