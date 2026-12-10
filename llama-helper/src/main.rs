@@ -657,8 +657,13 @@ impl ModelState {
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("No model loaded"))?;
 
-        let max_context = model.n_ctx_train();
-        let n_ctx = context_size.clamp(256, max_context.max(256));
+        // Retrieval chunks are short. Do not allocate the GGUF's advertised
+        // training context (some embedding exports report 262K) for each batch.
+        let max_context = model.n_ctx_train().clamp(256, 8192);
+        let limit = context_size.clamp(256, max_context);
+        let tokenized: Vec<_> = texts.iter().map(|text| model.vocab().tokenize(text.as_bytes(), true, true)).collect();
+        let longest = tokenized.iter().map(Vec::len).max().unwrap_or(0);
+        let n_ctx = longest.saturating_add(1).clamp(256, limit as usize) as u32;
         let n_batch = n_ctx;
         let n_ubatch = n_ctx;
 
@@ -676,9 +681,8 @@ impl ModelState {
         let mut embeddings = Vec::with_capacity(texts.len());
         let mut dimensions = model.n_embd_out() as usize;
 
-        for text in &texts {
+        for mut tokens in tokenized {
             ctx.clear_kv_cache();
-            let mut tokens = model.vocab().tokenize(text.as_bytes(), true, true);
 
             if tokens.is_empty() {
                 embeddings.push(vec![0.0; dimensions]);

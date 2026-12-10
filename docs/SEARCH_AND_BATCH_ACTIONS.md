@@ -85,3 +85,5 @@ Reproduce model-dependent qualification with `python frontend/scripts/test-embed
 The release verifier also rejects helper payloads without the native `gemma-embedding2` architecture marker. Ping alone cannot distinguish a stale native library from the upgraded runtime.
 
 Local inference caps embedding context at 8K even when GGUF training metadata advertises 262K. Oversized single speaker turns and note paragraphs are split into bounded overlapping Unicode-safe windows before inference, retaining their tails and labels without altering canonical text.
+
+The helper sizes each local embedding context to the actual token batch, bounded by the requested limit and 8K. Short chunks therefore do not reserve an entire advertised training context.
