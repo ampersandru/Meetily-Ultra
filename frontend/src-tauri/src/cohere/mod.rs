@@ -1,6 +1,8 @@
-//! Optional Cohere GGUF ASR. One persistent helper owns its model and ggml state;
-//! bounded callers serialize requests, with a timeout that kills a failed helper.
-//! Capture never performs inference. All word times here are chunk-relative ms.
+pub mod labs;
+pub mod speaker_turns;
+// Optional Cohere GGUF ASR. One persistent helper owns its model and ggml state;
+// bounded callers serialize requests, with a timeout that kills a failed helper.
+// Capture never performs inference. All word times here are chunk-relative ms.
 use crate::audio::transcription::provider::{
     TranscriptResult, TranscriptionError, TranscriptionProvider,
 };
@@ -52,12 +54,16 @@ pub struct RuntimeStatus {
     pub last_backend: Option<String>,
     pub last_inference_secs: Option<u64>,
 }
-static RUNTIME: Lazy<std::sync::Mutex<RuntimeStatus>> = Lazy::new(|| std::sync::Mutex::new(RuntimeStatus::default()));
+static RUNTIME: Lazy<std::sync::Mutex<RuntimeStatus>> =
+    Lazy::new(|| std::sync::Mutex::new(RuntimeStatus::default()));
 pub fn runtime_status() -> RuntimeStatus {
     RUNTIME.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 fn record_inference(name: &str, backend: Option<&str>, samples: usize, elapsed: u128, ok: bool) {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
     {
         let mut status = RUNTIME.lock().unwrap_or_else(|e| e.into_inner());
         status.backend = backend.map(str::to_owned);
@@ -70,27 +76,51 @@ fn record_inference(name: &str, backend: Option<&str>, samples: usize, elapsed: 
     let path = crate::paths::install_data_root().join("cohere-inference.jsonl");
     let _ = (|| -> std::io::Result<()> {
         use std::io::Write;
-        if std::fs::metadata(&path).is_ok_and(|m| m.len() > 2 * 1024 * 1024) { std::fs::File::create(&path)?; }
-        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > 2 * 1024 * 1024) {
+            std::fs::File::create(&path)?;
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
         writeln!(file, "{row}")
     })();
 }
 #[tauri::command]
-pub async fn cohere_remove_model(state: tauri::State<'_, crate::state::AppState>, name: String) -> Result<(), String> {
+pub async fn cohere_remove_model(
+    state: tauri::State<'_, crate::state::AppState>,
+    name: String,
+) -> Result<(), String> {
     use crate::database::repositories::setting::SettingsRepository;
     let m = model(&name)?;
     let _guard = crate::audio::common::acquire_engine_lifecycle_lock().await;
-    if crate::audio::recording_commands::is_recording().await { return Err("Stop recording before removing a model".into()); }
-    let _download = DOWNLOAD.try_lock().map_err(|_| "Wait for the Cohere download to finish")?;
+    if crate::audio::recording_commands::is_recording().await {
+        return Err("Stop recording before removing a model".into());
+    }
+    let _download = DOWNLOAD
+        .try_lock()
+        .map_err(|_| "Wait for the Cohere download to finish")?;
     let pool = state.db_manager.pool();
-    let live = SettingsRepository::get_transcript_config(pool).await.map_err(|e| e.to_string())?;
-    let post = SettingsRepository::get_post_call_transcript_config(pool).await.map_err(|e| e.to_string())?;
-    if live.is_some_and(|c| c.provider == "cohere" && c.model == name) || post.is_some_and(|(p,m)| p == "cohere" && m == name) {
-        return Err("Choose another live and post-call model before uninstalling this model".into());
+    let live = SettingsRepository::get_transcript_config(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    let post = SettingsRepository::get_post_call_transcript_config(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    if live.is_some_and(|c| c.provider == "cohere" && c.model == name)
+        || post.is_some_and(|(p, m)| p == "cohere" && m == name)
+    {
+        return Err(
+            "Choose another live and post-call model before uninstalling this model".into(),
+        );
     }
     let mut slot = SESSION.lock().await;
-    if slot.as_ref().is_some_and(|s| s.name == name) { slot.take(); }
-    tokio::fs::remove_file(model_path(&m)).await.map_err(|e| e.to_string())
+    if slot.as_ref().is_some_and(|s| s.name == name) {
+        slot.take();
+    }
+    tokio::fs::remove_file(model_path(&m))
+        .await
+        .map_err(|e| e.to_string())
 }
 pub fn model(name: &str) -> Result<Model, String> {
     MODELS
@@ -291,6 +321,7 @@ pub async fn cohere_download_model<R: tauri::Runtime>(
 
 struct Session {
     name: String,
+    experiments: bool,
     _child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
@@ -349,6 +380,7 @@ impl Session {
         let output = BufReader::new(child.stdout.take().ok_or("Missing Cohere output")?);
         let mut session = Self {
             name: m.name.clone(),
+            experiments: false,
             _child: child,
             input,
             output,
@@ -359,6 +391,7 @@ impl Session {
         if ready.get("ready").and_then(|v| v.as_u64()) != Some(1) {
             return Err("Cohere helper protocol mismatch".into());
         }
+        session.experiments = ready.get("experiments").and_then(|v| v.as_u64()) == Some(1);
         {
             let mut status = RUNTIME.lock().unwrap_or_else(|e| e.into_inner());
             status.loaded = true;
@@ -464,6 +497,176 @@ pub fn offset_words(words: &mut Option<Vec<WordTiming>>, start_seconds: f64) {
         }
     }
 }
+impl CohereProvider {
+    /// Batch jobs explicitly choose timing capture; the display switch remains independent.
+    pub async fn batch(
+        &self,
+        audio: Vec<Vec<f32>>,
+        language: Option<String>,
+        words: bool,
+    ) -> Result<Vec<TranscriptResult>, String> {
+        self.request(audio, language, words, None).await
+    }
+    pub async fn align(
+        &self,
+        audio: Vec<f32>,
+        language: Option<String>,
+        text: &str,
+    ) -> Result<Vec<WordTiming>, String> {
+        if text.is_empty() || text.len() > 65536 || text.contains('\0') {
+            return Err("Alignment text must contain 1–65536 UTF-8 bytes without NUL".into());
+        }
+        let mut rows = self
+            .request(vec![audio], language, true, Some(text))
+            .await?;
+        let row = rows.remove(0);
+        if row.text != text {
+            return Err("Cohere alignment changed the supplied transcript".into());
+        }
+        let words = row.words.unwrap_or_default();
+        if !covers_text(text, &words) {
+            return Err(
+                "Cohere could not align every supplied word; existing transcript retained".into(),
+            );
+        }
+        Ok(words)
+    }
+    async fn request(
+        &self,
+        audio: Vec<Vec<f32>>,
+        language: Option<String>,
+        words: bool,
+        align: Option<&str>,
+    ) -> Result<Vec<TranscriptResult>, String> {
+        if audio.is_empty()
+            || audio.len() > 2
+            || audio
+                .iter()
+                .any(|a| a.len() < 320 || a.len() > 35 * 16000 || a.iter().any(|x| !x.is_finite()))
+        {
+            return Err("Cohere expects one or two finite 20ms–35s mono 16kHz windows".into());
+        }
+        validate_language(language.as_deref())?;
+        let language = language
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("auto");
+        let _permit = REQUESTS
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| "Cohere request queue is full")?;
+        let mut slot = SESSION.lock().await;
+        if !slot.as_ref().is_some_and(|s| s.name == self.name) {
+            return Err("Cohere model is not loaded".into());
+        }
+        let needs_experiments = audio.len() > 1 || align.is_some() || audio[0].len() > 30 * 16000;
+        if needs_experiments && !slot.as_ref().unwrap().experiments {
+            return Err("This Cohere experiment requires the updated helper runtime; rebuild the app before using it".into());
+        }
+        // Own the child across every await: cancellation kills an interrupted
+        // binary request. No partial response can enter the next operation.
+        let mut session = slot.take().ok_or("Cohere model is not loaded")?;
+        let mut request = Vec::new();
+        if let Some(text) = align {
+            request.extend_from_slice(
+                format!("align {language} {} {}\n", audio[0].len(), text.len()).as_bytes(),
+            );
+            request.extend_from_slice(text.as_bytes());
+            request.extend(audio[0].iter().flat_map(|v| v.to_le_bytes()));
+        } else if audio.len() > 1 {
+            request.extend_from_slice(
+                format!("batch {language} {} {}\n", u8::from(words), audio.len()).as_bytes(),
+            );
+            for row in &audio {
+                request.extend_from_slice(format!("{}\n", row.len()).as_bytes());
+                request.extend(row.iter().flat_map(|v| v.to_le_bytes()));
+            }
+        } else {
+            request.extend_from_slice(
+                format!("{language} {} {}\n", u8::from(words), audio[0].len()).as_bytes(),
+            );
+            request.extend(audio[0].iter().flat_map(|v| v.to_le_bytes()));
+        }
+        let start = std::time::Instant::now();
+        let work = async {
+            session
+                .input
+                .write_all(&request)
+                .await
+                .map_err(|e| e.to_string())?;
+            session.input.flush().await.map_err(|e| e.to_string())?;
+            let value = session.response().await?;
+            let values = if audio.len() > 1 {
+                value
+                    .get("results")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .ok_or("Missing Cohere batch results")?
+            } else {
+                vec![value]
+            };
+            if values.len() != audio.len() {
+                return Err("Cohere batch result count mismatch".into());
+            }
+            let backend = values[0]
+                .get("backend")
+                .and_then(|b| b.as_str())
+                .map(str::to_owned);
+            let rows = values
+                .into_iter()
+                .zip(&audio)
+                .map(|(value, pcm)| convert(value, pcm.len() as i64 / 16, words))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok::<_, String>((rows, backend))
+        };
+        let result = tokio::time::timeout(Duration::from_secs(120), work)
+            .await
+            .unwrap_or_else(|_| Err("Cohere inference timed out".into()));
+        let name = self.name.clone();
+        let count = audio.iter().map(Vec::len).sum();
+        let elapsed = start.elapsed().as_millis();
+        let observed = result
+            .as_ref()
+            .ok()
+            .and_then(|(_, backend)| backend.clone());
+        let ok = result.is_ok();
+        let _ = tokio::task::spawn_blocking(move || {
+            record_inference(&name, observed.as_deref(), count, elapsed, ok)
+        })
+        .await;
+        match result {
+            Ok((rows, _)) => {
+                *slot = Some(session);
+                Ok(rows)
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+/// Do not accept partial forced alignment as if it timed the complete transcript.
+fn covers_text(text: &str, words: &[WordTiming]) -> bool {
+    let mut cursor = 0;
+    if words.is_empty() {
+        return false;
+    }
+    for word in words {
+        let token = word.text.trim();
+        if token.is_empty() {
+            return false;
+        }
+        let Some(relative) = text[cursor..].find(token) else {
+            return false;
+        };
+        if text[cursor..cursor + relative]
+            .chars()
+            .any(char::is_alphanumeric)
+        {
+            return false;
+        }
+        cursor += relative + token.len();
+    }
+    !text[cursor..].chars().any(char::is_alphanumeric)
+}
 #[async_trait]
 impl TranscriptionProvider for CohereProvider {
     async fn transcribe(
@@ -472,63 +675,15 @@ impl TranscriptionProvider for CohereProvider {
         language: Option<String>,
         _vocabulary: Option<&str>,
     ) -> Result<TranscriptResult, TranscriptionError> {
-        let fail = TranscriptionError::EngineFailed;
-        if audio.is_empty() || audio.len() > 30 * 16000 || audio.iter().any(|x| !x.is_finite()) {
-            return Err(fail(
-                "Cohere expects 0–30 seconds of finite 16 kHz mono audio".into(),
-            ));
-        }
-        let language = language
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .unwrap_or("auto");
-        if ![
-            "auto", "en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi",
-            "ar",
-        ]
-        .contains(&language)
-        {
-            return Err(TranscriptionError::UnsupportedLanguage(language.into()));
-        }
-        let _permit = REQUESTS
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| fail("Cohere request queue is full".into()))?;
-        let mut slot = SESSION.lock().await;
-        if !slot.as_ref().is_some_and(|s| s.name == self.name) {
-            return Err(TranscriptionError::ModelNotLoaded);
-        }
-        // Own the process across every await. Cancelling this future drops/kills
-        // it; an interrupted binary request can never be reused out of sync.
-        let mut s = slot.take().ok_or(TranscriptionError::ModelNotLoaded)?;
-        let words = crate::audio::word_timestamps::enabled();
-        let count = audio.len();
-        let started = std::time::Instant::now();
-        let mut backend: Option<String> = None;
-        let work = async {
-            s.input
-                .write_all(format!("{language} {} {count}\n", u8::from(words)).as_bytes())
-                .await
-                .map_err(|e| e.to_string())?;
-            let bytes: Vec<u8> = audio.iter().flat_map(|v| v.to_le_bytes()).collect();
-            s.input.write_all(&bytes).await.map_err(|e| e.to_string())?;
-            s.input.flush().await.map_err(|e| e.to_string())?;
-            let value = s.response().await?;
-            backend = value.get("backend").and_then(|v| v.as_str()).map(str::to_owned);
-            convert(value, (count as i64 * 1000) / 16000, words)
-        };
-        let result = tokio::time::timeout(Duration::from_secs(120), work)
-            .await
-            .unwrap_or_else(|_| Err("Cohere inference timed out".into()));
-        let name = self.name.clone();
-        let observed = backend.clone();
-        let ok = result.is_ok();
-        let elapsed = started.elapsed().as_millis();
-        let _ = tokio::task::spawn_blocking(move || record_inference(&name, observed.as_deref(), count, elapsed, ok)).await;
-        if result.is_ok() {
-            *slot = Some(s);
-        }
-        result.map_err(fail)
+        self.request(
+            vec![audio],
+            language,
+            crate::audio::word_timestamps::enabled(),
+            None,
+        )
+        .await
+        .map(|mut rows| rows.remove(0))
+        .map_err(TranscriptionError::EngineFailed)
     }
     async fn is_model_loaded(&self) -> bool {
         SESSION
@@ -549,25 +704,69 @@ impl TranscriptionProvider for CohereProvider {
 mod tests {
     use super::*;
     #[test]
+    fn supplied_transcripts_require_complete_alignment() {
+        let w = |text: &str| WordTiming {
+            word_id: "id".into(),
+            text: text.into(),
+            start_time: 0,
+            end_time: 100,
+        };
+        assert!(covers_text(
+            "  Hello, world!  ",
+            &[w("Hello,"), w("world!")]
+        ));
+        assert!(covers_text("你好世界。", &[w("你好"), w("世界。")]));
+        assert!(!covers_text(
+            "Hello missing world",
+            &[w("Hello"), w("world")]
+        ));
+        assert!(!covers_text("Hello world", &[w("Hello")]));
+    }
+    #[test]
     #[ignore = "Requires MEETILY_COHERE_REPLAY_AUDIO and MEETILY_COHERE_REPLAY_OUTPUT; writes private diagnostic PCM only to the supplied output folder"]
     fn native_decode_replay_fixture() {
         let path = std::env::var("MEETILY_COHERE_REPLAY_AUDIO").expect("audio fixture path");
-        let output = std::path::PathBuf::from(std::env::var("MEETILY_COHERE_REPLAY_OUTPUT").expect("private output directory"));
+        let output = std::path::PathBuf::from(
+            std::env::var("MEETILY_COHERE_REPLAY_OUTPUT").expect("private output directory"),
+        );
         std::fs::create_dir_all(&output).unwrap();
-        let decoded = crate::audio::decoder::decode_audio_file(std::path::Path::new(&path)).unwrap();
+        let decoded =
+            crate::audio::decoder::decode_audio_file(std::path::Path::new(&path)).unwrap();
         let pcm = decoded.to_whisper_format();
         let bytes: Vec<u8> = pcm.iter().flat_map(|v| v.to_le_bytes()).collect();
         std::fs::write(output.join("native.f32"), bytes).unwrap();
-        let segments = crate::audio::vad::get_speech_chunks_with_limit_and_progress(&pcm, 2000, 0.50, 0.35, Some(25000), |_, _| true).unwrap();
+        let segments = crate::audio::vad::get_speech_chunks_with_limit_and_progress(
+            &pcm,
+            2000,
+            0.50,
+            0.35,
+            Some(25000),
+            |_, _| true,
+        )
+        .unwrap();
         let mut report = Vec::new();
         for (i, segment) in segments.iter().enumerate() {
             let start = (segment.start_timestamp_ms * 16.0).round() as usize;
             let end = start + segment.samples.len();
-            let contiguous = pcm.get(start..end).is_some_and(|v| v == segment.samples.as_slice());
+            let contiguous = pcm
+                .get(start..end)
+                .is_some_and(|v| v == segment.samples.as_slice());
             report.push(serde_json::json!({"index":i,"start":segment.start_timestamp_ms/1000.0,"end":segment.end_timestamp_ms/1000.0,"samples":segment.samples.len(),"contiguous":contiguous}));
-            std::fs::write(output.join(format!("segment-{i}.f32")), segment.samples.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>()).unwrap();
+            std::fs::write(
+                output.join(format!("segment-{i}.f32")),
+                segment
+                    .samples
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
         }
-        std::fs::write(output.join("native-segments.json"), serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+        std::fs::write(
+            output.join("native-segments.json"),
+            serde_json::to_vec_pretty(&report).unwrap(),
+        )
+        .unwrap();
         println!("Native replay: {:.3}s decoded, {:.3}s resampled, {} segments; {} exact timeline matches",decoded.duration_seconds,pcm.len() as f64/16000.0,segments.len(),report.iter().filter(|r|r["contiguous"]==true).count());
     }
     #[test]

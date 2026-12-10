@@ -1057,7 +1057,10 @@ pub async fn api_delete_meeting<R: Runtime>(
         let roots = vec![preferences.save_folder,
             crate::audio::recording_preferences::get_default_recordings_folder(),
             crate::paths::install_data_root()];
-        let warning = super::meeting_deletion::delete_with_files(pool, &meeting_id, roots).await?;
+        let mut warning = super::meeting_deletion::delete_with_files(pool, &meeting_id, roots).await?;
+        if let Err(e)=crate::cohere::speaker_turns::remove(&meeting_id).await {
+            warning=Some(format!("{} Word-speaker cache cleanup failed: {e}",warning.unwrap_or_default()));
+        }
         return Ok(serde_json::json!({"status": "success", "warning": warning,
             "message": "Meeting removed from Meetily"}));
     }
@@ -1065,9 +1068,12 @@ pub async fn api_delete_meeting<R: Runtime>(
     match MeetingsRepository::delete_meeting(pool, &meeting_id).await {
         Ok(true) => {
             log_info!("Successfully deleted meeting {}", meeting_id);
+            let warning=crate::cohere::speaker_turns::remove(&meeting_id).await.err()
+                .map(|e|format!("Meeting removed, but word-speaker cache cleanup failed: {e}"));
             Ok(serde_json::json!({
                 "status": "success",
-                "message": "Meeting deleted successfully"
+                "message": "Meeting deleted successfully",
+                "warning": warning
             }))
         }
         Ok(false) => {

@@ -1,4 +1,5 @@
 'use client';
+import { useWordSpeakerTurns } from '@/lib/word-speaker-turns';
 import { timedTranscriptText } from '@/lib/timed-transcript-text';
 import { splitTranscriptLines, useTranscriptLineLimit } from '@/lib/transcript-line-limit';
 
@@ -142,6 +143,7 @@ function mergeTurns(segments: (TranscriptSegmentData & Partial<ImageTranscriptSe
       last.imagesAfter = segment.imagesAfter;
       if (segment.translatedText !== undefined) last.translatedText = [last.translatedText, segment.translatedText].filter(Boolean).join(" ");
       last.provisional = last.provisional || segment.provisional;
+      last.displayOnlySpeakerTurn = last.displayOnlySpeakerTurn || segment.displayOnlySpeakerTurn;
       if (segment.confidence != null) last.confidence = Math.min(last.confidence ?? 1, segment.confidence);
       if (last.words || segment.words) {
         last.words = [...(last.words || []), ...(segment.words || [])];
@@ -221,7 +223,7 @@ const TurnRow = memo(function TurnRow({
   const isYou = isUserSpeaker(speaker);
   const label = speaker ? displaySpeaker(projectAISpeakerLabel(speaker, aiSpeakerNames), userName) : '';
   const shown = shownText(text, textMode) || (text.trim() === '' ? '[Silence]' : text);
-  const clickable = !!speaker && !turn.provisional && (!!onSpeakerClick || !!onRenameSpeaker);
+  const clickable = !!speaker && !turn.provisional && !turn.displayOnlySpeakerTurn && (!!onSpeakerClick || !!onRenameSpeaker);
   const currentMs = active && activeTime != null ? activeTime * 1000 : null;
   const wordDisplay = useMemo(() => timedTranscriptText(text, turn.words ?? []), [text, turn.words]);
   const showWords = Boolean(labs.wordTimestamps && wordDisplay && !isStreaming);
@@ -283,7 +285,7 @@ const TurnRow = memo(function TurnRow({
               ) : (
                 <span className={cn('text-xs font-semibold', speakerColor(speaker, colorIndex))}>{label}</span>
               )}
-              {!turn.provisional && !onSpeakerClick && onMergeSpeaker && (
+              {!turn.provisional && !turn.displayOnlySpeakerTurn && !onSpeakerClick && onMergeSpeaker && (
                 <button
                   type="button"
                   onClick={() => onMergeSpeaker(speaker)}
@@ -296,7 +298,7 @@ const TurnRow = memo(function TurnRow({
             </span>
           )}
           </div>
-          {speaker && <AISpeakerHint speaker={speaker} names={aiSpeakerNames} onReview={onReviewAISpeakerName ? () => onReviewAISpeakerName(speaker, turn.sourceId ?? turn.id) : undefined} />}
+          {speaker && <AISpeakerHint speaker={speaker} names={aiSpeakerNames} onReview={onReviewAISpeakerName && !turn.displayOnlySpeakerTurn ? () => onReviewAISpeakerName(speaker, turn.sourceId ?? turn.id) : undefined} />}
           <div className={cn(leftAligned && !hideSpeakerDots && 'pl-4')}>
           {onSeek ? (
             <button
@@ -402,6 +404,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
   translationMode = 'original',
 }) => {
   const userName = useUserName();
+  const wordSpeakerSegments = useWordSpeakerTurns(segments, isRecording || translationMode !== 'original');
   const [leftAligned] = useTranscriptLeftAligned();
   const [hideSpeakerDots] = useTranscriptHideSpeakerDots();
   const [lineLimit] = useTranscriptLineLimit();
@@ -411,14 +414,14 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
   const turns = useMemo(() => {
     const live = nearLiveCaptions && isRecording;
     if (priorLineLimit.current !== maxLineSeconds) { shownLiveText.current.clear(); priorLineLimit.current = maxLineSeconds; }
-    const projected = splitTranscriptLines(interleaveTranscriptImages(segments, isRecording ? [] : meetingImages, hasMore, translations), maxLineSeconds);
+    const projected = splitTranscriptLines(interleaveTranscriptImages(wordSpeakerSegments, isRecording ? [] : meetingImages, hasMore, translations), maxLineSeconds);
     const merged = mergeTurns(live ? mergeInterleavedSpeakerTurns(projected, 2.5, maxLineSeconds) : projected, 2.5, maxLineSeconds);
     if (!live) {
       shownLiveText.current.clear();
       return merged;
     }
     return retainLiveText(merged, shownLiveText.current);
-  }, [segments, nearLiveCaptions, isRecording, meetingImages, hasMore, translations, maxLineSeconds]);
+  }, [wordSpeakerSegments, nearLiveCaptions, isRecording, meetingImages, hasMore, translations, maxLineSeconds]);
   const [selectedImage, setSelectedImage] = useState<MeetingImage | null>(null);
   // One colour per speaker in first-spoken order, so a renamed speaker keeps theirs.
   const ownColorIndices = useMemo(

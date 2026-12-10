@@ -27,7 +27,7 @@ t = time.monotonic()
 result = subprocess.run([args.helper, str(pathlib.Path(args.model).resolve())], input=requests,
                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=240, check=True)
 lines = [json.loads(line) for line in result.stdout.splitlines()]
-assert len(lines) == 3 and lines[0] == {'ready': 1}, lines
+assert len(lines) == 3 and lines[0].get('ready') == 1, lines
 for words, output in zip([False, True], lines[1:]):
     assert 'error' not in output and output['text'].strip(), output
     assert args.expect.lower() in output['text'].lower(), output

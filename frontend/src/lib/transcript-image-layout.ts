@@ -51,13 +51,14 @@ export function interleaveTranscriptImages(
   let imageIndex = 0;
   for (let index = 0; index < segments.length; index++) {
     const segment = segments[index];
+    const sourceId = segment.sourceId ?? segment.id;
     const nextStart = segments[index + 1]?.timestamp ?? Infinity;
     const assigned: MeetingImage[] = [];
     while (imageIndex < ordered.length && ordered[imageIndex].audioTime < nextStart) {
       assigned.push(ordered[imageIndex++]);
     }
     if (!assigned.length) {
-      out.push({...segment, sourceId: segment.id, translatedText: translations?.[segment.id]});
+      out.push({...segment, sourceId, translatedText: translations?.[segment.id] ?? translations?.[sourceId]});
       continue;
     }
     const end = Math.max(segment.timestamp, segment.endTime ?? (Number.isFinite(nextStart) ? nextStart : segment.timestamp));
@@ -67,7 +68,7 @@ export function interleaveTranscriptImages(
     let rowStart = Math.min(segment.timestamp, times[0]);
     let wordStart = 0;
     let translationStart = 0;
-    const translation = translations?.[segment.id];
+    const translation = translations?.[segment.id] ?? translations?.[sourceId];
     const translationTokens = translation ? [...translation.matchAll(/\S+/g)] : [];
     for (let cutIndex = 0; cutIndex <= times.length; cutIndex++) {
       const time = times[cutIndex];
@@ -82,7 +83,7 @@ export function interleaveTranscriptImages(
       const text = segment.text.slice(textStart, textEnd);
       const pictures = time === undefined ? undefined : assigned.filter(image => image.audioTime === time);
       if (text.trim() || pictures?.length) {
-        out.push({...segment, id: `${segment.id}:image-part:${cutIndex}`, sourceId: segment.id,
+        out.push({...segment, id: `${segment.id}:image-part:${cutIndex}`, sourceId,
           timestamp: rowStart, endTime: time === undefined ? end : Math.max(rowStart, time), text,
           words: segment.words?.slice(wordStart, safeWordEnd), imagesAfter: pictures,
           translatedText: translation === undefined ? undefined : translation.slice(translationStart, translationEnd)});

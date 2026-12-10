@@ -172,3 +172,10 @@ contractions, repeated words, unspaced scripts, incomplete timing fallback and
 acceleration state. All 50 isolated frontend files passed. A read-only check of
 the reported meeting matched all 15 timed rows and all 14 adjacent merged pairs
 exactly to saved text. Private fixture data remains outside Git.
+
+## Optional report-derived experiments
+
+See [COHERE_LABS.md](COHERE_LABS.md) for the six default-off Labs controls,
+helper protocol extension, reversible speaker projection, test commands and
+qualification limits. These source changes require rebuilding the helper. No
+Windows installer is built or published as part of this follow-up.

@@ -8,6 +8,10 @@ Local AI status, content-free inference audit, batch-only 25-second VAD windows,
 and preservation of existing same-meeting speaker boundaries during retranscription.
 Timed transcript rendering matches tokens to canonical text in `lib/timed-transcript-text.ts`;
 that note documents whitespace/punctuation preservation and safe fallback for old meetings.
+[COHERE_LABS.md](COHERE_LABS.md) owns report-derived opt-in experiments: durable
+native settings, batch-only short/long context and timing capture, two-window
+inference, encoder-only alignment of Whisper text, and a reversible word/speaker
+projection. Read it before changing those interfaces or their lifecycle.
 
 This is an orientation map for contributors and coding agents, not a substitute
 for reading the owning code. The map describes this branch's implementation;

@@ -361,6 +361,14 @@ async fn run_import<R: Runtime>(
     };
     let use_parakeet = effective_provider == "parakeet";
     let use_cohere = effective_provider == "cohere";
+    let cohere_labs = crate::cohere::labs::snapshot();
+    let cohere_window_ms = cohere_labs.window_ms();
+    let cohere_short_context = use_cohere && cohere_labs.short_context;
+    let cohere_words = cohere_labs.capture_words();
+    if cohere_labs.align_whisper && !use_cohere && !use_parakeet {
+        crate::cohere::labs::validate_alignment(&cohere_labs).map_err(anyhow::Error::msg)?;
+        crate::cohere::validate_language(language.as_deref()).map_err(anyhow::Error::msg)?;
+    }
     let state = app.try_state::<AppState>().ok_or_else(|| anyhow!("Database not initialized"))?;
     let vocabulary = VocabularyRepository::get_effective(state.db_manager.pool(), None).await?;
 
@@ -471,10 +479,10 @@ async fn run_import<R: Runtime>(
     let app_for_vad = app.clone();
 
     let speech_segments = tokio::task::spawn_blocking(move || {
-        crate::audio::vad::get_speech_chunks_with_limit_and_progress(
+        let segments = crate::audio::vad::get_speech_chunks_with_limit_and_progress(
             &audio_samples,
             VAD_REDEMPTION_TIME_MS,
-            0.50, 0.35, if use_cohere { Some(25_000) } else { None },
+            0.50, 0.35, if use_cohere { Some(cohere_window_ms) } else { None },
             |vad_progress, segments_found| {
                 let overall_progress = 25 + (vad_progress as f32 * 0.05) as u32;
                 emit_progress(
@@ -488,7 +496,8 @@ async fn run_import<R: Runtime>(
                 );
                 !IMPORT_CANCELLED.load(Ordering::SeqCst)
             },
-        )
+        )?;
+        Ok::<_,anyhow::Error>(if cohere_short_context { crate::cohere::labs::merge_short(segments,&audio_samples,cohere_window_ms) } else { segments })
     })
     .await
     .map_err(|e| anyhow!("VAD task panicked: {}", e))?
@@ -566,18 +575,18 @@ async fn run_import<R: Runtime>(
     // Split very long segments at silence boundaries for better transcription quality.
     // Hard cuts at arbitrary sample positions lose words at boundaries. Instead, scan
     // for the lowest-energy window near the target split point and cut there.
-    const MAX_SEGMENT_SAMPLES: usize = 25 * 16000; // 25 seconds at 16kHz
+    let max_segment_samples: usize = if use_cohere { cohere_window_ms as usize * 16 } else { 25 * 16000 }; // 25 seconds at 16kHz
 
     let mut processable_segments: Vec<crate::audio::vad::SpeechSegment> = Vec::new();
     for segment in &speech_segments {
-        if segment.samples.len() > MAX_SEGMENT_SAMPLES {
+        if segment.samples.len() > max_segment_samples {
             debug!(
                 "Splitting large segment ({:.0}ms, {} samples) at silence boundaries",
                 segment.end_timestamp_ms - segment.start_timestamp_ms,
                 segment.samples.len()
             );
 
-            let sub_segments = split_segment_at_silence(segment, MAX_SEGMENT_SAMPLES);
+            let sub_segments = split_segment_at_silence(segment, max_segment_samples);
             debug!("Split into {} sub-segments", sub_segments.len());
             processable_segments.extend(sub_segments);
         } else {
@@ -591,6 +600,7 @@ async fn run_import<R: Runtime>(
     // Process each speech segment
     let mut all_transcripts: Vec<(String, f64, f64, Option<Vec<crate::database::models::WordTiming>>)> = Vec::new();
     let mut total_confidence = 0.0f32;
+    let mut cohere_pending = std::collections::HashMap::new();
 
     for (i, segment) in processable_segments.iter().enumerate() {
         if IMPORT_CANCELLED.load(Ordering::SeqCst) {
@@ -625,8 +635,14 @@ async fn run_import<R: Runtime>(
         // Transcribe
         let chunk_start_sec = segment.start_timestamp_ms / 1000.0;
         let (text, conf, words) = if let Some(engine) = &cohere_engine {
-            let mut result = engine.transcribe(segment.samples.clone(), language.clone(), None).await
-                .map_err(|e| anyhow!("Cohere transcription failed on segment {}: {}", i, e))?;
+            if !cohere_pending.contains_key(&i) {
+                cohere_pending.clear();
+                let take=if cohere_labs.small_batches {2} else {1};
+                let inputs:Vec<_>=processable_segments.iter().enumerate().skip(i).take(take).filter(|(_,s)|s.samples.len()>=1600).collect();
+                let results=engine.batch(inputs.iter().map(|(_,s)|s.samples.clone()).collect(),language.clone(),cohere_words).await.map_err(anyhow::Error::msg)?;
+                for ((index,_),result) in inputs.into_iter().zip(results) {cohere_pending.insert(index,result);}
+            }
+            let mut result=cohere_pending.remove(&i).ok_or_else(||anyhow!("Missing Cohere result for window {i}"))?;
             crate::cohere::offset_words(&mut result.words, chunk_start_sec);
             (result.text, 0.0f32, result.words)
         } else if use_parakeet {
@@ -672,6 +688,17 @@ async fn run_import<R: Runtime>(
         }
     }
 
+    if cohere_labs.align_whisper && !use_cohere && !use_parakeet && !all_transcripts.is_empty() {
+        let aligner=crate::cohere::prepare(&cohere_labs.alignment_model).await.map_err(anyhow::Error::msg)?;
+        let count=all_transcripts.len();
+        for (index,(text,start,end,words)) in all_transcripts.iter_mut().enumerate() {
+            emit_progress(&app,"transcribing",80+(index*4/count.max(1)) as u32,&format!("Aligning Whisper words with Cohere ({}/{})",index+1,count));
+            if IMPORT_CANCELLED.load(Ordering::SeqCst) {return Err(anyhow!("Alignment cancelled"));}
+            let source=processable_segments.iter().find(|s|s.start_timestamp_ms==*start && s.end_timestamp_ms==*end).ok_or_else(||anyhow!("Missing original alignment audio"))?;
+            let mut aligned=Some(aligner.align(source.samples.clone(),language.clone(),text).await.map_err(anyhow::Error::msg)?);
+            crate::cohere::offset_words(&mut aligned,*start/1000.0); *words=aligned;
+        }
+    }
     let transcribed_count = all_transcripts.len();
     let avg_confidence = if transcribed_count > 0 {
         total_confidence / transcribed_count as f32
