@@ -121,7 +121,12 @@ Transcript evidence carries its canonical transcript ID and audio start (seconds
 using existing t/ts deep links and paginated focus/seek. Legacy semantic chunks are
 re-anchored to a scoped canonical row and that row replaces the evidence before AI
 generation. Unresolvable legacy transcript hits are omitted; no timestamp is invented.
+Indexed meeting anchors are resolved with a separate scoped query (up to 10,000
+transcript rows per retrieved meeting), so older hits remain available beyond the
+global keyword window. Exact text matching also supports languages without spaces.
 Notes, summary and action evidence navigate to the corresponding document section,
 not an invented transcript location. Retrieval remains bounded to 20,000 keyword rows.
 
 Citation qualification: all 57 isolated frontend files and TypeScript passed. The combined CPU native suite passed 454 tests, with 14 optional tests ignored. Synthetic tests cover answer-specific links, collapsed source lists, code/invalid-reference handling, fresh conversation history, canonical row IDs/times and group filtering; no model accuracy benchmark is implied.
+
+Older-source regression qualification: 456 combined CPU native tests passed (14 optional ignored), including a synthetic 20,000-row keyword boundary, scoped retrieval of an older indexed meeting, canonical ID/time retention and non-spaced-language matching.

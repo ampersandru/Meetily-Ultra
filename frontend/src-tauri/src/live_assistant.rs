@@ -679,9 +679,10 @@ pub async fn api_ask_workspace(
             // Never attach a guessed time to text the model did not actually see.
             let terms: std::collections::HashSet<String> = hit.snippet.split(|c:char|!c.is_alphanumeric())
                 .filter(|s|s.chars().count()>2).take(200).map(str::to_lowercase).collect();
-            let best = rows.iter().filter(|r|r.get::<String,_>("id")==hit.meeting_id && r.get::<String,_>("kind")=="transcript")
+            let canonical = workspace_transcript_records(pool, &hit.meeting_id, &group_ids, include_ungrouped).await?;
+            let best = canonical.iter()
                 .filter_map(|r|{let text=r.get::<Option<String>,_>("content")?;
-                    let overlap=text.split(|c:char|!c.is_alphanumeric()).filter(|s|terms.contains(&s.to_lowercase())).count();
+                    let overlap=source_overlap(&text, &hit.snippet, &terms);
                     (overlap>0).then_some((overlap,r,text))}).max_by_key(|(n,_,_)|*n);
             if let Some((_,row,text))=best { sources.push(workspace_row_source(row,&text)); }
         } else {
@@ -761,6 +762,33 @@ pub async fn api_ask_workspace(
     Ok(WorkspaceAnswer { answer, sources })
 }
 
+fn source_overlap(text: &str, snippet: &str, terms: &std::collections::HashSet<String>) -> usize {
+    let text = text.trim().to_lowercase();
+    let snippet = snippet.trim().to_lowercase();
+    if text.is_empty() || snippet.is_empty() { return 0; }
+    // Exact containment also handles languages without whitespace-delimited words.
+    let without_label = snippet.split_once(": ").map(|(_, body)| body).unwrap_or(&snippet);
+    if snippet.contains(&text) || (!without_label.is_empty() && text.contains(without_label)) {
+        return text.chars().count().min(1200) + 1000;
+    }
+    text.split(|c:char| !c.is_alphanumeric()).map(str::to_owned)
+        .collect::<std::collections::HashSet<_>>().intersection(terms).count()
+}
+
+async fn workspace_transcript_records(
+    pool: &SqlitePool, meeting_id: &str, group_ids: &[String], include_ungrouped: bool,
+) -> Result<Vec<sqlx::sqlite::SqliteRow>, String> {
+    // Resolve each indexed meeting independently. The global keyword row limit
+    // must not make an older semantic hit lose its canonical statement anchor.
+    sqlx::query("SELECT m.id,m.title,'transcript' AS kind,t.transcript AS content,
+        CAST(t.id AS TEXT) AS transcript_id,t.audio_start_time
+        FROM transcripts t JOIN meetings m ON m.id=t.meeting_id
+        WHERE m.id=? AND (m.group_id IN (SELECT value FROM json_each(?)) OR (? AND m.group_id IS NULL))
+        ORDER BY t.rowid LIMIT 10000")
+        .bind(meeting_id).bind(serde_json::to_string(group_ids).map_err(|e|e.to_string())?)
+        .bind(include_ungrouped).fetch_all(pool).await.map_err(|e|e.to_string())
+}
+
 async fn workspace_keyword_records(
     pool: &SqlitePool,
     group_ids: &[String],
@@ -781,6 +809,34 @@ async fn workspace_keyword_records(
 mod workspace_scope_tests {
     use super::*;
     use sqlx::Row;
+    #[test]
+    fn source_matching_supports_text_without_spaces_and_does_not_count_repetition() {
+        let terms = ["deadline".to_string()].into_iter().collect();
+        assert!(source_overlap("下週一完成預算審核", "Speaker 2: 下週一完成預算審核", &terms) > 0);
+        assert_eq!(source_overlap("deadline deadline deadline", "different evidence", &terms), 1);
+    }
+    #[tokio::test]
+    async fn older_indexed_meeting_anchor_is_independent_of_keyword_limit() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::raw_sql("CREATE TABLE meetings(id TEXT,title TEXT,group_id TEXT,created_at TEXT);
+            CREATE TABLE transcripts(meeting_id TEXT,transcript TEXT,id TEXT,audio_start_time REAL);
+            CREATE TABLE meeting_notes(meeting_id TEXT,notes_markdown TEXT);
+            CREATE TABLE summary_processes(meeting_id TEXT,result TEXT,status TEXT);
+            CREATE TABLE action_items(meeting_id TEXT,text TEXT);
+            INSERT INTO meetings VALUES('old','Older indexed meeting','allowed','2025'),('new','Recent','allowed','2026');
+            INSERT INTO transcripts VALUES('old','The deadline is Friday','old-row',125.5);
+            WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<20000)
+            INSERT INTO transcripts SELECT 'new','Recent content',CAST(x AS TEXT),x FROM n;")
+            .execute(&pool).await.unwrap();
+        let groups = vec!["allowed".into()];
+        let keywords = workspace_keyword_records(&pool, &groups, false).await.unwrap();
+        assert!(!keywords.iter().any(|row| row.get::<String,_>("id")=="old"));
+        let canonical = workspace_transcript_records(&pool,"old",&groups,false).await.unwrap();
+        let source = workspace_row_source(&canonical[0], "The deadline is Friday");
+        assert_eq!(source.transcript_id.as_deref(), Some("old-row"));
+        assert_eq!(source.audio_start_time, Some(125.5));
+        assert!(workspace_transcript_records(&pool,"old",&[],false).await.unwrap().is_empty());
+    }
     #[tokio::test]
     async fn sources_preserve_canonical_transcript_location() {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
