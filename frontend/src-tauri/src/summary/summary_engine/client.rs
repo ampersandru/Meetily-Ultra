@@ -38,13 +38,31 @@ enum Request {
         penalty_last_n: Option<i32>,
         stop_tokens: Option<Vec<String>>,
     },
+    Embed {
+        texts: Vec<String>,
+        context_size: Option<u32>,
+        model_path: Option<String>,
+    },
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Response {
     Response { text: String, error: Option<String> },
+    Embeddings {
+        embeddings: Vec<Vec<f32>>,
+        dimensions: usize,
+        max_context: u32,
+        error: Option<String>,
+    },
     Error { message: String },
+}
+
+#[derive(Debug, Clone)]
+pub struct LocalEmbeddingOutput {
+    pub embeddings: Vec<Vec<f32>>,
+    pub dimensions: usize,
+    pub max_context: u32,
 }
 
 // ============================================================================
@@ -287,6 +305,55 @@ pub async fn force_shutdown_sidecar() -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Compute embeddings locally using the llama-helper sidecar (CUDA/Metal/Vulkan/ROCm/CPU).
+pub async fn embed_texts_with_path(
+    model_path: &PathBuf,
+    texts: Vec<String>,
+    context_size: Option<u32>,
+) -> Result<LocalEmbeddingOutput> {
+    if !model_path.exists() {
+        return Err(anyhow!(
+            "Local embedding model not found at {}",
+            model_path.display()
+        ));
+    }
+
+    let manager = get_sidecar_manager().await?;
+    manager.ensure_running().await?;
+
+    let request = Request::Embed {
+        texts,
+        context_size,
+        model_path: Some(model_path.to_string_lossy().to_string()),
+    };
+    let request_json = serde_json::to_string(&request)?;
+    let timeout = Duration::from_secs(models::GENERATION_TIMEOUT_SECS);
+    let response_json = manager.send_request(request_json, timeout).await?;
+
+    let response: Response = serde_json::from_str(&response_json)
+        .context("Failed to parse embedding response from llama-helper")?;
+
+    match response {
+        Response::Embeddings {
+            embeddings,
+            dimensions,
+            max_context,
+            error,
+        } => {
+            if let Some(err) = error {
+                return Err(anyhow!("Local embedding error: {}", err));
+            }
+            Ok(LocalEmbeddingOutput {
+                embeddings,
+                dimensions,
+                max_context,
+            })
+        }
+        Response::Error { message } => Err(anyhow!("llama-helper error: {}", message)),
+        Response::Response { .. } => Err(anyhow!("Unexpected generation response for embed request")),
+    }
 }
 
 /// Check if sidecar is healthy

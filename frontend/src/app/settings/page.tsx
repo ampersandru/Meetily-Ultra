@@ -21,6 +21,8 @@ import { SummaryModelSettings } from '@/components/SummaryModelSettings';
 import { MeetingDetectionSettings } from '@/components/MeetingDetectionSettings';
 import { OptionalModelDownloads } from '@/components/OptionalModelDownloads';
 import { LocalStackStatus } from '@/components/LocalStackStatus';
+import { EmbeddingSettings } from '@/components/EmbeddingSettings';
+import { McpServerSettings } from '@/components/McpServerSettings';
 import { AboutSettings } from '@/components/AboutSettings';
 import { VoiceProfilesSettings } from '@/components/VoiceProfilesSettings';
 import { LabsSettings } from '@/components/LabsSettings';
@@ -33,9 +35,9 @@ const SECTIONS: Array<{ id: SectionId; label: string; hint: string; description:
   { id: 'recording', label: 'Recording', hint: 'Saving, computer audio', description: 'How recordings are saved, and which computer audio they capture.', icon: Mic },
   { id: 'transcription', label: 'Transcription', hint: 'Speech models, speakers', description: 'The speech models that write the transcript, and telling voices apart.', icon: AudioLines },
   { id: 'voices', label: 'Voice Profiles', hint: 'Optional beta voice matching', description: 'Opt-in beta voice suggestions and saved samples. Matches do not verify identity.', icon: Fingerprint },
-  { id: 'summaries', label: 'Summaries', hint: 'Model, language', description: 'Which AI model writes summaries and answers Ask AI, and in what language.', icon: Sparkles },
+  { id: 'summaries', label: 'Remote AI', hint: 'Summaries, embeddings', description: 'Configure remote AI models for summaries, Ask AI, and semantic search embeddings.', icon: Sparkles },
   { id: 'detection', label: 'Meeting detection', hint: 'Prompt to record', description: 'Get a prompt to record when a call starts in another app.', icon: Radar },
-  { id: 'local', label: 'Local AI', hint: 'Runtime status', description: 'The on-device engines that run transcription and summaries.', icon: Cpu },
+  { id: 'local', label: 'Local AI', hint: 'Runtime status, MCP', description: 'On-device engines for transcription, summaries, embeddings, and the local MCP server.', icon: Cpu },
   { id: 'labs', label: 'Labs', hint: 'Experimental features', description: 'Experimental features. Each stays off until you turn it on, and may change in later versions.', icon: FlaskConical },
   { id: 'about', label: 'About', hint: 'Version, updates', description: 'Version, updates and links.', icon: Info },
 ];
@@ -167,9 +169,19 @@ function SettingsInner() {
                 <OptionalModelDownloads allowUninstall />
               </>
             )}
-            {active === 'summaries' && <SummaryModelSettings />}
+            {active === 'summaries' && (
+              <>
+                <SummaryModelSettings />
+                <EmbeddingSettings />
+              </>
+            )}
             {active === 'detection' && <MeetingDetectionSettings />}
-            {active === 'local' && <LocalStackStatus />}
+            {active === 'local' && (
+              <>
+                <LocalStackStatus />
+                <McpServerSettings />
+              </>
+            )}
             {active === 'voices' && <VoiceProfilesSettings />}
             {active === 'labs' && <LabsSettings />}
             {active === 'about' && <AboutSettings />}

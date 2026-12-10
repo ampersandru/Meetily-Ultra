@@ -37,6 +37,11 @@ enum Request {
         penalty_last_n: Option<i32>,
         stop_tokens: Option<Vec<String>>,
     },
+    Embed {
+        texts: Vec<String>,
+        context_size: Option<u32>,
+        model_path: Option<String>,
+    },
     Ping,
     Shutdown,
 }
@@ -45,6 +50,12 @@ enum Request {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Response {
     Response { text: String, error: Option<String> },
+    Embeddings {
+        embeddings: Vec<Vec<f32>>,
+        dimensions: usize,
+        max_context: u32,
+        error: Option<String>,
+    },
     Pong,
     Goodbye,
     Error { message: String },
@@ -644,6 +655,82 @@ impl ModelState {
         self.update_activity();
         Ok(output)
     }
+
+    fn embed(
+        &mut self,
+        texts: Vec<String>,
+        context_size: u32,
+    ) -> Result<(Vec<Vec<f32>>, usize, u32)> {
+        self.update_activity();
+
+        let model = self
+            .model
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("No model loaded"))?;
+
+        let max_context = model.n_ctx_train();
+        let n_ctx = context_size.clamp(256, max_context.max(256));
+        let n_batch = n_ctx;
+        let n_ubatch = n_ctx;
+
+        let ctx_params = LlamaContextParams::default()
+            .with_n_ctx(NonZeroU32::new(n_ctx))
+            .with_n_batch(n_batch)
+            .with_n_ubatch(n_ubatch)
+            .with_embeddings(true);
+
+        let mut ctx = model
+            .new_context(&self.backend, ctx_params)
+            .context("Failed to create embedding context")?;
+
+        let mut embeddings = Vec::with_capacity(texts.len());
+        let mut dimensions = model.n_embd() as usize;
+
+        for text in &texts {
+            ctx.clear_kv_cache();
+            let mut tokens = model
+                .str_to_token(text, AddBos::Always)
+                .context("Failed to tokenize embedding input")?;
+
+            if tokens.is_empty() {
+                embeddings.push(vec![0.0; dimensions]);
+                continue;
+            }
+
+            let max_tokens = (n_ctx as usize).saturating_sub(1).max(1);
+            if tokens.len() > max_tokens {
+                tokens.truncate(max_tokens);
+            }
+
+            let mut batch = LlamaBatch::new(tokens.len(), 1);
+            let last_idx = tokens.len() - 1;
+            for (i, &token) in tokens.iter().enumerate() {
+                batch
+                    .add(token, i as i32, &[0], i == last_idx)
+                    .context("Failed to add token to embedding batch")?;
+            }
+
+            ctx.decode(&mut batch)
+                .context("Failed to decode embedding batch")?;
+
+            let raw = ctx
+                .embeddings_seq_ith(0)
+                .or_else(|_| ctx.embeddings_ith(last_idx as i32))
+                .context("Failed to extract embeddings from context")?;
+
+            dimensions = raw.len();
+            let norm: f32 = raw.iter().map(|v| v * v).sum::<f32>().sqrt();
+            let normalized = if norm > 1e-12 {
+                raw.iter().map(|v| v / norm).collect()
+            } else {
+                raw.to_vec()
+            };
+            embeddings.push(normalized);
+        }
+
+        self.update_activity();
+        Ok((embeddings, dimensions, max_context))
+    }
 }
 
 // ============================================================================
@@ -753,6 +840,45 @@ fn main() -> Result<()> {
                                 send_response(&Response::Response {
                                     text: String::new(),
                                     error: Some(format!("Generation failed: {}", e)),
+                                })?;
+                            }
+                        }
+                    }
+                    Ok(Request::Embed {
+                        texts,
+                        context_size,
+                        model_path,
+                    }) => {
+                        let context_size = context_size.unwrap_or(2048);
+
+                        if let Some(path_str) = model_path {
+                            let path = PathBuf::from(path_str);
+                            if let Err(e) = state.load_model_if_needed(path, context_size) {
+                                send_response(&Response::Embeddings {
+                                    embeddings: Vec::new(),
+                                    dimensions: 0,
+                                    max_context: 0,
+                                    error: Some(format!("Failed to load embedding model: {}", e)),
+                                })?;
+                                continue;
+                            }
+                        }
+
+                        match state.embed(texts, context_size) {
+                            Ok((embeddings, dimensions, max_context)) => {
+                                send_response(&Response::Embeddings {
+                                    embeddings,
+                                    dimensions,
+                                    max_context,
+                                    error: None,
+                                })?;
+                            }
+                            Err(e) => {
+                                send_response(&Response::Embeddings {
+                                    embeddings: Vec::new(),
+                                    dimensions: 0,
+                                    max_context: 0,
+                                    error: Some(format!("Embedding failed: {}", e)),
                                 })?;
                             }
                         }

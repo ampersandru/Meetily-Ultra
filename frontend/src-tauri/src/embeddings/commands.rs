@@ -1,0 +1,179 @@
+use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, State};
+
+use crate::state::AppState;
+
+use super::config::{
+    default_local_embedding_dir, default_local_embedding_model_path, load_settings, save_settings,
+    EmbeddingSettings, LOCAL_EMBEDDING_FILENAME, LOCAL_EMBEDDING_HF_URL,
+};
+use super::indexer::{
+    backfill_all_meetings, get_index_stats, index_meeting, BackfillResult, EmbeddingIndexStats,
+};
+use super::provider::{probe_remote_server, RemoteEmbeddingProbeResult};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalEmbeddingModelStatus {
+    pub installed: bool,
+    pub path: String,
+    pub size_bytes: u64,
+    pub filename: String,
+    pub download_url: String,
+}
+
+#[tauri::command]
+pub async fn get_embedding_settings(state: State<'_, AppState>) -> Result<EmbeddingSettings, String> {
+    load_settings(state.db_manager.pool())
+        .await
+        .map_err(|e| format!("Failed to load embedding settings: {}", e))
+}
+
+#[tauri::command]
+pub async fn save_embedding_settings(
+    state: State<'_, AppState>,
+    settings: EmbeddingSettings,
+) -> Result<(), String> {
+    save_settings(state.db_manager.pool(), &settings)
+        .await
+        .map_err(|e| format!("Failed to save embedding settings: {}", e))
+}
+
+#[tauri::command]
+pub async fn test_remote_embedding_server(
+    base_url: String,
+    api_key: Option<String>,
+    model: Option<String>,
+) -> Result<RemoteEmbeddingProbeResult, String> {
+    probe_remote_server(
+        &base_url,
+        api_key.as_deref().unwrap_or(""),
+        model.as_deref().unwrap_or(""),
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_local_embedding_model_status(
+    state: State<'_, AppState>,
+) -> Result<LocalEmbeddingModelStatus, String> {
+    let settings = load_settings(state.db_manager.pool())
+        .await
+        .unwrap_or_default();
+    let path = settings.resolved_local_model_path();
+    let (installed, size_bytes) = match tokio::fs::metadata(&path).await {
+        Ok(meta) if meta.is_file() && meta.len() > 1024 * 1024 => (true, meta.len()),
+        _ => (false, 0),
+    };
+    Ok(LocalEmbeddingModelStatus {
+        installed,
+        path: path.to_string_lossy().to_string(),
+        size_bytes,
+        filename: LOCAL_EMBEDDING_FILENAME.to_string(),
+        download_url: LOCAL_EMBEDDING_HF_URL.to_string(),
+    })
+}
+
+#[tauri::command]
+pub async fn download_local_embedding_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<LocalEmbeddingModelStatus, String> {
+    let dir = default_local_embedding_dir();
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| format!("Failed to create embeddings model directory: {}", e))?;
+
+    let dest = default_local_embedding_model_path();
+    let part = dir.join(format!("{}.part", LOCAL_EMBEDDING_FILENAME));
+
+    let client = reqwest::Client::new();
+    let resp = client
+        .get(LOCAL_EMBEDDING_HF_URL)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to start download: {}", e))?;
+
+    if !resp.status().is_success() {
+        return Err(format!(
+            "HuggingFace returned HTTP {} while downloading {}",
+            resp.status(),
+            LOCAL_EMBEDDING_FILENAME
+        ));
+    }
+
+    let total = resp.content_length().unwrap_or(0);
+    let mut file = tokio::fs::File::create(&part)
+        .await
+        .map_err(|e| format!("Failed to create temp file: {}", e))?;
+
+    let mut downloaded: u64 = 0;
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk.map_err(|e| format!("Download stream error: {}", e))?;
+        tokio::io::AsyncWriteExt::write_all(&mut file, &bytes)
+            .await
+            .map_err(|e| format!("Write error: {}", e))?;
+        downloaded += bytes.len() as u64;
+        if total > 0 {
+            let pct = ((downloaded as f64 / total as f64) * 100.0).min(100.0);
+            let _ = app.emit(
+                "embedding-model-download-progress",
+                serde_json::json!({ "downloaded": downloaded, "total": total, "percent": pct }),
+            );
+        }
+    }
+    tokio::io::AsyncWriteExt::flush(&mut file)
+        .await
+        .map_err(|e| format!("Flush error: {}", e))?;
+    drop(file);
+
+    tokio::fs::rename(&part, &dest)
+        .await
+        .map_err(|e| format!("Failed to finalize model file: {}", e))?;
+
+    let mut settings = load_settings(state.db_manager.pool())
+        .await
+        .unwrap_or_default();
+    settings.local_model_path = dest.to_string_lossy().to_string();
+    let _ = save_settings(state.db_manager.pool(), &settings).await;
+
+    get_local_embedding_model_status(state).await
+}
+
+#[tauri::command]
+pub async fn index_meeting_embeddings(
+    state: State<'_, AppState>,
+    meeting_id: String,
+) -> Result<usize, String> {
+    let settings = load_settings(state.db_manager.pool())
+        .await
+        .map_err(|e| e.to_string())?;
+    index_meeting(state.db_manager.pool(), &settings, &meeting_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn backfill_embeddings(state: State<'_, AppState>) -> Result<BackfillResult, String> {
+    let settings = load_settings(state.db_manager.pool())
+        .await
+        .map_err(|e| e.to_string())?;
+    backfill_all_meetings(state.db_manager.pool(), &settings)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_embedding_index_stats(
+    state: State<'_, AppState>,
+) -> Result<EmbeddingIndexStats, String> {
+    let settings = load_settings(state.db_manager.pool())
+        .await
+        .map_err(|e| e.to_string())?;
+    get_index_stats(state.db_manager.pool(), &settings)
+        .await
+        .map_err(|e| e.to_string())
+}

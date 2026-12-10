@@ -43,6 +43,8 @@ pub mod console_utils;
 pub mod crash_report;
 pub mod database;
 pub mod diarization;
+pub mod embeddings;
+pub mod mcp;
 mod optional_models;
 pub mod notifications;
 pub mod ollama;
@@ -597,6 +599,22 @@ pub fn run() {
             })
             .expect("Failed to initialize database");
 
+            // Start Local AI MCP server on boot if enabled
+            {
+                let handle = _app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let state = handle.state::<state::AppState>();
+                    let pool = state.db_manager.pool().clone();
+                    if let Ok(settings) = mcp::config::load_settings(&pool).await {
+                        if settings.enabled {
+                            if let Err(e) = mcp::server::apply_settings(pool, settings).await {
+                                log::warn!("Failed to auto-start MCP server: {}", e);
+                            }
+                        }
+                    }
+                });
+            }
+
             // Initialize bundled templates directory for dynamic template discovery
             log::info!("Initializing bundled templates directory...");
             if let Ok(resource_path) = _app.handle().path().resource_dir() {
@@ -805,6 +823,18 @@ pub fn run() {
             api::api_get_meetings,
             api::api_search_transcripts,
             database::repositories::person::api_global_search,
+            embeddings::commands::get_embedding_settings,
+            embeddings::commands::save_embedding_settings,
+            embeddings::commands::test_remote_embedding_server,
+            embeddings::commands::get_local_embedding_model_status,
+            embeddings::commands::download_local_embedding_model,
+            embeddings::commands::index_meeting_embeddings,
+            embeddings::commands::backfill_embeddings,
+            embeddings::commands::get_embedding_index_stats,
+            mcp::commands::get_mcp_settings,
+            mcp::commands::save_mcp_settings,
+            mcp::commands::get_mcp_status,
+            mcp::commands::generate_mcp_token,
             database::repositories::person::api_get_person_profile,
             database::repositories::person::api_list_people,
             database::repositories::person::api_update_person_notes,

@@ -1098,9 +1098,77 @@ pub async fn api_global_search(
     query: String,
     limit: Option<i64>,
 ) -> Result<Vec<GlobalSearchResult>, String> {
-    PeopleRepository::global_search(state.db_manager.pool(), &query, limit)
+    let pool = state.db_manager.pool();
+    let max_results = limit.unwrap_or(30).clamp(1, 100) as usize;
+    let lexical = PeopleRepository::global_search(pool, &query, limit)
         .await
-        .map_err(|error| format!("Global search failed: {}", error))
+        .map_err(|error| format!("Global search failed: {}", error))?;
+
+    let emb_settings = crate::embeddings::config::load_settings(pool)
+        .await
+        .unwrap_or_default();
+    if emb_settings.active_model_id().is_none() || query.trim().is_empty() {
+        return Ok(lexical);
+    }
+
+    let semantic = match crate::embeddings::search::semantic_search(
+        pool,
+        &emb_settings,
+        &query,
+        max_results,
+    )
+    .await
+    {
+        Ok(hits) if !hits.is_empty() => hits,
+        _ => return Ok(lexical),
+    };
+
+    // Hybrid Reciprocal Rank Fusion (RRF, k = 60)
+    const RRF_K: f32 = 60.0;
+    let mut scores: std::collections::HashMap<String, f32> = std::collections::HashMap::new();
+    let mut items: std::collections::HashMap<String, GlobalSearchResult> =
+        std::collections::HashMap::new();
+
+    for (rank, item) in lexical.into_iter().enumerate() {
+        let key = format!(
+            "{}:{}",
+            item.kind,
+            item.meeting_id.as_deref().unwrap_or(&item.id)
+        );
+        *scores.entry(key.clone()).or_insert(0.0) += 1.0 / (RRF_K + rank as f32 + 1.0);
+        items.entry(key).or_insert(item);
+    }
+
+    for (rank, hit) in semantic.into_iter().enumerate() {
+        let kind = match hit.source_type.as_str() {
+            "summary" | "notes" => "summary".to_string(),
+            _ => "transcript".to_string(),
+        };
+        let key = format!("{}:{}", kind, hit.meeting_id);
+        *scores.entry(key.clone()).or_insert(0.0) += 1.0 / (RRF_K + rank as f32 + 1.0);
+        items.entry(key).or_insert_with(|| GlobalSearchResult {
+            kind,
+            id: format!("sem:{}:{}", hit.source_type, hit.meeting_id),
+            meeting_id: Some(hit.meeting_id),
+            person_id: None,
+            transcript_id: None,
+            title: hit.meeting_title,
+            snippet: hit.snippet,
+            timestamp: None,
+            speaker: hit.speaker_label,
+            audio_start_time: None,
+            meeting_count: None,
+            group_id: None,
+            color: None,
+        });
+    }
+
+    let mut ranked: Vec<(f32, GlobalSearchResult)> = items
+        .into_iter()
+        .map(|(k, v)| (*scores.get(&k).unwrap_or(&0.0), v))
+        .collect();
+    ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    Ok(ranked.into_iter().take(max_results).map(|(_, v)| v).collect())
 }
 
 #[tauri::command]
