@@ -1,0 +1,127 @@
+# Search, workspace Ask AI, and meeting batch actions
+
+## Embedding runtime and settings
+
+SearchSettings owns one shared settings snapshot and renders EmbeddingSettings
+once. Semantic Search is the enable switch; provider choices are Local and Remote.
+The provider panel owns the one download control and saves provider changes.
+Downloads are serialized natively and reuse a completed GGUF rather than fetching
+it again. Failed indexing reports counts and the first failure. Full reindex
+replaces each meeting atomically only after its replacement vectors exist.
+
+The original packaged llama.cpp rejected `gemma-embedding2`; published crate
+0.1.161 still lacks that architecture. llama-helper now pins utilityai/llama-cpp-rs
+at ec2789616730dc5bfbd49432bfcffb86918bd101, whose llama.cpp submodule is
+1579b02545274244eb159d204218d8dfab37baf0. It supports the projected 768-dimensional
+output, mean pooling, and the current vocabulary API. Embedding startup initializes
+the sidecar manager without requiring a prior summary. Model switching/inference
+is serialized, and ping/request exchanges share one lock so replies cannot cross.
+Local indexing pauses during recording. Local AI shows the selected embedding
+model, installation status, helper activity, and compiled acceleration backend;
+helper activity is not a GPU utilization measurement.
+
+Windows developers should set CARGO_HOME to a short writable path before fetching
+this pinned submodule (for example H:\mc). Its optional upstream web UI contains
+paths too long for Cargo's Git checkout under the usual user cache. Windows CI
+uses C:\mc. Deep local worktrees may also need a short CARGO_TARGET_DIR or a short checkout path for nvcc-generated dependency files. No change to model selections or user data is required.
+
+## Index completion and recovery
+
+Migration 20261210000000 preserves configured remote settings, converts the old
+Disabled provider into the disabled semantic-search switch, and adds an opt-in
+auto-index flag plus meetings.search_post_transcribed_at. A successful post-call
+transcription records that timestamp. SummaryService schedules indexing natively
+only after a completed summary whose start time is at or after that pass. A summary started on an older transcript cannot trigger indexing just by finishing late. The
+task survives closing the meeting view. Manual and automatic writes serialize.
+Missing-only backfill skips meetings already indexed for the active provider;
+empty meetings remain skipped. Changing provider requires indexing that provider.
+Auto-index failures are logged; Reindex Missing Meetings supplies a manual retry.
+
+## Meeting batch ownership
+
+All meetings opens Batch Actions from the multi-selection bar. The native
+meeting_batch module owns one in-process queue of at most 500 selected IDs and
+its polled status. For each meeting it awaits transcription, selected-engine
+speaker identification, then summary/action-item recreation, as requested.
+It reuses retranscription's source-preserving implementation and operation guard.
+Selected speaker models must be installed; the batch does not choose a substitute.
+A failed stage stops that meeting and continues to the next. Closing the dialog
+does not cancel work. Keep the app open; queue resumption after app restart and
+batch cancellation are not implemented. Summary generation uses saved model
+settings, standard_meeting, and the meeting's language override. The native
+action extractor recognizes common English action headings, lists, and tables;
+custom/unrecognized sections stay in the summary. Existing sync_ai rules retain
+manual, edited, and completed items. Raw transcript text/timing is not changed
+by action extraction or indexing.
+
+## Workspace Ask AI
+
+The sidebar's Ask AI entry sits above All meetings. All current groups and
+Ungrouped start checked. Ungrouped means meetings whose group_id is NULL.
+Filters are applied in SQL before semantic ranking and keyword evidence retrieval,
+not after a global top-k. The chat uses the configured summary AI and selected
+embedding provider, with keyword evidence also covering not-yet-indexed records.
+Chat history is isolated by the selected groups; selection is held while a request
+runs. Sources link to meeting details. Answers cite numbered evidence and are
+instructed to treat records as untrusted data and disclose missing evidence.
+Retrieval is bounded (up to 20,000 keyword source rows and 16 final excerpts), so
+it is not an exhaustive analysis of every meeting or a guarantee of LLM accuracy.
+Only text records are indexed; image/audio multimodal embeddings are not enabled.
+
+## Verification
+
+Targeted coverage exercises provider/download deduplication, persisted auto-index,
+missing versus full backfill, group defaults and selection requests, SQL group/
+ungrouped boundaries, native batch submission, migration compatibility, safe
+failed reindexing, completion ordering, and conservative action extraction.
+The real downloaded EmbeddingGemma 2 Q8 GGUF was tested on CPU with synthetic
+public-domain-style text: output is 768 finite normalized values, related text
+ranks above unrelated text, and persistent-session repeats are stable.
+Production frontend/native regression and CUDA installer qualification are
+separate checks; no private meetings are test fixtures or committed artifacts.
+
+Reproduce model-dependent qualification with `python frontend/scripts/test-embedding-helper.py --helper <llama-helper> --model <EmbeddingGemma-2-Q8.gguf>`; add `--expect-cuda` to require CUDA model buffers and positive GPU layer offload. This opt-in test does not download weights or use saved meetings.
+
+The release verifier also rejects helper payloads without the native `gemma-embedding2` architecture marker. Ping alone cannot distinguish a stale native library from the upgraded runtime.
+
+Local inference caps embedding context at 8K even when GGUF training metadata advertises 262K. Oversized single speaker turns and note paragraphs are split into bounded overlapping Unicode-safe windows before inference, retaining their tails and labels without altering canonical text.
+
+The helper sizes each local embedding context to the actual token batch, bounded by the requested limit and 8K. Short chunks therefore do not reserve an entire advertised training context.
+
+## Batch visibility and meeting index status
+The main layout mounts BatchProgress independently of the selection dialog. It polls
+the native queue once per second, shows the current stage, and expands to show all
+queued/completed/failed meetings. Closing or navigating does not cancel native work;
+app shutdown still interrupts it. Reindex is a fourth optional batch stage, after
+transcription/speakers/summary, and replaces only each selected meeting’s index after
+successful embedding. A failed earlier stage skips indexing that meeting.
+MeetingHeader polls get_meeting_index_status every five seconds. This checks chunk
+existence for the configured embedding model without loading an inference runtime;
+it reports index presence, not a guarantee that every later edit has been reindexed.
+
+## Category titles and saved live model restoration
+meetings.generated_title stores the undecorated AI title. Summary saves and single/
+bulk category moves derive Category - AI Title - YYYY-MM-DD atomically with legacy
+chunk display names; removing a category restores the AI title. Manual renames retain
+ownership. Legacy category/date recording titles are recognized narrowly when a new
+summary supplies an AI title; no AI title is invented for older unsummarized meetings.
+The saved transcription API now treats Cohere as a local provider requiring no key.
+Previously its API-key lookup errored while Local AI read the DB selection directly,
+leaving the selector on its initial Parakeet default. No model or recording is changed.
+
+Verification for these updates: 48 isolated frontend files and TypeScript passed; 441 native tests passed with 13 optional/model-dependent tests ignored. New tests use synthetic queue records and in-memory SQLite data; no audio/model inference fixture was run for this update.
+
+## Inline citations and new conversations
+Workspace Ask AI offers New conversation to clear the current session thread,
+draft and citations without changing group filters or meeting records. Every answer
+persists its own source array with session history. Markdown prose citations become
+internal numbered links, with meeting-title hover text; code, existing links and
+unknown source numbers are left unchanged. Sources use collapsed-by-default details.
+Transcript evidence carries its canonical transcript ID and audio start (seconds),
+using existing t/ts deep links and paginated focus/seek. Legacy semantic chunks are
+re-anchored to a scoped canonical row and that row replaces the evidence before AI
+generation. Unresolvable legacy transcript hits are omitted; no timestamp is invented.
+Notes, summary and action evidence navigate to the corresponding document section,
+not an invented transcript location. Retrieval remains bounded to 20,000 keyword rows.
+
+Citation qualification: all 57 isolated frontend files and TypeScript passed. The combined CPU native suite passed 454 tests, with 14 optional tests ignored. Synthetic tests cover answer-specific links, collapsed source lists, code/invalid-reference handling, fresh conversation history, canonical row IDs/times and group filtering; no model accuracy benchmark is implied.

@@ -309,11 +309,14 @@ impl GroupsRepository {
             return Err(sqlx::Error::RowNotFound);
         }
         Self::ensure_group(pool, group_id).await?;
+        let mut tx = pool.begin().await?;
         sqlx::query("UPDATE meetings SET group_id = ?, updated_at = datetime('now') WHERE id = ?")
             .bind(group_id)
             .bind(meeting_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
+        super::meeting::refresh_generated_title(&mut tx, meeting_id).await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -335,6 +338,7 @@ impl GroupsRepository {
             .execute(&mut *tx)
             .await?
             .rows_affected();
+            super::meeting::refresh_generated_title(&mut tx, meeting_id).await?;
         }
         tx.commit().await?;
         Ok(updated)

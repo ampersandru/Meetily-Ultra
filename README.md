@@ -8,10 +8,16 @@ Meetily Ultra records microphone and computer audio, transcribes meetings, label
 
 ## What's new over the ActuallyFree base
 
-These are the PR38 additions relative to its ActuallyFree base (`9d19667`), rather than a claim that every feature is absent from later ActuallyFree releases.
+These additions include the original PR38 work and Ultra’s local Cohere transcription, meeting search, and workspace AI features. The comparison uses ActuallyFree base `9d19667`; later upstream releases may overlap.
 
 | Area | What Ultra adds |
 | --- | --- |
+| Cohere Transcribe 2 | Experimental local Nano/full models for live chunks, post-call transcription and imports, with selectable quantizations and truthful backend status. |
+| Cohere Labs | Optional short/long context, two-window batches, independent word timing, reversible word/speaker display, and exact-text Whisper alignment. All experiments start off. |
+| Meeting search | Keyword, semantic and hybrid search with local or remote EmbeddingGemma 2, opt-in indexing after processing, missing-only recovery and meeting index status. |
+| Workspace Ask AI | Group-scoped meeting chat, new conversations, inline numbered sources with meeting-title hover and transcript-location links, and collapsed source lists. All groups and Ungrouped start selected. |
+| Batch actions | Transcribe, re-identify speakers, regenerate summaries/action items, and reindex selected meetings, with a persistent expandable progress queue. Manual/edited/completed action items are retained. |
+| Local integrations | Optional authenticated, read-only local MCP server for meeting search and retrieval. |
 | Live captions | Near-live Parakeet previews, independent microphone/computer captions, and more resilient recording and transcript updates. |
 | Playback | Word timestamps, click-to-seek, active-word highlighting, and waveform scrubbing. |
 | Speaker editing | Rename speakers across overlapping labels; correct one line, all lines, or speech from a chosen point onward. |
@@ -31,10 +37,10 @@ Get installers from [Meetily Ultra releases](https://github.com/ampersandru/Meet
 
 | Platform | File | Requirements |
 | --- | --- | --- |
-| Windows | `Meetily-Ultra_0.3.0_windows-x64-setup.exe` | Windows 10/11 x64; CPU transcription, bundled local AI/audio runtimes and Visual C++ installer. AVX2 is required for the built-in local AI helper. |
-| Windows, NVIDIA CUDA | `Meetily-Ultra_0.3.0_windows-x64-cuda-setup.exe` | NVIDIA RTX 20/30/40/50 series or Ampere SM80 GPU, with a current CUDA 13-compatible driver. |
-| macOS, Apple Silicon | `Meetily-Ultra_0.3.0_macos-arm64.dmg` | macOS 14.2 or newer; Apple Silicon. |
-| macOS, Intel | `Meetily-Ultra_0.3.0_macos-x64.dmg` | macOS 14.2 or newer; Intel processor. |
+| Windows | `Meetily-Ultra_0.4.0_windows-x64-setup.exe` | Windows 10/11 x64; CPU transcription, bundled local AI/audio runtimes and Visual C++ installer. AVX2 is required for the built-in local AI helper. |
+| Windows, NVIDIA CUDA | `Meetily-Ultra_0.4.0_windows-x64-cuda-setup.exe` | NVIDIA RTX 20/30/40/50 series or Ampere SM80 GPU, with a current CUDA 13-compatible driver. |
+| macOS, Apple Silicon | `Meetily-Ultra_0.4.0_macos-arm64.dmg` | macOS 14.2 or newer; Apple Silicon. |
+| macOS, Intel | `Meetily-Ultra_0.4.0_macos-x64.dmg` | macOS 14.2 or newer; Intel processor. |
 
 Windows builds are unsigned. macOS builds are ad-hoc signed, not Apple Developer ID notarized; macOS may require you to approve the app under **System Settings → Privacy & Security → Open Anyway** after attempting to open it. Mount the DMG and drag **Meetily Ultra** into Applications. Grant microphone and system-audio recording permissions when prompted. Each release includes SHA-256 checksums.
 
@@ -44,7 +50,7 @@ Ultra installs separately from ActuallyFree. macOS stores Ultra data in `~/Libra
 
 Local transcription and local summaries run on your machine after downloading their models. You can optionally configure cloud providers; doing so sends the relevant meeting content to that provider. Model downloads, update downloads and optional YouTube imports use the network. Choose local models if you need meeting content to remain on-device. Review [the privacy policy](PRIVACY_POLICY.md) and obtain appropriate participant consent before recording.
 
-Windows has separate CPU and NVIDIA CUDA installers. CUDA builds accelerate Whisper and the local AI helper; use the CPU installer on machines without a supported NVIDIA GPU. Choose one Windows installer; changing backends keeps Ultra data. Vulkan is available for source builds but is not a separate installer in this release. The macOS builds use the platform's supported Metal/CoreML paths; model and hardware support vary.
+Windows has separate CPU and NVIDIA CUDA installers. CUDA builds accelerate Whisper, Cohere, and the local AI/embedding helper; use the CPU installer on machines without a supported NVIDIA GPU. Choose one Windows installer; changing backends keeps Ultra data. Vulkan is available for source builds but is not a separate installer in this release. The macOS builds use the platform's supported Metal/CoreML paths; model and hardware support vary.
 
 ## Build from source
 
@@ -54,7 +60,7 @@ cd Meetily-Ultra/frontend
 pnpm install --frozen-lockfile
 ```
 
-Use Node.js 24, pnpm 11.9.0, Rust 1.97.1 or newer, and your platform's native compiler. Windows needs Visual Studio C++ Build Tools, CMake/Ninja and LLVM; macOS needs Xcode command-line tools and OpenSSL 3 headers. Build instructions and verification are in [docs/ULTRA_RELEASE.md](docs/ULTRA_RELEASE.md). The **Release Meetily Ultra** workflow builds, verifies and publishes all three installers together.
+Use Node.js 24, pnpm 11.9.0, Rust 1.97.1 or newer, and your platform's native compiler. Windows needs Visual Studio C++ Build Tools, CMake/Ninja and LLVM; macOS needs Xcode command-line tools and OpenSSL 3 headers. Build instructions and verification are in [docs/ULTRA_RELEASE.md](docs/ULTRA_RELEASE.md). The **Release Meetily Ultra** workflow builds, verifies and publishes Windows CPU and both macOS installers together; the verified multi-architecture CUDA installer is attached to the same release.
 
 The recording/transcription architecture and feature qualification notes are mapped in [docs/DEVELOPMENT_MAP.md](docs/DEVELOPMENT_MAP.md).
 

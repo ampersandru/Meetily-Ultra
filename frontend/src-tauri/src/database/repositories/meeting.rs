@@ -233,7 +233,7 @@ impl MeetingsRepository {
 
         let rows_affected = sqlx::query(
             "UPDATE meetings
-             SET title = ?, title_is_manual = 1, updated_at = ?
+             SET title = ?, title_is_manual = 1, generated_title = NULL, updated_at = ?
              WHERE id = ?",
         )
                 .bind(new_title)
@@ -266,26 +266,45 @@ impl MeetingsRepository {
     ) -> Result<bool, SqlxError> {
         if new_title.trim().is_empty() { return Ok(false); }
         let mut transaction = pool.begin().await?;
+        // Category recording names predate explicit title provenance. Recognize only
+        // their exact date-shaped form; ordinary user titles retain ownership.
+        let row: Option<(String, Option<String>)> = sqlx::query_as(
+            "SELECT m.title,g.name FROM meetings m LEFT JOIN groups g ON g.id=m.group_id WHERE m.id=?")
+            .bind(meeting_id).fetch_optional(&mut *transaction).await?;
+        let legacy_auto = row.as_ref().map(|(title, group)| group.as_ref()
+            .map(|name| is_category_recording_title(title, name)).unwrap_or(false)).unwrap_or(false);
         let updated = sqlx::query(
-            "UPDATE meetings SET title = ?, updated_at = ? WHERE id = ? AND title_is_manual = 0",
+            "UPDATE meetings SET generated_title = ?, title_is_manual=0, updated_at = ? WHERE id = ? AND (title_is_manual = 0 OR ?)",
         )
         .bind(new_title.trim())
         .bind(Utc::now())
         .bind(meeting_id)
+        .bind(legacy_auto)
         .execute(&mut *transaction)
         .await?;
         if updated.rows_affected() == 0 {
             transaction.rollback().await?;
             return Ok(false);
         }
-        // Keep the legacy chunk display name synchronized in the same commit.
-        // Recording folder paths, transcript text and timing are not renamed.
-        sqlx::query("UPDATE transcript_chunks SET meeting_name = ? WHERE meeting_id = ?")
-            .bind(new_title.trim()).bind(meeting_id)
-            .execute(&mut *transaction).await?;
+        refresh_generated_title(&mut transaction, meeting_id).await?;
         transaction.commit().await?;
         Ok(true)
     }
+}
+
+/// Category/date decoration is derived from the saved AI title, never recursively
+/// from the previous decorated title. Manual renames block subsequent decoration.
+pub(crate) async fn refresh_generated_title(conn: &mut SqliteConnection, id: &str) -> Result<(), SqlxError> {
+    sqlx::query("UPDATE meetings SET title = CASE WHEN group_id IS NULL THEN generated_title ELSE (SELECT name FROM groups WHERE id=meetings.group_id) || ' - ' || generated_title || ' - ' || date(created_at, 'localtime') END WHERE id=? AND generated_title IS NOT NULL AND title_is_manual=0")
+        .bind(id).execute(&mut *conn).await?;
+    sqlx::query("UPDATE transcript_chunks SET meeting_name=(SELECT title FROM meetings WHERE id=?) WHERE meeting_id=?")
+        .bind(id).bind(id).execute(conn).await?;
+    Ok(())
+}
+fn is_category_recording_title(title: &str, group: &str) -> bool {
+    let Some(date) = title.strip_prefix(&format!("{} — ", group.trim())) else { return false };
+    let date = date.split(", ").next().unwrap_or(date);
+    chrono::NaiveDate::parse_from_str(&format!("2000 {}", date), "%Y %b %e").is_ok()
 }
 
 #[cfg(test)]
@@ -293,6 +312,25 @@ mod tests {
     use super::*;
     use sqlx::sqlite::SqlitePoolOptions;
 
+    #[tokio::test]
+    async fn category_preserves_ai_title_and_manual_ownership() {
+        let pool = test_pool().await;
+        sqlx::query("INSERT INTO groups VALUES('g','Team')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO meetings(id,title,created_at,updated_at,title_is_manual,group_id) VALUES('a','Team — Dec 10','2026-12-10T12:00:00Z','2026-12-10',1,'g')").execute(&pool).await.unwrap();
+        assert!(MeetingsRepository::update_generated_meeting_title(&pool,"a","Budget").await.unwrap());
+        let title: String = sqlx::query_scalar("SELECT title FROM meetings WHERE id='a'").fetch_one(&pool).await.unwrap();
+        assert_eq!(title,"Team - Budget - 2026-12-10");
+        super::super::group::GroupsRepository::set_meeting_group(&pool,"a",None).await.unwrap();
+        let title: String = sqlx::query_scalar("SELECT title FROM meetings WHERE id='a'").fetch_one(&pool).await.unwrap();
+        assert_eq!(title,"Budget");
+        MeetingsRepository::update_meeting_title(&pool,"a","My title").await.unwrap();
+        assert!(!MeetingsRepository::update_generated_meeting_title(&pool,"a","Other").await.unwrap());
+    }
+    #[test]
+    fn category_recording_title_recognition_is_narrow() {
+        assert!(is_category_recording_title("Team — Dec 10", "Team"));
+        assert!(!is_category_recording_title("Team — Budget discussion", "Team"));
+    }
     async fn test_pool() -> SqlitePool {
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
@@ -306,12 +344,14 @@ mod tests {
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 folder_path TEXT,
-                title_is_manual INTEGER NOT NULL DEFAULT 1
+                title_is_manual INTEGER NOT NULL DEFAULT 1,
+                group_id TEXT, generated_title TEXT
             )",
         )
         .execute(&pool)
         .await
         .unwrap();
+        sqlx::query("CREATE TABLE groups(id TEXT PRIMARY KEY,name TEXT)").execute(&pool).await.unwrap();
         sqlx::query(
             "CREATE TABLE transcript_chunks (
                 meeting_id TEXT NOT NULL,

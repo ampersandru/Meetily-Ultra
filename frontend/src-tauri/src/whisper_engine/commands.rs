@@ -492,7 +492,18 @@ pub async fn get_local_stack_status(state: tauri::State<'_, crate::state::AppSta
         m
     };
 
+    let embedding_settings = crate::embeddings::config::load_settings(state.db_manager.pool()).await.map_err(|e| e.to_string())?;
+    let embedding_path = embedding_settings.resolved_local_model_path();
+    let embedding_loaded = crate::summary::summary_engine::client::loaded_model_path().await.as_ref() == Some(&embedding_path);
     Ok(serde_json::json!({
+        "embeddings": {
+            "selected": embedding_settings.provider == "local",
+            "enabled": embedding_settings.semantic_search_enabled,
+            "installed": embedding_path.is_file(),
+            "loaded": embedding_loaded,
+            "model": embedding_path.file_name().map(|s| s.to_string_lossy().to_string()),
+            "backend": if cfg!(feature="cuda") { "NVIDIA CUDA" } else if cfg!(target_os="macos") { "Metal" } else if cfg!(feature="vulkan") { "Vulkan" } else if cfg!(feature="rocm") { "ROCm" } else { "CPU" },
+        },
         "recording": recording,
         "liveConfig": live_config,
         "postCallConfig": post_config,

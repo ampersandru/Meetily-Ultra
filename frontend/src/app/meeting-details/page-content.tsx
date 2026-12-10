@@ -528,6 +528,7 @@ export default function PageContent({
           setGroupId(next);
           try {
             await setMeetingGroup(meeting.id, next);
+            await onMeetingUpdated?.();
             announceChange('meetings', { meetingId: meeting.id });
             announceChange('groups');
           } catch (error) {

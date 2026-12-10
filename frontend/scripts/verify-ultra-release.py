@@ -13,6 +13,8 @@ def require(condition, message):
 def smoke(sidecars):
     suffix = '.exe' if PLATFORM == 'windows' else ''
     require(b'ffmpeg version' in run(str(sidecars/('ffmpeg'+suffix)),'-version'), 'FFmpeg smoke failed')
+    # Reject cached pre-EmbeddingGemma-2 native libraries, even when ping works.
+    require(b'gemma-embedding2' in (sidecars/('llama-helper'+suffix)).read_bytes(), 'Stale llama-helper: gemma-embedding2 architecture is missing')
     result = run(str(sidecars/('llama-helper'+suffix)),input=b'{"type":"ping"}\n{"type":"shutdown"}\n').decode()
     messages = [json.loads(line) for line in result.splitlines() if line.startswith('{')]
     require(any(x.get('type')=='pong' for x in messages), 'llama-helper did not respond')

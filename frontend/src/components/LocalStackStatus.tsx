@@ -20,6 +20,7 @@ type StackStatus = TranscriptionAccelerationStatus & {
   liveConfig?: { provider: string; model: string };
   postCallConfig?: { provider: string; model: string };
   cohere?: { loaded: boolean; model: string | null; backend: string | null; lastModel?: string; lastBackend?: string; lastInferenceSecs?: number };
+  embeddings?: { selected: boolean; enabled: boolean; installed: boolean; loaded: boolean; model: string | null; backend: string };
   whisper: { loaded: boolean; model: string | null };
   parakeet: { loaded: boolean; model: string | null; backend: 'CPU' | 'DirectML' };
   sttIdleUnloadSecs: number;
@@ -126,6 +127,11 @@ export function LocalStackStatus() {
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
+        {status?.embeddings?.selected && <div className="rounded-2xl border border-af-border bg-af-panel-2/40 p-4">
+          <h4 className="mb-2 flex items-center gap-2 text-sm font-medium text-af-text"><Cpu size={16} /> Local EmbeddingGemma 2</h4>
+          <div className="flex flex-wrap gap-2"><Pill ok={status.embeddings.loaded} label={status.embeddings.loaded ? 'Helper active' : 'Unloaded'} /><Pill ok={status.embeddings.installed} label={status.embeddings.installed ? 'Installed' : 'Not installed'} /><Pill ok={status.embeddings.enabled} label={status.embeddings.enabled ? 'Search enabled' : 'Search disabled'} /></div>
+          <p className="mt-2 text-xs text-af-text-3">{status.embeddings.model} · {status.embeddings.backend} build</p>
+        </div>}
         {(['live', 'post-call'] as const).map(mode => {
           const config = mode === 'live' ? status?.liveConfig : status?.postCallConfig;
           const engine = config?.provider === 'cohere' ? status?.cohere : config?.provider === 'parakeet' ? status?.parakeet : (config?.provider === 'whisper' || config?.provider === 'localWhisper') ? status?.whisper : undefined;

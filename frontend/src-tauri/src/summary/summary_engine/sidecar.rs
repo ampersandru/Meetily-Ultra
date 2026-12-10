@@ -23,6 +23,8 @@ pub struct SidecarManager {
     /// Child process handle
     child_process: Arc<Mutex<Option<Child>>>,
 
+    request_lock: Arc<Mutex<()>>,
+
     /// Stdin writer for sending requests
     stdin_writer: Arc<Mutex<Option<ChildStdin>>>,
 
@@ -89,6 +91,7 @@ impl SidecarManager {
 
         Ok(Self {
             child_process: Arc::new(Mutex::new(None)),
+            request_lock: Arc::new(Mutex::new(())),
             stdin_writer: Arc::new(Mutex::new(None)),
             stdout_reader: Arc::new(Mutex::new(None)),
             last_activity: Arc::new(RwLock::new(Instant::now())),
@@ -347,6 +350,7 @@ impl SidecarManager {
 
     /// Send a request to the sidecar and wait for response
     pub async fn send_request(&self, request_json: String, timeout: Duration) -> Result<String> {
+        let _request_lock = self.request_lock.lock().await;
         // Track active request
         let _guard = RequestGuard::new(self.active_request_count.clone());
 
@@ -408,6 +412,7 @@ impl SidecarManager {
 
     /// Send ping to keep sidecar alive
     async fn send_ping(&self) -> Result<()> {
+        let _request_lock = self.request_lock.lock().await;
         let request = serde_json::json!({"type": "ping"}).to_string();
         let timeout = Duration::from_secs(5);
 
@@ -538,6 +543,10 @@ impl SidecarManager {
         self.is_healthy.load(Ordering::SeqCst)
     }
 
+    pub async fn loaded_model_path(&self) -> Option<PathBuf> {
+        if self.is_healthy() { self.current_model_path.read().await.clone() } else { None }
+    }
+
     /// Update last activity timestamp
     async fn update_activity(&self) {
         let mut last_activity = self.last_activity.write().await;
@@ -554,6 +563,7 @@ impl SidecarManager {
     fn start_health_check_loop(&self) {
         let manager = Self {
             child_process: self.child_process.clone(),
+            request_lock: self.request_lock.clone(),
             stdin_writer: self.stdin_writer.clone(),
             stdout_reader: self.stdout_reader.clone(),
             last_activity: self.last_activity.clone(),
@@ -602,6 +612,7 @@ impl SidecarManager {
     fn start_idle_check_loop(&self) {
         let manager = Self {
             child_process: self.child_process.clone(),
+            request_lock: self.request_lock.clone(),
             stdin_writer: self.stdin_writer.clone(),
             stdout_reader: self.stdout_reader.clone(),
             last_activity: self.last_activity.clone(),

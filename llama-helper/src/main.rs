@@ -8,11 +8,11 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use encoding_rs;
-use llama_cpp_2::context::params::LlamaContextParams;
+use llama_cpp_2::context::params::{LlamaContextParams, LlamaPoolingType};
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::params::LlamaModelParams;
-use llama_cpp_2::model::{AddBos, LlamaModel};
+use llama_cpp_2::model::LlamaModel;
 use serde::{Deserialize, Serialize};
 
 // ============================================================================
@@ -37,6 +37,11 @@ enum Request {
         penalty_last_n: Option<i32>,
         stop_tokens: Option<Vec<String>>,
     },
+    Embed {
+        texts: Vec<String>,
+        context_size: Option<u32>,
+        model_path: Option<String>,
+    },
     Ping,
     Shutdown,
 }
@@ -45,6 +50,12 @@ enum Request {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Response {
     Response { text: String, error: Option<String> },
+    Embeddings {
+        embeddings: Vec<Vec<f32>>,
+        dimensions: usize,
+        max_context: u32,
+        error: Option<String>,
+    },
     Pong,
     Goodbye,
     Error { message: String },
@@ -488,9 +499,7 @@ impl ModelState {
             .new_context(&self.backend, ctx_params)
             .context("unable to create the llama_context")?;
 
-        let tokens_list = model
-            .str_to_token(&prompt, AddBos::Always)
-            .with_context(|| "failed to tokenize prompt")?;
+        let tokens_list = model.vocab().tokenize(prompt.as_bytes(), true, true);
 
         eprintln!("📝 Tokenized prompt: {} tokens", tokens_list.len());
 
@@ -526,6 +535,7 @@ impl ModelState {
             if sampling.uses_penalties() {
                 LlamaSampler::chain_simple([
                     LlamaSampler::penalties(
+                        model.vocab().n_tokens(),
                         sampling.penalty_last_n,
                         sampling.repeat_penalty,
                         sampling.frequency_penalty,
@@ -539,6 +549,7 @@ impl ModelState {
         } else if sampling.uses_penalties() {
             LlamaSampler::chain_simple([
                 LlamaSampler::penalties(
+                        model.vocab().n_tokens(),
                     sampling.penalty_last_n,
                     sampling.repeat_penalty,
                     sampling.frequency_penalty,
@@ -569,7 +580,7 @@ impl ModelState {
             let token = sampler.as_mut().sample(&ctx, batch.n_tokens() - 1);
             sampler.as_mut().accept(token);
 
-            if model.is_eog_token(token) {
+            if model.vocab().is_eog(token) {
                 eprintln!(
                     "✓ End-of-generation token reached (generated {} chars)",
                     output.len()
@@ -577,18 +588,7 @@ impl ModelState {
                 break;
             }
 
-            let output_bytes = match model.token_to_piece_bytes(token, 32, true, None) {
-                Err(llama_cpp_2::TokenToStringError::InsufficientBufferSpace(size)) => {
-                    let required_size: usize = size
-                        .checked_neg()
-                        .context("Invalid token piece buffer size")?
-                        .try_into()
-                        .context("Invalid token piece buffer size")?;
-                    model.token_to_piece_bytes(token, required_size, true, None)
-                }
-                result => result,
-            }
-            .context("Failed to convert token to bytes")?;
+            let output_bytes = model.vocab().token_to_piece(token, true, None);
 
             let mut token_text = String::with_capacity(32);
             let _ = decoder.decode_to_string(&output_bytes, &mut token_text, false);
@@ -643,6 +643,85 @@ impl ModelState {
 
         self.update_activity();
         Ok(output)
+    }
+
+    fn embed(
+        &mut self,
+        texts: Vec<String>,
+        context_size: u32,
+    ) -> Result<(Vec<Vec<f32>>, usize, u32)> {
+        self.update_activity();
+
+        let model = self
+            .model
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("No model loaded"))?;
+
+        // Retrieval chunks are short. Do not allocate the GGUF's advertised
+        // training context (some embedding exports report 262K) for each batch.
+        let max_context = model.n_ctx_train().clamp(256, 8192);
+        let limit = context_size.clamp(256, max_context);
+        let tokenized: Vec<_> = texts.iter().map(|text| model.vocab().tokenize(text.as_bytes(), true, true)).collect();
+        let longest = tokenized.iter().map(Vec::len).max().unwrap_or(0);
+        let n_ctx = longest.saturating_add(1).clamp(256, limit as usize) as u32;
+        let n_batch = n_ctx;
+        let n_ubatch = n_ctx;
+
+        let ctx_params = LlamaContextParams::default()
+            .with_n_ctx(NonZeroU32::new(n_ctx))
+            .with_n_batch(n_batch)
+            .with_n_ubatch(n_ubatch)
+            .with_embeddings(true)
+            .with_pooling_type(LlamaPoolingType::Mean);
+
+        let mut ctx = model
+            .new_context(&self.backend, ctx_params)
+            .context("Failed to create embedding context")?;
+
+        let mut embeddings = Vec::with_capacity(texts.len());
+        let mut dimensions = model.n_embd_out() as usize;
+
+        for mut tokens in tokenized {
+            ctx.clear_kv_cache();
+
+            if tokens.is_empty() {
+                embeddings.push(vec![0.0; dimensions]);
+                continue;
+            }
+
+            let max_tokens = (n_ctx as usize).saturating_sub(1).max(1);
+            if tokens.len() > max_tokens {
+                tokens.truncate(max_tokens);
+            }
+
+            let mut batch = LlamaBatch::new(tokens.len(), 1);
+            let last_idx = tokens.len() - 1;
+            for (i, &token) in tokens.iter().enumerate() {
+                batch
+                    .add(token, i as i32, &[0], i == last_idx)
+                    .context("Failed to add token to embedding batch")?;
+            }
+
+            ctx.decode(&mut batch)
+                .context("Failed to decode embedding batch")?;
+
+            let raw = ctx
+                .embeddings_seq_ith(0)
+                                .context("Failed to extract embeddings from context")?;
+
+            dimensions = raw.len();
+            anyhow::ensure!(raw.iter().all(|v| v.is_finite()), "Embedding contains non-finite values");
+            let norm: f32 = raw.iter().map(|v| v * v).sum::<f32>().sqrt();
+            let normalized = if norm > 1e-12 {
+                raw.iter().map(|v| v / norm).collect()
+            } else {
+                raw.to_vec()
+            };
+            embeddings.push(normalized);
+        }
+
+        self.update_activity();
+        Ok((embeddings, dimensions, max_context))
     }
 }
 
@@ -753,6 +832,45 @@ fn main() -> Result<()> {
                                 send_response(&Response::Response {
                                     text: String::new(),
                                     error: Some(format!("Generation failed: {}", e)),
+                                })?;
+                            }
+                        }
+                    }
+                    Ok(Request::Embed {
+                        texts,
+                        context_size,
+                        model_path,
+                    }) => {
+                        let context_size = context_size.unwrap_or(2048);
+
+                        if let Some(path_str) = model_path {
+                            let path = PathBuf::from(path_str);
+                            if let Err(e) = state.load_model_if_needed(path, context_size) {
+                                send_response(&Response::Embeddings {
+                                    embeddings: Vec::new(),
+                                    dimensions: 0,
+                                    max_context: 0,
+                                    error: Some(format!("Failed to load embedding model: {}", e)),
+                                })?;
+                                continue;
+                            }
+                        }
+
+                        match state.embed(texts, context_size) {
+                            Ok((embeddings, dimensions, max_context)) => {
+                                send_response(&Response::Embeddings {
+                                    embeddings,
+                                    dimensions,
+                                    max_context,
+                                    error: None,
+                                })?;
+                            }
+                            Err(e) => {
+                                send_response(&Response::Embeddings {
+                                    embeddings: Vec::new(),
+                                    dimensions: 0,
+                                    max_context: 0,
+                                    error: Some(format!("Embedding failed: {}", e)),
                                 })?;
                             }
                         }

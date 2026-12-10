@@ -92,6 +92,15 @@ export function MeetingHeader({
   onDelete,
   onTranscriptChanged,
 }: MeetingHeaderProps) {
+  const [indexed, setIndexed] = useState<boolean | null>(null);
+  useEffect(() => {
+    let active = true;
+    setIndexed(null);
+    const refresh = () => void invoke<boolean>('get_meeting_index_status', { meetingId })
+      .then(value => { if (active) setIndexed(value); }).catch(() => { if (active) setIndexed(null); });
+    refresh(); const timer = setInterval(refresh, 5000);
+    return () => { active = false; clearInterval(timer); };
+  }, [meetingId]);
   const router = useRouter();
   const userName = useUserName();
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -160,6 +169,7 @@ export function MeetingHeader({
         <div className="min-w-0 flex-1">
           <EditableTitle value={title} onCommit={onRename} label="Meeting title" />
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-af-text-3">
+            {indexed !== null && <span title="Search index status for the selected embedding provider">{indexed ? 'Indexed for search' : 'Not indexed'}</span>}
             {when && <span className="tabular-nums">{when}</span>}
             {durationSeconds ? <span className="tabular-nums">{formatDuration(durationSeconds)}</span> : null}
             <GroupPicker value={groupId} onChange={onGroupChange} placeholder="Add to group" />

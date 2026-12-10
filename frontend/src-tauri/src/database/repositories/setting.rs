@@ -268,7 +268,7 @@ impl SettingsRepository {
     ) -> std::result::Result<Option<String>, sqlx::Error> {
         let api_key_column = match provider {
             "localWhisper" => "whisperApiKey",
-            "parakeet" => return Ok(None), // Parakeet doesn't need an API key
+            "parakeet" | "cohere" => return Ok(None), // Parakeet doesn't need an API key
             "deepgram" => "deepgramApiKey",
             "elevenLabs" => "elevenLabsApiKey",
             "groq" => "groqApiKey",
@@ -441,5 +441,15 @@ impl SettingsRepository {
         .await?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod local_provider_tests {
+    #[tokio::test]
+    async fn cohere_restores_without_api_key_lookup() {
+        // No tables: local providers must return before any API-key SQL query.
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().connect("sqlite::memory:").await.unwrap();
+        assert!(super::SettingsRepository::get_transcript_api_key(&pool, "cohere").await.unwrap().is_none());
     }
 }
