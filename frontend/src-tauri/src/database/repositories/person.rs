@@ -1097,19 +1097,75 @@ pub async fn api_global_search(
     state: tauri::State<'_, AppState>,
     query: String,
     limit: Option<i64>,
+    mode: Option<String>,
 ) -> Result<Vec<GlobalSearchResult>, String> {
     let pool = state.db_manager.pool();
     let max_results = limit.unwrap_or(30).clamp(1, 100) as usize;
-    let lexical = PeopleRepository::global_search(pool, &query, limit)
-        .await
-        .map_err(|error| format!("Global search failed: {}", error))?;
-
     let emb_settings = crate::embeddings::config::load_settings(pool)
         .await
         .unwrap_or_default();
-    if emb_settings.active_model_id().is_none() || query.trim().is_empty() {
-        return Ok(lexical);
+
+    let requested_mode = mode
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| {
+            if emb_settings.default_search_mode.trim().is_empty() {
+                "hybrid"
+            } else {
+                emb_settings.default_search_mode.as_str()
+            }
+        });
+
+    let semantic_available =
+        emb_settings.semantic_search_enabled && emb_settings.active_model_id().is_some();
+
+    if requested_mode == "keyword" || !semantic_available || query.trim().is_empty() {
+        return PeopleRepository::global_search(pool, &query, limit)
+            .await
+            .map_err(|error| format!("Global search failed: {}", error));
     }
+
+    if requested_mode == "semantic" {
+        let semantic = crate::embeddings::search::semantic_search(
+            pool,
+            &emb_settings,
+            &query,
+            max_results,
+        )
+        .await
+        .map_err(|e| format!("Semantic search failed: {}", e))?;
+
+        return Ok(semantic
+            .into_iter()
+            .map(|hit| {
+                let kind = match hit.source_type.as_str() {
+                    "summary" | "notes" => "summary".to_string(),
+                    _ => "transcript".to_string(),
+                };
+                GlobalSearchResult {
+                    kind,
+                    id: format!("sem:{}:{}", hit.source_type, hit.meeting_id),
+                    meeting_id: Some(hit.meeting_id),
+                    person_id: None,
+                    transcript_id: None,
+                    title: hit.meeting_title,
+                    snippet: hit.snippet,
+                    timestamp: None,
+                    speaker: hit.speaker_label,
+                    audio_start_time: None,
+                    meeting_count: None,
+                    group_id: None,
+                    color: None,
+                }
+            })
+            .collect());
+    }
+
+    // Default: "hybrid" — Reciprocal Rank Fusion (RRF, k = 60)
+    let lexical = PeopleRepository::global_search(pool, &query, limit)
+        .await
+        .map_err(|error| format!("Global search failed: {}", error))?;
 
     let semantic = match crate::embeddings::search::semantic_search(
         pool,

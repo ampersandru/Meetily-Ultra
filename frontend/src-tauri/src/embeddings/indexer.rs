@@ -332,10 +332,17 @@ pub async fn index_meeting(
 pub async fn backfill_all_meetings(
     pool: &SqlitePool,
     settings: &EmbeddingSettings,
+    force: bool,
 ) -> Result<BackfillResult> {
     let model_id = settings
         .active_model_id()
         .ok_or_else(|| anyhow!("Embeddings are not enabled or configured"))?;
+
+    if force {
+        sqlx::query("DELETE FROM embedding_chunks")
+            .execute(pool)
+            .await?;
+    }
 
     let meeting_ids: Vec<String> = sqlx::query_scalar(
         "SELECT id FROM meetings ORDER BY created_at DESC",
@@ -348,18 +355,20 @@ pub async fn backfill_all_meetings(
     let mut skipped_meetings = 0usize;
 
     for meeting_id in meeting_ids {
-        let existing: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM embedding_chunks WHERE meeting_id = ? AND model_id = ?",
-        )
-        .bind(&meeting_id)
-        .bind(&model_id)
-        .fetch_one(pool)
-        .await
-        .unwrap_or(0);
+        if !force {
+            let existing: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM embedding_chunks WHERE meeting_id = ? AND model_id = ?",
+            )
+            .bind(&meeting_id)
+            .bind(&model_id)
+            .fetch_one(pool)
+            .await
+            .unwrap_or(0);
 
-        if existing > 0 {
-            skipped_meetings += 1;
-            continue;
+            if existing > 0 {
+                skipped_meetings += 1;
+                continue;
+            }
         }
 
         match index_meeting(pool, settings, &meeting_id).await {

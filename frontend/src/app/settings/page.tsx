@@ -8,7 +8,7 @@
 import { Suspense, useEffect, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { invoke } from '@tauri-apps/api/core';
-import { AudioLines, Cpu, FileAudio, Fingerprint, FlaskConical, Info, Mic, Radar, Settings2, Sparkles, type LucideIcon } from 'lucide-react';
+import { AudioLines, Cpu, FileAudio, Fingerprint, FlaskConical, Info, Mic, Radar, Search, Settings2, Sparkles, type LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useImportDialog } from '@/contexts/ImportDialogContext';
@@ -23,12 +23,13 @@ import { OptionalModelDownloads } from '@/components/OptionalModelDownloads';
 import { LocalStackStatus } from '@/components/LocalStackStatus';
 import { EmbeddingSettings } from '@/components/EmbeddingSettings';
 import { McpServerSettings } from '@/components/McpServerSettings';
+import { SearchSettings } from '@/components/SearchSettings';
 import { AboutSettings } from '@/components/AboutSettings';
 import { VoiceProfilesSettings } from '@/components/VoiceProfilesSettings';
 import { LabsSettings } from '@/components/LabsSettings';
 import { AppAudioCard } from '@/components/recording/AppAudioSource';
 
-type SectionId = 'general' | 'recording' | 'transcription' | 'voices' | 'summaries' | 'detection' | 'local' | 'labs' | 'about';
+type SectionId = 'general' | 'recording' | 'transcription' | 'voices' | 'summaries' | 'search' | 'detection' | 'local' | 'labs' | 'about';
 
 const SECTIONS: Array<{ id: SectionId; label: string; hint: string; description: string; icon: LucideIcon }> = [
   { id: 'general', label: 'General', hint: 'Theme, name, notifications', description: 'How Meetily Ultra looks, what it calls you, and where it keeps your files.', icon: Settings2 },
@@ -36,6 +37,7 @@ const SECTIONS: Array<{ id: SectionId; label: string; hint: string; description:
   { id: 'transcription', label: 'Transcription', hint: 'Speech models, speakers', description: 'The speech models that write the transcript, and telling voices apart.', icon: AudioLines },
   { id: 'voices', label: 'Voice Profiles', hint: 'Optional beta voice matching', description: 'Opt-in beta voice suggestions and saved samples. Matches do not verify identity.', icon: Fingerprint },
   { id: 'summaries', label: 'Remote AI', hint: 'Summaries, embeddings', description: 'Configure remote AI models for summaries, Ask AI, and semantic search embeddings.', icon: Sparkles },
+  { id: 'search', label: 'Search', hint: 'Semantic, reindex', description: 'Configure semantic search, default search method, local EmbeddingGemma 2, and full reindexing.', icon: Search },
   { id: 'detection', label: 'Meeting detection', hint: 'Prompt to record', description: 'Get a prompt to record when a call starts in another app.', icon: Radar },
   { id: 'local', label: 'Local AI', hint: 'Runtime status, MCP', description: 'On-device engines for transcription, summaries, embeddings, and the local MCP server.', icon: Cpu },
   { id: 'labs', label: 'Labs', hint: 'Experimental features', description: 'Experimental features. Each stays off until you turn it on, and may change in later versions.', icon: FlaskConical },
@@ -175,6 +177,7 @@ function SettingsInner() {
                 <EmbeddingSettings />
               </>
             )}
+            {active === 'search' && <SearchSettings />}
             {active === 'detection' && <MeetingDetectionSettings />}
             {active === 'local' && (
               <>

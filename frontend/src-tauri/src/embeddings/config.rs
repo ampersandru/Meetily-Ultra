@@ -19,6 +19,19 @@ pub struct EmbeddingSettings {
     pub dimensions: i64,
     pub max_context: i64,
     pub image_embeddings_enabled: bool,
+    #[serde(default = "default_true")]
+    pub semantic_search_enabled: bool,
+    /// "hybrid" | "keyword" | "semantic"
+    #[serde(default = "default_search_mode")]
+    pub default_search_mode: String,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_search_mode() -> String {
+    "hybrid".to_string()
 }
 
 impl Default for EmbeddingSettings {
@@ -32,6 +45,8 @@ impl Default for EmbeddingSettings {
             dimensions: 0,
             max_context: 2048,
             image_embeddings_enabled: false,
+            semantic_search_enabled: true,
+            default_search_mode: "hybrid".to_string(),
         }
     }
 }
@@ -73,7 +88,8 @@ pub fn default_local_embedding_model_path() -> PathBuf {
 pub async fn load_settings(pool: &SqlitePool) -> Result<EmbeddingSettings, sqlx::Error> {
     let row = sqlx::query(
         "SELECT provider, local_model_path, remote_base_url, remote_api_key, remote_model,
-                dimensions, max_context, image_embeddings_enabled
+                dimensions, max_context, image_embeddings_enabled,
+                semantic_search_enabled, default_search_mode
          FROM embedding_settings WHERE id = 'default'",
     )
     .fetch_optional(pool)
@@ -94,6 +110,10 @@ pub async fn load_settings(pool: &SqlitePool) -> Result<EmbeddingSettings, sqlx:
         dimensions: row.try_get("dimensions").unwrap_or(0),
         max_context: row.try_get("max_context").unwrap_or(2048),
         image_embeddings_enabled: row.try_get::<i64, _>("image_embeddings_enabled").unwrap_or(0) != 0,
+        semantic_search_enabled: row.try_get::<i64, _>("semantic_search_enabled").unwrap_or(1) != 0,
+        default_search_mode: row
+            .try_get("default_search_mode")
+            .unwrap_or_else(|_| "hybrid".into()),
     })
 }
 
@@ -104,8 +124,9 @@ pub async fn save_settings(
     sqlx::query(
         "INSERT INTO embedding_settings
             (id, provider, local_model_path, remote_base_url, remote_api_key, remote_model,
-             dimensions, max_context, image_embeddings_enabled, updated_at)
-         VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+             dimensions, max_context, image_embeddings_enabled,
+             semantic_search_enabled, default_search_mode, updated_at)
+         VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
          ON CONFLICT(id) DO UPDATE SET
             provider = excluded.provider,
             local_model_path = excluded.local_model_path,
@@ -115,6 +136,8 @@ pub async fn save_settings(
             dimensions = excluded.dimensions,
             max_context = excluded.max_context,
             image_embeddings_enabled = excluded.image_embeddings_enabled,
+            semantic_search_enabled = excluded.semantic_search_enabled,
+            default_search_mode = excluded.default_search_mode,
             updated_at = datetime('now')",
     )
     .bind(&settings.provider)
@@ -125,6 +148,8 @@ pub async fn save_settings(
     .bind(settings.dimensions)
     .bind(settings.max_context)
     .bind(if settings.image_embeddings_enabled { 1i64 } else { 0i64 })
+    .bind(if settings.semantic_search_enabled { 1i64 } else { 0i64 })
+    .bind(&settings.default_search_mode)
     .execute(pool)
     .await?;
     Ok(())

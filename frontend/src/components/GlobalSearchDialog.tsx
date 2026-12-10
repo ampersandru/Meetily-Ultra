@@ -94,6 +94,8 @@ function meetingLink(meetingId: string, options: { transcriptId?: string; time?:
   return `/meeting-details?${params.toString()}`;
 }
 
+type SearchMode = 'hybrid' | 'keyword' | 'semantic';
+
 export default function GlobalSearchDialog() {
   const router = useRouter();
   const pathname = usePathname();
@@ -104,10 +106,22 @@ export default function GlobalSearchDialog() {
   const [theme, setTheme] = useAppTheme();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [searchMode, setSearchMode] = useState<SearchMode>('hybrid');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestIdRef = useRef(0);
+
+  useEffect(() => {
+    if (!open) return;
+    invoke<{ defaultSearchMode?: string }>('get_embedding_settings')
+      .then((s) => {
+        if (s?.defaultSearchMode === 'hybrid' || s?.defaultSearchMode === 'keyword' || s?.defaultSearchMode === 'semantic') {
+          setSearchMode(s.defaultSearchMode);
+        }
+      })
+      .catch(() => {});
+  }, [open]);
 
   useEffect(() => {
     const openBar = () => setOpen(true);
@@ -141,7 +155,11 @@ export default function GlobalSearchDialog() {
     setError(null);
     const timer = window.setTimeout(async () => {
       try {
-        const next = await invoke<SearchResult[]>('api_global_search', { query: trimmed, limit: 40 });
+        const next = await invoke<SearchResult[]>('api_global_search', {
+          query: trimmed,
+          limit: 40,
+          mode: searchMode,
+        });
         if (requestId === requestIdRef.current) setResults(next ?? []);
       } catch (searchError) {
         if (requestId !== requestIdRef.current) return;
@@ -153,7 +171,7 @@ export default function GlobalSearchDialog() {
       }
     }, 220);
     return () => window.clearTimeout(timer);
-  }, [open, query]);
+  }, [open, query, searchMode]);
 
   const close = () => {
     requestIdRef.current += 1;
@@ -344,7 +362,7 @@ export default function GlobalSearchDialog() {
       showCloseButton={false}
       commandProps={{ shouldFilter: false, loop: true }}
     >
-      <div className="border-b border-af-border px-3 py-2.5">
+      <div className="border-b border-af-border px-3 py-2.5 space-y-2">
         <CommandInput
           value={query}
           onValueChange={setQuery}
@@ -353,6 +371,37 @@ export default function GlobalSearchDialog() {
           className="text-[15px]"
           endAdornment={loading ? <Spinner size={14} className="text-af-text-3" /> : <Kbd>Esc</Kbd>}
         />
+        <div className="flex items-center justify-between px-1">
+          <div className="inline-flex items-center rounded-lg border border-af-border bg-af-panel-2/60 p-0.5 text-[11px]">
+            {(
+              [
+                { id: 'hybrid', label: 'Hybrid' },
+                { id: 'keyword', label: 'Keyword' },
+                { id: 'semantic', label: 'Semantic' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setSearchMode(opt.id)}
+                className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                  searchMode === opt.id
+                    ? 'bg-af-accent text-white shadow-sm'
+                    : 'text-af-text-3 hover:text-af-text'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <span className="text-[11px] text-af-text-4">
+            {searchMode === 'hybrid'
+              ? 'Keyword + semantic meaning'
+              : searchMode === 'semantic'
+                ? 'Meaning similarity only'
+                : 'Exact text matches only'}
+          </span>
+        </div>
       </div>
 
       <CommandList className="max-h-[min(64vh,540px)] px-1.5 py-1.5">

@@ -157,11 +157,14 @@ pub async fn index_meeting_embeddings(
 }
 
 #[tauri::command]
-pub async fn backfill_embeddings(state: State<'_, AppState>) -> Result<BackfillResult, String> {
+pub async fn backfill_embeddings(
+    state: State<'_, AppState>,
+    force: Option<bool>,
+) -> Result<BackfillResult, String> {
     let settings = load_settings(state.db_manager.pool())
         .await
         .map_err(|e| e.to_string())?;
-    backfill_all_meetings(state.db_manager.pool(), &settings)
+    backfill_all_meetings(state.db_manager.pool(), &settings, force.unwrap_or(false))
         .await
         .map_err(|e| e.to_string())
 }

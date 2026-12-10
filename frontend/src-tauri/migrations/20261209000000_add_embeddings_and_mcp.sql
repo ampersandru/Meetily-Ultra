@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS embedding_settings (
     dimensions INTEGER NOT NULL DEFAULT 0,
     max_context INTEGER NOT NULL DEFAULT 2048,
     image_embeddings_enabled INTEGER NOT NULL DEFAULT 0,
+    semantic_search_enabled INTEGER NOT NULL DEFAULT 1,
+    default_search_mode TEXT NOT NULL DEFAULT 'hybrid',
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
