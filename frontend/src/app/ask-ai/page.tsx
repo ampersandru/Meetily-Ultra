@@ -1,28 +1,20 @@
 'use client';
 import { useCallback, useState } from 'react';
-import Link from 'next/link';
 import { invoke } from '@tauri-apps/api/core';
 import { ChatThread } from '@/components/chat/ChatThread';
 import { useWorkspace } from '@/contexts/WorkspaceContext';
 import { Button } from '@/components/ui/button';
-type Source = {
-  meetingId: string;
-  meetingTitle: string;
-  sourceType: string;
-  snippet: string;
-};
+import { ChatSource } from '@/lib/chat-citations';
 export default function AskAiPage() {
   const { groups, groupsLoaded } = useWorkspace();
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [ungrouped, setUngrouped] = useState(true);
   const [asking, setAsking] = useState(false);
-  const [sources, setSources] = useState<Source[]>([]);
   const included = groups
     .filter((g) => !excluded.has(g.id))
     .map((g) => g.id)
     .sort();
   const scopeKey = JSON.stringify([included, ungrouped]);
-  const [sourceScope, setSourceScope] = useState(scopeKey);
   const ask = useCallback(
     async (
       question: string,
@@ -30,7 +22,7 @@ export default function AskAiPage() {
     ) => {
       setAsking(true);
       try {
-        const result = await invoke<{ answer: string; sources: Source[] }>(
+        const result = await invoke<{ answer: string; sources: ChatSource[] }>(
           'api_ask_workspace',
           {
             question,
@@ -39,9 +31,7 @@ export default function AskAiPage() {
             history,
           },
         );
-        setSources(result.sources);
-        setSourceScope(scopeKey);
-        return result.answer;
+        return result;
       } finally {
         setAsking(false);
       }
@@ -121,6 +111,7 @@ export default function AskAiPage() {
           key={scopeKey}
           historyKey={`workspace:${scopeKey}`}
           ask={ask}
+          allowNewConversation
           emptyTitle="Ask about your meetings"
           emptyHint="Try: What deadlines did we agree on?"
           footnote="Uses your AI model from Summaries settings. Group selection limits retrieved meeting records; answers use relevant excerpts, not every meeting."
@@ -130,33 +121,10 @@ export default function AskAiPage() {
         <p className="text-sm text-af-text-3">
           {groupsLoaded
             ? 'Select a group or ungrouped meetings to start chatting.'
-            : 'Loading groups…'}
+            : 'Loading groupsâ€¦'}
         </p>
       )}
-      {sourceScope === scopeKey && sources.length > 0 && (
-        <section
-          aria-label="Answer sources"
-          className="rounded-2xl border border-af-border p-4"
-        >
-          <h2 className="mb-2 text-sm font-medium">
-            Sources for the latest answer
-          </h2>
-          <ol className="space-y-1 text-sm">
-            {sources.map((s, i) => (
-              <li key={`${s.meetingId}-${i}`}>
-                [{i + 1}]{' '}
-                <Link
-                  className="text-af-accent hover:underline"
-                  href={`/meeting-details?id=${encodeURIComponent(s.meetingId)}`}
-                >
-                  {s.meetingTitle}
-                </Link>{' '}
-                · {s.sourceType}
-              </li>
-            ))}
-          </ol>
-        </section>
-      )}
+
     </main>
   );
 }

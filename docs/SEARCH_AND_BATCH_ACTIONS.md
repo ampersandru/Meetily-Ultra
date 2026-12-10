@@ -110,3 +110,18 @@ Previously its API-key lookup errored while Local AI read the DB selection direc
 leaving the selector on its initial Parakeet default. No model or recording is changed.
 
 Verification for these updates: 48 isolated frontend files and TypeScript passed; 441 native tests passed with 13 optional/model-dependent tests ignored. New tests use synthetic queue records and in-memory SQLite data; no audio/model inference fixture was run for this update.
+
+## Inline citations and new conversations
+Workspace Ask AI offers New conversation to clear the current session thread,
+draft and citations without changing group filters or meeting records. Every answer
+persists its own source array with session history. Markdown prose citations become
+internal numbered links, with meeting-title hover text; code, existing links and
+unknown source numbers are left unchanged. Sources use collapsed-by-default details.
+Transcript evidence carries its canonical transcript ID and audio start (seconds),
+using existing t/ts deep links and paginated focus/seek. Legacy semantic chunks are
+re-anchored to a scoped canonical row and that row replaces the evidence before AI
+generation. Unresolvable legacy transcript hits are omitted; no timestamp is invented.
+Notes, summary and action evidence navigate to the corresponding document section,
+not an invented transcript location. Retrieval remains bounded to 20,000 keyword rows.
+
+Citation qualification: all 57 isolated frontend files and TypeScript passed. The combined CPU native suite passed 454 tests, with 14 optional tests ignored. Synthetic tests cover answer-specific links, collapsed source lists, code/invalid-reference handling, fresh conversation history, canonical row IDs/times and group filtering; no model accuracy benchmark is implied.

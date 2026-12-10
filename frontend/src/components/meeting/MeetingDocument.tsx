@@ -10,6 +10,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import {
   AlertTriangle,
@@ -105,6 +106,14 @@ function SaveIndicator({ state }: { state: SaveState }) {
 
 export function MeetingDocument(props: MeetingDocumentProps) {
   const [tab, setTab] = useState<'notes' | 'ask'>('notes');
+  const params = useSearchParams();
+  const section = params.get('section');
+  useEffect(() => {
+    if (!section || !['notes', 'summary', 'action'].includes(section)) return;
+    setTab('notes');
+    const frame = requestAnimationFrame(() => document.getElementById(`meeting-source-${section}`)?.scrollIntoView({block:'start'}));
+    return () => cancelAnimationFrame(frame);
+  }, [props.meetingId, section]);
   return (
     <Tabs value={tab} onValueChange={(value) => setTab(value as 'notes' | 'ask')} className="flex h-full min-h-0 flex-col">
       <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-af-border px-4">
@@ -311,7 +320,7 @@ function NotesTab({
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-3xl space-y-8 px-10 pb-16 pt-6">
         {/* Notes */}
-        <section>
+        <section id="meeting-source-notes">
           <SectionTitle icon={NotebookPen} aside={<SaveIndicator state={notesSaver.state} />}>
             Your notes
           </SectionTitle>
@@ -329,7 +338,7 @@ function NotesTab({
         </section>
 
         {/* Action items */}
-        <section>
+        <section id="meeting-source-action">
           <SectionTitle
             icon={ListChecks}
             aside={
@@ -359,7 +368,7 @@ function NotesTab({
         </section>
 
         {/* Summary */}
-        <section>
+        <section id="meeting-source-summary">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
               <h2 className="flex items-center gap-2 text-[13px] font-semibold text-af-text">

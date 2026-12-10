@@ -8,6 +8,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
+import Link from 'next/link';
+import { ChatSource, remarkSourceCitations, sourceHref } from '@/lib/chat-citations';
 import remarkGfm from 'remark-gfm';
 import { ArrowUp, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -18,6 +20,7 @@ export interface ChatMessage {
   question: string;
   answer?: string;
   status: 'pending' | 'done' | 'error';
+  sources?: ChatSource[];
 }
 
 const threads = new Map<string, ChatMessage[]>();
@@ -71,7 +74,7 @@ function toSeconds(stamp: string): number {
 
 export interface ChatThreadProps {
   historyKey: string;
-  ask: (question: string, history: Array<{ question: string; answer: string }>) => Promise<string>;
+  ask: (question: string, history: Array<{ question: string; answer: string }>) => Promise<string | {answer: string; sources: ChatSource[]}>;
   suggestions?: string[];
   placeholder?: string;
   emptyTitle?: string;
@@ -80,6 +83,7 @@ export interface ChatThreadProps {
   onSeek?: (seconds: number) => void;
   className?: string;
   compact?: boolean;
+  allowNewConversation?: boolean;
 }
 
 export function ChatThread({
@@ -93,6 +97,7 @@ export function ChatThread({
   onSeek,
   className,
   compact = false,
+  allowNewConversation = false,
 }: ChatThreadProps) {
   const [messages, update] = useChatHistory(historyKey);
   const [draft, setDraft] = useState('');
@@ -114,8 +119,9 @@ export function ChatThread({
     setDraft('');
     if (inputRef.current) inputRef.current.style.height = 'auto';
     try {
-      const answer = await ask(text, history);
-      update((current) => current.map((m) => (m.id === id ? { ...m, answer, status: 'done' } : m)));
+      const result = await ask(text, history);
+      const {answer, sources} = typeof result === 'string' ? {answer:result,sources:undefined} : result;
+      update((current) => current.map((m) => (m.id === id ? { ...m, answer, sources, status: 'done' } : m)));
     } catch (error) {
       const message = typeof error === 'string' ? error : error instanceof Error ? error.message : 'Request failed';
       update((current) => current.map((m) => (m.id === id ? { ...m, answer: message, status: 'error' } : m)));
@@ -129,6 +135,7 @@ export function ChatThread({
 
   return (
     <div className={cn('flex h-full min-h-0 flex-col', className)}>
+      {allowNewConversation && <div className="flex justify-end px-3 pb-2"><button type="button" disabled={busy} className="rounded-lg border border-af-border px-3 py-1.5 text-sm hover:bg-af-hover disabled:opacity-40" onClick={() => { update(() => []); setDraft(''); if(inputRef.current){inputRef.current.style.height='auto';inputRef.current.focus();} }}>New conversation</button></div>}
       <div ref={scrollRef} className={cn('min-h-0 flex-1 overflow-y-auto', compact ? 'px-3 py-3' : 'px-5 py-4')}>
         {messages.length === 0 ? (
           <div className="flex h-full min-h-[12rem] flex-col items-center justify-center text-center">
@@ -184,10 +191,12 @@ export function ChatThread({
                   ) : (
                     <div className="prose prose-sm max-w-none leading-relaxed prose-p:my-1.5 prose-ul:my-1.5 prose-li:my-0.5">
                       <ReactMarkdown
-                        remarkPlugins={[remarkGfm]}
+                        remarkPlugins={[remarkGfm, [remarkSourceCitations, {count: message.sources?.length || 0}]]}
                         components={{
                           a: ({ href, children }) =>
-                            href?.startsWith('#t=') && onSeek ? (
+                            href?.startsWith('#source=') && message.sources?.[Number(href.slice(8))-1] ? (
+                              <Link href={sourceHref(message.sources[Number(href.slice(8))-1])} title={message.sources[Number(href.slice(8))-1].meetingTitle} aria-label={`Source ${href.slice(8)}: ${message.sources[Number(href.slice(8))-1].meetingTitle}`} className="mx-0.5 rounded bg-af-accent/10 px-1 text-xs font-medium text-af-accent no-underline hover:bg-af-accent/20">{children}</Link>
+                            ) : href?.startsWith('#t=') && onSeek ? (
                               <button
                                 type="button"
                                 onClick={() => onSeek(toSeconds(href.slice(3)))}
@@ -204,6 +213,7 @@ export function ChatThread({
                       >
                         {(message.answer ?? '').replace(CITATION, onSeek ? '[$1](#t=$1)' : '[$1]')}
                       </ReactMarkdown>
+                      {!!message.sources?.length && <details className="mt-3 border-t border-af-border pt-2"><summary className="cursor-pointer text-xs text-af-text-3">Sources ({message.sources.length})</summary><ol className="mt-2 space-y-2 text-xs">{message.sources.map((source,index)=><li key={`${source.meetingId}-${index}`}><Link href={sourceHref(source)} title={source.meetingTitle} className="text-af-accent hover:underline">[{index+1}] {source.meetingTitle}</Link><span className="text-af-text-3"> · {source.sourceType}</span></li>)}</ol></details>}
                     </div>
                   )}
                 </div>

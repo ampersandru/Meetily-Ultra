@@ -1,6 +1,6 @@
 # Meetily Ultra releases
 
-Ultra's default branch is `codex/meetily-ultra`. PR38's original `codex/combined-audio-speakers-labs` branch remains unchanged. Ultra has bundle ID `com.ampersandru.meetily-ultra`, binary `meetily-ultra`, version 0.3.0, and separate macOS/fallback data directory `Meetily Ultra`. Portable Windows data stays beside Ultra's executable. Copyrights and model download origins are retained.
+Ultra's default branch is `codex/meetily-ultra`. PR38's original `codex/combined-audio-speakers-labs` branch remains unchanged. Ultra has bundle ID `com.ampersandru.meetily-ultra`, binary `meetily-ultra`, version 0.4.0, and separate macOS/fallback data directory `Meetily Ultra`. Portable Windows data stays beside Ultra's executable. Copyrights and model download origins are retained.
 
 The editable vector logo is `frontend/public/ultra-mark.svg`; regenerate desktop icons with `cd frontend && pnpm exec tauri icon public/ultra-mark.svg --output src-tauri/icons`. Sidebar, About, app/window, tray, toast and installer branding use Ultra assets. The old upstream updater is not registered or queried. About and the tray direct users to Ultra's release downloads.
 
@@ -29,3 +29,10 @@ Windows setup always invokes the bundled signed Microsoft redistributable rather
 Headless GitHub Windows runs explicitly filter `audio::playback_monitor::tests::test_get_output_device`, which requires a physical default output endpoint. All other default tests run (422 passed, 13 opt-in ignored, one hardware test filtered when this suite is unchanged). Full workstation CPU and CUDA qualification each ran that hardware test and passed all 423 default tests with 13 opt-in tests ignored. No production audio behavior is changed by this CI-only selection.
 
 Experimental Cohere ASR builds also compile and bundle the pinned isolated helper through `frontend/scripts/build-cohere-helper.py`. Read [COHERE_TRANSCRIPTION.md](COHERE_TRANSCRIPTION.md) for model downloads, CPU/CUDA/Metal packaging and qualification limits.
+
+For releases with a separately built CUDA asset, dispatch publish_release=false.
+The workflow verifies Windows CPU and both macOS payloads and creates a draft.
+Attach the source-matched, verified multi-architecture CUDA installer and rebuild
+SHA256SUMS.txt to cover all four assets before explicitly publishing the draft.
+CUDA release helpers must contain SM75/80/86/89/120; an SM120-only local test
+installer must not be published as the general NVIDIA release.

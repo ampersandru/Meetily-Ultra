@@ -2,6 +2,10 @@ name: Release Meetily Ultra
 on:
   workflow_dispatch:
     inputs:
+      publish_release:
+        description: 'Publish immediately after baseline verification; false keeps a draft for CUDA attachment'
+        type: boolean
+        default: true
       reuse_intel_run:
         description: 'Optional prior verified Intel artifact run; application sources must match'
         type: string
@@ -143,4 +147,6 @@ jobs:
             exit 1
           fi
           gh release create "v$VERSION" dist-ultra/*.exe dist-ultra/*.dmg dist-ultra/SHA256SUMS.txt --target "$GITHUB_SHA" --title "Meetily Ultra $VERSION" --notes-file docs/ULTRA_RELEASE_NOTES.md --draft
-          gh release edit "v$VERSION" --draft=false --latest
+          if [[ "${{ inputs.publish_release }}" == "true" ]]; then
+            gh release edit "v$VERSION" --draft=false --latest
+          fi

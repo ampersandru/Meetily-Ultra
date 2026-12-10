@@ -1,6 +1,6 @@
 [package]
 name = "meetily"
-version = "0.3.0"
+version = "0.4.0"
 description = "Meetily Ultra: privacy-first AI meeting assistant"
 authors = ["ampersandru", "TylerBuza", "Meetily contributors"]
 repository = "https://github.com/ampersandru/Meetily-Ultra"

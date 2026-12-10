@@ -1,16 +1,17 @@
-Meetily Ultra continues ActuallyFree PR38 with its own app identity and logo.
+Meetily Ultra 0.4.0 combines PR #2 and PR #3.
 
-- Near-live captions, word-level seeking, screenshots placed within the transcript, YouTube import and post-call translations.
-- Voice Profiles settings, adjustable matching threshold, possible-match review, sample-learning controls and configurable profile capacity (0 = unlimited).
-- Optional AI-summary speaker names marked **AI · unsaved**, with explicit review before saving.
-- Improved speaker edits, meeting previews, transcript layout and recording stability.
+- Experimental local Cohere Transcribe 2 Nano/full for live chunks, post-call transcription and imports, with selectable quantization and CUDA/Metal-capable helpers.
+- Default-off Cohere Labs: short/long context, two-window batches, post-call word timing, reversible word/speaker display, and exact-text Whisper alignment.
+- Local or remote EmbeddingGemma 2 semantic/hybrid search, automatic indexing after transcription and summary, missing-only recovery and per-meeting index status.
+- Workspace Ask AI with group filters (all groups and Ungrouped selected by default), New conversation, inline numbered citations that jump to transcript locations, meeting-title hover text and collapsed sources.
+- Batch transcription, speaker identification, summary/action-item regeneration and selected-meeting reindexing, with an expandable progress popup.
+- Category titles retain the AI-generated title; saved live Cohere selections restore correctly after restart. Timed transcript rendering preserves spaces and punctuation.
+- Optional authenticated read-only local MCP server for meeting retrieval.
 
-**Downloads:** Windows x64 CPU setup, Windows NVIDIA CUDA setup, macOS Apple Silicon DMG, and macOS Intel DMG. macOS requires 14.2 or later. SHA256SUMS.txt covers all installers. CUDA targets RTX 20/30/40/50 and Ampere SM80 with a current CUDA 13-compatible NVIDIA driver. The Windows built-in local AI helper requires AVX2.
+Downloads: Windows x64 CPU setup, Windows NVIDIA CUDA setup, macOS Apple Silicon DMG and Intel DMG. macOS 14.2+ is required. The Windows local AI helper requires AVX2. CUDA targets SM75/80/86/89/120 (RTX 20/30/40/50 and Ampere SM80), with a CUDA 13-compatible NVIDIA driver. SHA256SUMS.txt covers the installers.
 
-Windows installers are unsigned. macOS apps are ad-hoc signed and not Developer ID notarized; use Privacy & Security → Open Anyway if macOS blocks the app. Ultra installs separately and does not move or delete ActuallyFree data. This release uses manual Ultra downloads rather than the upstream automatic updater.
+Windows installers are unsigned; macOS apps are ad-hoc signed, not Developer ID notarized. Approve the app in macOS Privacy & Security if required. This release uses manual Ultra downloads.
 
-Local models keep meeting content on-device; optional cloud providers receive the content they process. Voice and AI name matches are unverified suggestions.
+Local models process meeting content on-device. Optional remote AI/embedding providers receive the content needed for their work. AI answers, name suggestions and voice matches require review. Speaker projections are reversible display changes; original transcript text and source provenance are retained.
 
-Based on ActuallyFree PR38 at eb7ba469817706fb562ea900bdff0484a010419e. Thanks to Tyler Buza, Zackriya Solutions and all upstream contributors. MIT project license; third-party models and runtimes retain their own notices.
-
-Windows CPU and CUDA installers each passed 423 native tests (13 opt-in tests ignored), exact archive/payload and Microsoft runtime compatibility verification, and sidecar smoke tests. Both Whisper and the local AI helper have CUDA enabled in the NVIDIA build. These checks do not benchmark transcription/voice-match accuracy or replace physical capture testing on each target computer.
+MIT project license. Thanks to the ActuallyFree and original Meetily contributors; third-party models and runtimes retain their own notices.
