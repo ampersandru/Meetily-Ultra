@@ -19,10 +19,12 @@ export function BatchActionsDialog({
   open,
   onOpenChange,
   meetingIds,
+  meetingTitles = {},
 }: {
   open: boolean;
   onOpenChange: (value: boolean) => void;
   meetingIds: string[];
+  meetingTitles?: Record<string, string>;
 }) {
   const [options, setOptions] = useState({
     transcribe: false,
@@ -102,7 +104,7 @@ export function BatchActionsDialog({
           >
             {status.entries.map((row) => (
               <p key={row.meetingId}>
-                <span className="font-medium">{row.meetingId}</span>:{' '}
+                <span className="font-medium">{meetingTitles[row.meetingId] || 'Meeting'}</span>:{' '}
                 {row.stage}
                 {row.error ? ` — ${row.error}` : ''}
               </p>

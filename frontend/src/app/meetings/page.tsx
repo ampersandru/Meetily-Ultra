@@ -500,7 +500,7 @@ export default function MeetingsPage() {
         </div>
       )}
 
-      <BatchActionsDialog open={batchOpen} onOpenChange={setBatchOpen} meetingIds={[...selected]} />
+      <BatchActionsDialog open={batchOpen} onOpenChange={setBatchOpen} meetingIds={[...selected]} meetingTitles={Object.fromEntries(meetings.map(m => [m.id, displayTitle(m.title)]))} />
       <ExportMeetingsDialog open={exportIds !== null} onOpenChange={(next) => !next && setExportIds(null)} meetings={exportList(exportIds ?? [])} />
 
       <DeleteMeetingsDialog

@@ -117,6 +117,7 @@ export function SearchSettings() {
             </p>
           </div>
           <Switch
+            aria-label="Semantic Search"
             checked={settings.semanticSearchEnabled}
             disabled={saving}
             onCheckedChange={(checked) => {
@@ -195,6 +196,7 @@ export function SearchSettings() {
             </p>
           </div>
           <Switch
+            aria-label="Automatically index completed meetings"
             checked={settings.autoIndexAfterProcessing}
             disabled={saving}
             onCheckedChange={(checked) =>

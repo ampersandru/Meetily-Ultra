@@ -217,6 +217,7 @@ export function EmbeddingSettings({
           return (
             <button
               key={id}
+              disabled={saving || downloading}
               type="button"
               onClick={() => void handleSave({ ...settings, provider: id })}
               className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-[13px] font-medium transition-colors ${
