@@ -79,3 +79,5 @@ public-domain-style text: output is 768 finite normalized values, related text
 ranks above unrelated text, and persistent-session repeats are stable.
 Production frontend/native regression and CUDA installer qualification are
 separate checks; no private meetings are test fixtures or committed artifacts.
+
+Reproduce model-dependent qualification with `python frontend/scripts/test-embedding-helper.py --helper <llama-helper> --model <EmbeddingGemma-2-Q8.gguf>`; add `--expect-cuda` to require CUDA model buffers and positive GPU layer offload. This opt-in test does not download weights or use saved meetings.
