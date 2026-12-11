@@ -1,4 +1,5 @@
 "use client";
+import type { Annotation } from '@/lib/transcript-editor';
 
 /**
  * The meeting page: header, transcript (with playback), and the meeting's
@@ -21,6 +22,7 @@ import { ModelConfig } from '@/components/ModelSettingsModal';
 import { VirtualizedTranscriptView } from '@/components/VirtualizedTranscriptView';
 import { MeetingHeader } from '@/components/meeting/MeetingHeader';
 import { MeetingDocument } from '@/components/meeting/MeetingDocument';
+import { TranscriptEditor } from '@/components/meeting/TranscriptEditor';
 import { AudioPlayerBar } from '@/components/meeting/AudioPlayerBar';
 import { PersonCard, type PersonCardTarget } from '@/components/people/PersonCard';
 import { SpeakerIdentityDialog } from '@/components/people/SpeakerIdentityDialog';
@@ -129,6 +131,10 @@ export default function PageContent({
 
   const [templateEditorOpen, setTemplateEditorOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [editorOpen,setEditorOpen]=useState(false);
+  const [annotations,setAnnotations]=useState<Annotation[]>([]);
+  const refreshAnnotations=useCallback(async()=>{const rows=await invoke<Annotation[]>('get_transcript_annotations',{meetingId:meeting.id});setAnnotations(rows)},[meeting.id]);
+  useEffect(()=>{let gone=false;setAnnotations([]);void invoke<Annotation[]>('get_transcript_annotations',{meetingId:meeting.id}).then(rows=>{if(!gone)setAnnotations(rows)}).catch(()=>{});return()=>{gone=true}},[meeting.id]);
   const [postCallDoneFor, setPostCallDoneFor] = useState<string | null>(null);
   const [documentWidth, setDocumentWidth] = useState(520);
   const [stacked, setStacked] = useState(false);
@@ -593,6 +599,7 @@ export default function PageContent({
           <div className="flex items-center justify-between border-b border-af-border/60 px-4 py-2 text-xs">
             <div className="flex items-center gap-2 text-af-text-3 font-medium">
               <span>Transcript</span>
+              <button type="button" className="rounded border border-af-border px-2 py-1 text-af-accent" onClick={()=>setEditorOpen(v=>!v)}>{editorOpen ? 'View transcript' : 'Edit / Find / Bookmarks'}</button>
               {audio.videoPath && !showVideo && (
                 <button
                   type="button"
@@ -692,8 +699,9 @@ export default function PageContent({
           </div>
 
           <div className="min-h-0 flex-1">
-            <VirtualizedTranscriptView
+            {editorOpen ? <TranscriptEditor key={meeting.id} meetingId={meeting.id} onClose={()=>setEditorOpen(false)} onChanged={async()=>{await refreshAnnotations();await onRefetchTranscripts?.();setTranslations([]);setCurrentTranslationLang(null);await onMeetingUpdated?.();}} onSeek={audio.status==='ready'?(t)=>audio.seek(t,true):undefined}/> : <VirtualizedTranscriptView
               segments={transcriptSegments}
+              annotations={annotations}
               meetingImages={meetingImages}
               aiSpeakerNames={aiSpeakerNames}
               onReviewAISpeakerName={(speaker, transcriptId) => setIdentity({speaker, transcriptId})}
@@ -713,7 +721,7 @@ export default function PageContent({
               colorIndices={colorIndices}
               translations={activeTranslationSegments}
               translationMode={translationMode}
-            />
+            />}
           </div>
           <AudioPlayerBar
             audio={audio}

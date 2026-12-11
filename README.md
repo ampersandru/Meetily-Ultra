@@ -16,6 +16,9 @@ These additions include the original PR38 work and Ultra’s local Cohere transc
 | Cohere Labs | Optional short/long context, two-window batches, independent word timing, reversible word/speaker display, and exact-text Whisper alignment. All experiments start off. |
 | Meeting search | Keyword, semantic and hybrid search with local or remote EmbeddingGemma 2, opt-in indexing after processing, missing-only recovery and meeting index status. |
 | Workspace Ask AI | Group-scoped meeting chat, new conversations, inline numbered sources with meeting-title hover and transcript-location links, and collapsed source lists. All groups and Ungrouped start selected. |
+| Transcript editor | Correct text, split/merge/delete segments, undo/redo, restore the original, and find/replace across a meeting. |
+| Bookmarks and highlights | Save passages with notes/colors and review them during playback. |
+| Batch file import | Queue multiple audio/video files with saved model options, progress, and explicit restart/retry. |
 | Batch actions | Transcribe, re-identify speakers, regenerate summaries/action items, and reindex selected meetings, with a persistent expandable progress queue. Manual/edited/completed action items are retained. |
 | Local integrations | Optional authenticated, read-only local MCP server for meeting search and retrieval. |
 | Live captions | Near-live Parakeet previews, independent microphone/computer captions, and more resilient recording and transcript updates. |

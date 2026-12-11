@@ -1,3 +1,4 @@
+import { BatchFileImport } from './BatchFileImport';
 import { COHERE_LANGUAGES } from '@/lib/cohere';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Spinner } from '@/components/ui/spinner';
@@ -428,6 +429,7 @@ export function ImportAudioDialog({
         )}
 
         <div className="space-y-4 py-2">
+          {!isAnyProcessing && !hasAnyError && tab === 'file' && <BatchFileImport options={{language:isParakeetModel||selectedLang==='auto'?null:selectedLang,model:selectedModel?.name??null,provider:selectedModel?.provider??null,diarize:enableDiarization,diarizationEngine:selectedDiarizationEngine,numSpeakers:numSpeakers.trim()?Number(numSpeakers):null}} onQueued={()=>onOpenChange(false)}/>}
           {/* File selection / info */}
           {!isAnyProcessing && !hasAnyError && tab === 'file' && (
             <>

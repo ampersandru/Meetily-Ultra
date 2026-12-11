@@ -622,3 +622,7 @@ Native compilation fixes for PR #3's semantic search/MCP additions and the local
 integration qualification are recorded in [PR3_NATIVE_BUILD.md](PR3_NATIVE_BUILD.md).
 
 [SEARCH_AND_BATCH_ACTIONS.md](SEARCH_AND_BATCH_ACTIONS.md) owns PR #3 local/remote embedding startup, unified Search controls, automatic/missing-only indexing, native meeting batches, and group-scoped workspace Ask AI.
+
+[TRANSCRIPT_WORKSPACE.md](TRANSCRIPT_WORKSPACE.md) owns canonical transcript edits,
+original snapshots, bounded undo/redo, find/replace, bookmarks/highlights, source-
+aware translation invalidation and the persistent serial file-import queue.

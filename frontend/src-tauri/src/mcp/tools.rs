@@ -150,7 +150,7 @@ pub async fn call_tool(pool: &SqlitePool, name: &str, args: &Value) -> Result<Va
             };
 
             let rows = sqlx::query(
-                "SELECT timestamp, speaker, transcript FROM transcripts WHERE meeting_id = ? ORDER BY rowid ASC",
+                "SELECT timestamp, speaker, transcript FROM transcripts WHERE meeting_id = ? ORDER BY COALESCE(audio_start_time,1e30),timestamp,id",
             )
             .bind(meeting_id)
             .fetch_all(pool)

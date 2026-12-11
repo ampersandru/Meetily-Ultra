@@ -9,7 +9,7 @@ use super::provider::embed_texts;
 const TARGET_CHUNK_CHARS: usize = 900;
 const CHUNK_OVERLAP_CHARS: usize = 150;
 const EMBED_BATCH_SIZE: usize = 16;
-static INDEX_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static INDEX_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Debug, Clone)]
 struct PendingChunk {
@@ -209,7 +209,7 @@ pub async fn index_meeting(
 
     // 1. Transcript rows -> speaker-aware sliding window chunks
     let rows = sqlx::query(
-        "SELECT transcript, speaker FROM transcripts WHERE meeting_id = ? ORDER BY rowid ASC",
+        "SELECT transcript, speaker FROM transcripts WHERE meeting_id = ? ORDER BY COALESCE(audio_start_time,1e30),timestamp,id",
     )
     .bind(meeting_id)
     .fetch_all(pool)
@@ -480,8 +480,8 @@ mod tests {
     #[tokio::test]
     async fn missing_only_skips_existing_and_failed_force_preserves_index() {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        sqlx::raw_sql("CREATE TABLE meetings(id TEXT PRIMARY KEY,title TEXT,created_at TEXT);CREATE TABLE transcripts(meeting_id TEXT,transcript TEXT,speaker TEXT);CREATE TABLE summary_processes(meeting_id TEXT,result TEXT);CREATE TABLE meeting_notes(meeting_id TEXT,notes_markdown TEXT);
-   INSERT INTO meetings VALUES('a','A','2026'),('b','B','2026');INSERT INTO transcripts VALUES('a','Existing meeting',NULL),('b','Missing meeting',NULL);").execute(&pool).await.unwrap();
+        sqlx::raw_sql("CREATE TABLE meetings(id TEXT PRIMARY KEY,title TEXT,created_at TEXT);CREATE TABLE transcripts(meeting_id TEXT,transcript TEXT,speaker TEXT,audio_start_time REAL,timestamp TEXT,id TEXT);CREATE TABLE summary_processes(meeting_id TEXT,result TEXT);CREATE TABLE meeting_notes(meeting_id TEXT,notes_markdown TEXT);
+   INSERT INTO meetings VALUES('a','A','2026'),('b','B','2026');INSERT INTO transcripts VALUES('a','Existing meeting',NULL,0,'now','a-row'),('b','Missing meeting',NULL,0,'now','b-row');").execute(&pool).await.unwrap();
         sqlx::raw_sql(include_str!(
             "../../migrations/20261209000000_add_embeddings_and_mcp.sql"
         ))

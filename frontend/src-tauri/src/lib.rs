@@ -68,6 +68,8 @@ pub mod paths;
 pub mod state;
 pub mod summary;
 mod meeting_batch;
+mod transcript_editor;
+mod import_queue;
 pub mod tray;
 pub mod utils;
 pub mod whisper_engine;
@@ -837,6 +839,13 @@ pub fn run() {
             database::repositories::person::api_global_search,
             meeting_batch::start_meeting_batch,
             meeting_batch::get_meeting_batch_status,
+            transcript_editor::get_transcript_document,
+            transcript_editor::edit_transcript,
+            transcript_editor::get_transcript_annotations,
+            import_queue::select_import_files,
+            import_queue::start_import_queue,
+            import_queue::get_import_queue,
+            import_queue::cancel_import_queue,
             embeddings::commands::get_embedding_settings,
             embeddings::commands::save_embedding_settings,
             embeddings::commands::test_remote_embedding_server,

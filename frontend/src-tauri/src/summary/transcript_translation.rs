@@ -17,6 +17,8 @@ pub struct MeetingTranslation {
     pub target_language: String,
     pub translated_at: String,
     pub segments: HashMap<String, String>,
+    #[serde(default)]
+    pub source_texts: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -84,6 +86,8 @@ pub async fn api_get_meeting_translations<R: Runtime>(
         return Ok(Vec::new());
     }
 
+    let current: HashMap<String,String> = sqlx::query_as::<_,(String,String)>("SELECT id,transcript FROM transcripts WHERE meeting_id=?").bind(&meeting_id).fetch_all(pool).await.map_err(|e|e.to_string())?.into_iter().collect();
+    let edited: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM transcript_editor_state WHERE meeting_id=? AND text_revision>0)").bind(&meeting_id).fetch_one(pool).await.map_err(|e|e.to_string())?;
     let mut results = Vec::new();
     if let Ok(entries) = std::fs::read_dir(trans_dir) {
         for entry in entries.flatten() {
@@ -91,7 +95,7 @@ pub async fn api_get_meeting_translations<R: Runtime>(
             if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("json") {
                 if let Ok(content) = std::fs::read_to_string(&p) {
                     if let Ok(trans) = serde_json::from_str::<MeetingTranslation>(&content) {
-                        results.push(trans);
+                        if (!edited && trans.source_texts.is_empty()) || trans.source_texts == current { results.push(trans); }
                     }
                 }
             }
@@ -252,11 +256,15 @@ pub async fn api_translate_meeting_transcript<R: Runtime>(
         }
     }
 
+    let source_texts: HashMap<String,String> = transcripts.iter().map(|t|(t.id.clone(),t.transcript.clone())).collect();
+    let current: HashMap<String,String> = sqlx::query_as::<_,(String,String)>("SELECT id,transcript FROM transcripts WHERE meeting_id=?").bind(&meeting_id).fetch_all(pool).await.map_err(|e|e.to_string())?.into_iter().collect();
+    if current!=source_texts {return Err("Transcript changed during translation. Translate again using the corrected text.".into())}
     let translation = MeetingTranslation {
         meeting_id: meeting_id.clone(),
         target_language: target_language.clone(),
         translated_at: chrono::Utc::now().to_rfc3339(),
         segments: translated_segments,
+        source_texts,
     };
 
     // Save translation in meeting folder if folder exists

@@ -26,6 +26,8 @@ use super::recording_preferences::get_default_recordings_folder;
 
 /// Global flag to track if import is in progress
 static IMPORT_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+// Queue events must not trigger the single-file dialog navigation/cancellation.
+static QUEUED_IMPORT: AtomicBool = AtomicBool::new(false);
 
 /// Global flag to signal cancellation
 static IMPORT_CANCELLED: AtomicBool = AtomicBool::new(false);
@@ -49,6 +51,7 @@ impl ImportGuard {
 
 impl Drop for ImportGuard {
     fn drop(&mut self) {
+        QUEUED_IMPORT.store(false, Ordering::SeqCst);
         IMPORT_IN_PROGRESS.store(false, Ordering::SeqCst);
     }
 }
@@ -264,8 +267,63 @@ pub async fn start_import<R: Runtime>(
     diarization_engine: Option<String>,
     num_speakers: Option<usize>,
 ) -> Result<ImportResult> {
+    if crate::import_queue::is_running() {
+        return Err(anyhow!("A batch file import owns the import engine"));
+    }
+    start_import_internal(
+        app,
+        source_path,
+        title,
+        language,
+        model,
+        provider,
+        diarize,
+        diarization_engine,
+        num_speakers,
+        false,
+    )
+    .await
+}
+pub async fn start_queued_import<R: Runtime>(
+    app: AppHandle<R>,
+    source_path: String,
+    title: String,
+    language: Option<String>,
+    model: Option<String>,
+    provider: Option<String>,
+    diarize: Option<bool>,
+    diarization_engine: Option<String>,
+    num_speakers: Option<usize>,
+) -> Result<ImportResult> {
+    start_import_internal(
+        app,
+        source_path,
+        title,
+        language,
+        model,
+        provider,
+        diarize,
+        diarization_engine,
+        num_speakers,
+        true,
+    )
+    .await
+}
+async fn start_import_internal<R: Runtime>(
+    app: AppHandle<R>,
+    source_path: String,
+    title: String,
+    language: Option<String>,
+    model: Option<String>,
+    provider: Option<String>,
+    diarize: Option<bool>,
+    diarization_engine: Option<String>,
+    num_speakers: Option<usize>,
+    queued: bool,
+) -> Result<ImportResult> {
     // Acquire guard - ensures flag is cleared even on panic/early return
     let _guard = ImportGuard::acquire().map_err(|e| anyhow!(e))?;
+    QUEUED_IMPORT.store(queued, Ordering::SeqCst);
 
     // Reset cancellation flag
     IMPORT_CANCELLED.store(false, Ordering::SeqCst);
@@ -295,7 +353,11 @@ pub async fn start_import<R: Runtime>(
     match &result {
         Ok(res) => {
             let _ = app.emit(
-                "import-complete",
+                if QUEUED_IMPORT.load(Ordering::SeqCst) {
+                    "queue-import-complete"
+                } else {
+                    "import-complete"
+                },
                 serde_json::json!({
                     "meeting_id": res.meeting_id,
                     "title": res.title,
@@ -306,7 +368,11 @@ pub async fn start_import<R: Runtime>(
         }
         Err(e) => {
             let _ = app.emit(
-                "import-error",
+                if QUEUED_IMPORT.load(Ordering::SeqCst) {
+                    "queue-import-error"
+                } else {
+                    "import-error"
+                },
                 ImportError {
                     error: e.to_string(),
                 },
@@ -537,7 +603,11 @@ async fn run_import<R: Runtime>(
 
         // Emit warning to frontend
         let _ = app.emit(
-            "import-warning",
+            if QUEUED_IMPORT.load(Ordering::SeqCst) {
+                "queue-import-warning"
+            } else {
+                "import-warning"
+            },
             ImportWarning {
                 warning: "No speech detected in audio file".to_string(),
                 details: Some(
@@ -825,7 +895,11 @@ async fn run_import<R: Runtime>(
 /// Emit progress event
 fn emit_progress<R: Runtime>(app: &AppHandle<R>, stage: &str, progress: u32, message: &str) {
     let _ = app.emit(
-        "import-progress",
+        if QUEUED_IMPORT.load(Ordering::SeqCst) {
+            "queue-import-progress"
+        } else {
+            "import-progress"
+        },
         ImportProgress {
             stage: stage.to_string(),
             progress_percentage: progress,
@@ -1165,6 +1239,9 @@ pub async fn start_import_audio_command<R: Runtime>(
     diarization_engine: Option<String>,
     num_speakers: Option<usize>,
 ) -> Result<ImportStarted, String> {
+    if crate::import_queue::is_running() {
+        return Err("The batch import queue owns the import engine".into());
+    }
     // Check if import is already in progress (guard will be acquired in start_import)
     if IMPORT_IN_PROGRESS.load(Ordering::SeqCst) {
         return Err("Import already in progress".to_string());
@@ -1198,6 +1275,9 @@ pub async fn start_import_audio_command<R: Runtime>(
 /// Cancel ongoing import
 #[tauri::command]
 pub async fn cancel_import_command() -> Result<(), String> {
+    if QUEUED_IMPORT.load(Ordering::SeqCst) {
+        return Err("Use Stop after current file in the import queue".into());
+    }
     if !is_import_in_progress() {
         return Err("No import in progress".to_string());
     }

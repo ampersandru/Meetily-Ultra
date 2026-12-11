@@ -98,6 +98,8 @@ pub fn init_watch_folder_worker<R: Runtime>(app: AppHandle<R>) {
                 continue;
             }
 
+            // Do not consume watched files while an explicit import queue owns the engine.
+            if crate::import_queue::is_running() || crate::audio::import::is_import_in_progress() {continue;}
             let mut processed = load_processed();
             let mut newly_processed = false;
 

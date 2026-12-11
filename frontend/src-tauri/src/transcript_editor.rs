@@ -1,0 +1,742 @@
+//! Canonical DB edits are atomic with annotations, undo history, and index invalidation.
+//! Original on-disk ASR output is untouched. Times are recording-relative seconds.
+use crate::state::AppState;
+use serde::{Deserialize, Serialize};
+use sqlx::{SqliteConnection, SqlitePool};
+use std::hash::{Hash, Hasher};
+use tauri::State;
+
+#[derive(Clone, Debug, Serialize, Deserialize, sqlx::FromRow, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Line {
+    pub id: String,
+    pub transcript: String,
+    pub timestamp: String,
+    pub speaker: Option<String>,
+    pub audio_start_time: Option<f64>,
+    pub audio_end_time: Option<f64>,
+    pub duration: Option<f64>,
+    pub words: Option<String>,
+    pub summary: Option<String>,
+    pub action_items: Option<String>,
+    pub key_points: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, sqlx::FromRow, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Annotation {
+    pub id: String,
+    pub transcript_id: String,
+    pub kind: String,
+    pub quote: String,
+    pub label: String,
+    pub color: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+struct Snapshot {
+    lines: Vec<Line>,
+    annotations: Vec<Annotation>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Document {
+    pub revision: i64,
+    pub basis: String,
+    pub lines: Vec<Line>,
+    pub annotations: Vec<Annotation>,
+    pub can_undo: bool,
+    pub can_redo: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Edit {
+    pub kind: String,
+    pub id: Option<String>,
+    pub text: Option<String>,
+    pub offset: Option<usize>,
+    pub time: Option<f64>,
+    pub end_time: Option<f64>,
+    pub speaker: Option<String>,
+    pub annotation: Option<Annotation>,
+    pub changes: Option<Vec<TextChange>>,
+}
+#[derive(Deserialize)]
+pub struct TextChange {
+    pub id: String,
+    pub before: String,
+    pub after: String,
+}
+const SELECT:&str="SELECT id,transcript,timestamp,speaker,audio_start_time,audio_end_time,duration,words,summary,action_items,key_points FROM transcripts WHERE meeting_id=? ORDER BY COALESCE(audio_start_time,1e30),timestamp,id";
+async fn snapshot(c: &mut SqliteConnection, id: &str) -> Result<Snapshot, sqlx::Error> {
+    Ok(Snapshot{lines:sqlx::query_as(SELECT).bind(id).fetch_all(&mut *c).await?,annotations:sqlx::query_as("SELECT id,transcript_id,kind,quote,label,color FROM transcript_annotations WHERE meeting_id=? ORDER BY id").bind(id).fetch_all(c).await?})
+}
+fn basis(s: &Snapshot) -> String {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    serde_json::to_string(s).unwrap_or_default().hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+fn encoded(s: &Snapshot) -> Result<String, String> {
+    let text = serde_json::to_string(s).map_err(|e| e.to_string())?;
+    if text.len() > 8_000_000 {
+        return Err("This transcript exceeds the editor's 8 MB safety limit".into());
+    }
+    Ok(text)
+}
+async fn ensure(c: &mut SqliteConnection, id: &str, s: &Snapshot) -> Result<(), String> {
+    sqlx::query("INSERT OR IGNORE INTO transcript_editor_state(meeting_id,original) VALUES(?,?)")
+        .bind(id)
+        .bind(encoded(s)?)
+        .execute(c)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+#[tauri::command]
+pub async fn get_transcript_document(
+    state: State<'_, AppState>,
+    meeting_id: String,
+) -> Result<Document, String> {
+    load(state.db_manager.pool(), &meeting_id).await
+}
+async fn load(pool: &SqlitePool, id: &str) -> Result<Document, String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM meetings WHERE id=?)")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    if !exists {
+        return Err("Meeting not found".into());
+    }
+    let s = snapshot(&mut tx, id).await.map_err(|e| e.to_string())?;
+    ensure(&mut tx, id, &s).await?;
+    let (revision, cursor): (i64, i64) =
+        sqlx::query_as("SELECT revision,cursor FROM transcript_editor_state WHERE meeting_id=?")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+    let undo: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM transcript_edit_history WHERE meeting_id=? AND id<=?)",
+    )
+    .bind(id)
+    .bind(cursor)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+    let redo: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM transcript_edit_history WHERE meeting_id=? AND id>?)",
+    )
+    .bind(id)
+    .bind(cursor)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+    tx.commit().await.map_err(|e| e.to_string())?;
+    let basis = basis(&s);
+    Ok(Document {
+        revision,
+        basis,
+        lines: s.lines,
+        annotations: s.annotations,
+        can_undo: undo,
+        can_redo: redo,
+    })
+}
+fn apply(s: &mut Snapshot, e: Edit) -> Result<(), String> {
+    if e.kind == "replace" {
+        let changes = e.changes.ok_or("Missing replacements")?;
+        if changes.is_empty() || changes.len() > 25000 {
+            return Err("No replacements or too many rows".into());
+        }
+        let index: std::collections::HashMap<String, usize> = s
+            .lines
+            .iter()
+            .enumerate()
+            .map(|(i, l)| (l.id.clone(), i))
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        for change in changes {
+            if !seen.insert(change.id.clone()) {
+                return Err("Duplicate replacement row".into());
+            }
+            let i = *index.get(&change.id).ok_or("Transcript changed; refresh")?;
+            let l = &mut s.lines[i];
+            if l.transcript != change.before {
+                return Err("Transcript changed; refresh before replacing".into());
+            }
+            if change.after.len() > 200000 {
+                return Err("Replacement is too long".into());
+            }
+            if l.transcript == change.after {
+                continue;
+            }
+            l.transcript = change.after;
+            l.words = None;
+            s.annotations
+                .retain(|a| a.transcript_id != l.id || a.kind == "bookmark");
+        }
+        return Ok(());
+    }
+    if e.kind == "insert" {
+        let text = e.text.ok_or("Enter the new segment text")?;
+        let start = e.time.ok_or("Enter a start time")?;
+        let end = e.end_time.ok_or("Enter an end time")?;
+        if text.trim().is_empty()
+            || text.len() > 200000
+            || !start.is_finite()
+            || !end.is_finite()
+            || start < 0.
+            || end <= start
+        {
+            return Err("Enter text and a valid recording-relative audio range".into());
+        }
+        if e.speaker
+            .as_ref()
+            .is_some_and(|speaker| !s.lines.iter().any(|l| l.speaker.as_ref() == Some(speaker)))
+        {
+            return Err("Choose an existing speaker or leave this segment unlabeled".into());
+        }
+        let timestamp = s
+            .lines
+            .first()
+            .map(|l| l.timestamp.clone())
+            .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+        s.lines.push(Line {
+            id: format!("transcript-{}", uuid::Uuid::new_v4()),
+            transcript: text,
+            timestamp,
+            speaker: e.speaker,
+            audio_start_time: Some(start),
+            audio_end_time: Some(end),
+            duration: Some(end - start),
+            words: None,
+            summary: None,
+            action_items: None,
+            key_points: None,
+        });
+        s.lines.sort_by(|a, b| {
+            a.audio_start_time
+                .unwrap_or(f64::MAX)
+                .total_cmp(&b.audio_start_time.unwrap_or(f64::MAX))
+                .then_with(|| a.timestamp.cmp(&b.timestamp))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        return Ok(());
+    }
+    if e.kind == "annotate" {
+        let mut a = e.annotation.ok_or("Missing annotation")?;
+        let l = s
+            .lines
+            .iter()
+            .find(|l| l.id == a.transcript_id)
+            .ok_or("Transcript no longer exists")?;
+        if !matches!(a.kind.as_str(), "bookmark" | "highlight")
+            || !matches!(a.color.as_str(), "yellow" | "green" | "pink")
+            || a.label.len() > 500
+        {
+            return Err("Invalid annotation".into());
+        }
+        if a.kind == "highlight" && (a.quote.is_empty() || !l.transcript.contains(&a.quote)) {
+            return Err("Select text in this segment to highlight".into());
+        }
+        a.id = uuid::Uuid::new_v4().to_string();
+        s.annotations.push(a);
+        s.annotations.sort_by(|a, b| a.id.cmp(&b.id));
+        return Ok(());
+    }
+    let id = e.id.ok_or("Select a segment")?;
+    if e.kind == "unannotate" {
+        s.annotations.retain(|a| a.id != id);
+        return Ok(());
+    }
+    let i = s
+        .lines
+        .iter()
+        .position(|l| l.id == id)
+        .ok_or("Transcript no longer exists")?;
+    match e.kind.as_str() {
+        "edit" => {
+            let text = e.text.ok_or("Missing text")?;
+            if text.len() > 200000 {
+                return Err("Segment is too long".into());
+            }
+            if s.lines[i].transcript == text {
+                return Ok(());
+            }
+            s.lines[i].transcript = text;
+            s.lines[i].words = None;
+            s.annotations
+                .retain(|a| a.transcript_id != id || a.kind == "bookmark");
+        }
+        "delete" => {
+            s.lines.remove(i);
+            s.annotations.retain(|a| a.transcript_id != id);
+        }
+        "split" => {
+            let l = &mut s.lines[i];
+            let offset = e.offset.ok_or("Choose a split position")?;
+            let byte = l
+                .transcript
+                .char_indices()
+                .nth(offset)
+                .map(|(i, _)| i)
+                .ok_or("Split inside the segment")?;
+            let time = e.time.ok_or("Enter the audio time for this split")?;
+            let (start, end) = (
+                l.audio_start_time.ok_or("Segment has no start time")?,
+                l.audio_end_time.ok_or("Segment has no end time")?,
+            );
+            if byte == 0
+                || l.transcript[..byte].trim().is_empty()
+                || l.transcript[byte..].trim().is_empty()
+                || !time.is_finite()
+                || time <= start
+                || time >= end
+            {
+                return Err("Split time must be inside the segment's audio range".into());
+            }
+            let mut right = l.clone();
+            right.id = format!("transcript-{}", uuid::Uuid::new_v4());
+            right.transcript = l.transcript[byte..].trim_start().into();
+            right.audio_start_time = Some(time);
+            right.duration = Some(end - time);
+            right.words = None;
+            l.transcript = l.transcript[..byte].trim_end().into();
+            l.audio_end_time = Some(time);
+            l.duration = Some(time - start);
+            l.words = None;
+            s.annotations
+                .retain(|a| a.transcript_id != id || a.kind == "bookmark");
+            s.lines.insert(i + 1, right);
+        }
+        "merge" => {
+            if i + 1 >= s.lines.len() {
+                return Err("No next segment".into());
+            }
+            let a = &s.lines[i];
+            let b = &s.lines[i + 1];
+            if a.speaker != b.speaker
+                || a.speaker.is_none()
+                || a.audio_end_time.is_none()
+                || b.audio_start_time.is_none()
+                || b.audio_end_time.is_none()
+                || a.audio_end_time > b.audio_start_time
+            {
+                return Err(
+                    "Merge requires adjacent, non-overlapping segments with the same speaker"
+                        .into(),
+                );
+            }
+            let b = s.lines.remove(i + 1);
+            let a = &mut s.lines[i];
+            a.transcript = format!("{} {}", a.transcript.trim_end(), b.transcript.trim_start());
+            a.audio_end_time = b.audio_end_time;
+            a.duration = a.audio_start_time.zip(a.audio_end_time).map(|(a, b)| b - a);
+            a.words = None;
+            for mark in &mut s.annotations {
+                if mark.transcript_id == b.id {
+                    mark.transcript_id = id.clone()
+                }
+            }
+        }
+        _ => return Err("Unknown edit".into()),
+    }
+    Ok(())
+}
+async fn persist(
+    c: &mut SqliteConnection,
+    id: &str,
+    before: &Snapshot,
+    after: &Snapshot,
+) -> Result<(), sqlx::Error> {
+    let after_ids: std::collections::HashSet<&str> =
+        after.lines.iter().map(|l| l.id.as_str()).collect();
+    let before_rows: std::collections::HashMap<&str, &Line> =
+        before.lines.iter().map(|l| (l.id.as_str(), l)).collect();
+    for old in &before.lines {
+        if !after_ids.contains(old.id.as_str()) {
+            sqlx::query("DELETE FROM transcripts WHERE meeting_id=? AND id=?")
+                .bind(id)
+                .bind(&old.id)
+                .execute(&mut *c)
+                .await?;
+        }
+    }
+    for l in &after.lines {
+        if before_rows.get(l.id.as_str()).copied() == Some(l) {
+            continue;
+        }
+        sqlx::query("INSERT INTO transcripts(id,meeting_id,transcript,timestamp,speaker,audio_start_time,audio_end_time,duration,words,summary,action_items,key_points) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET transcript=excluded.transcript,speaker=excluded.speaker,audio_start_time=excluded.audio_start_time,audio_end_time=excluded.audio_end_time,duration=excluded.duration,words=excluded.words WHERE transcripts.meeting_id=excluded.meeting_id")
+  .bind(&l.id).bind(id).bind(&l.transcript).bind(&l.timestamp).bind(&l.speaker).bind(l.audio_start_time).bind(l.audio_end_time).bind(l.duration).bind(&l.words).bind(&l.summary).bind(&l.action_items).bind(&l.key_points).execute(&mut *c).await?;
+    }
+    sqlx::query("DELETE FROM transcript_annotations WHERE meeting_id=?")
+        .bind(id)
+        .execute(&mut *c)
+        .await?;
+    for a in &after.annotations {
+        sqlx::query("INSERT INTO transcript_annotations(id,meeting_id,transcript_id,kind,quote,label,color) VALUES(?,?,?,?,?,?,?)").bind(&a.id).bind(id).bind(&a.transcript_id).bind(&a.kind).bind(&a.quote).bind(&a.label).bind(&a.color).execute(&mut *c).await?;
+    }
+    if before.lines != after.lines {
+        sqlx::query(
+            "UPDATE transcript_editor_state SET text_revision=text_revision+1 WHERE meeting_id=?",
+        )
+        .bind(id)
+        .execute(&mut *c)
+        .await?;
+        sqlx::query("DELETE FROM embedding_chunks WHERE meeting_id=?")
+            .bind(id)
+            .execute(&mut *c)
+            .await?;
+        sqlx::query("DELETE FROM transcript_chunks WHERE meeting_id=?")
+            .bind(id)
+            .execute(&mut *c)
+            .await?;
+        sqlx::query("UPDATE meetings SET search_post_transcribed_at=NULL,updated_at=? WHERE id=?")
+            .bind(chrono::Utc::now().to_rfc3339())
+            .bind(id)
+            .execute(c)
+            .await?;
+    }
+    Ok(())
+}
+#[tauri::command]
+pub async fn edit_transcript(
+    state: State<'_, AppState>,
+    meeting_id: String,
+    revision: i64,
+    expected: String,
+    edit: Edit,
+) -> Result<Document, String> {
+    let _index_guard = crate::embeddings::indexer::INDEX_LOCK
+        .try_lock()
+        .map_err(|_| "Wait for search indexing to finish before editing")?;
+    let _guard = crate::diarization::try_operation_guard()
+        .map_err(|_| "Wait for transcription or speaker processing to finish")?;
+    if crate::audio::recording_commands::is_recording().await {
+        return Err("Stop recording before editing".into());
+    }
+    mutate(
+        state.db_manager.pool(),
+        &meeting_id,
+        revision,
+        &expected,
+        edit,
+    )
+    .await?;
+    load(state.db_manager.pool(), &meeting_id).await
+}
+async fn mutate(
+    pool: &SqlitePool,
+    id: &str,
+    revision: i64,
+    expected: &str,
+    edit: Edit,
+) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    // Acquire SQLite's writer before reading: two WebViews cannot commit the same revision.
+    let result = sqlx::query(
+        "UPDATE transcript_editor_state SET revision=revision+1 WHERE meeting_id=? AND revision=?",
+    )
+    .bind(id)
+    .bind(revision)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+    if result.rows_affected() != 1 {
+        return Err("Transcript changed; refresh before editing".into());
+    }
+    let before = snapshot(&mut tx, id).await.map_err(|e| e.to_string())?;
+    if basis(&before) != expected {
+        return Err("Transcript changed outside the editor; refresh first".into());
+    }
+    let cursor: i64 =
+        sqlx::query_scalar("SELECT cursor FROM transcript_editor_state WHERE meeting_id=?")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+    let mut after = before.clone();
+    if edit.kind == "undo" || edit.kind == "redo" {
+        let undo = edit.kind == "undo";
+        let query = if undo {
+            "SELECT id,before_json,after_json FROM transcript_edit_history WHERE meeting_id=? AND id<=? ORDER BY id DESC LIMIT 1"
+        } else {
+            "SELECT id,before_json,after_json FROM transcript_edit_history WHERE meeting_id=? AND id>? ORDER BY id LIMIT 1"
+        };
+        let (key, b, a): (i64, String, String) = sqlx::query_as(query)
+            .bind(id)
+            .bind(cursor)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("No history available")?;
+        let expected: Snapshot =
+            serde_json::from_str(if undo { &a } else { &b }).map_err(|e| e.to_string())?;
+        if before != expected {
+            return Err(
+                "Transcript was changed by another operation; history cannot overwrite it".into(),
+            );
+        }
+        after = serde_json::from_str(if undo { &b } else { &a }).map_err(|e| e.to_string())?;
+        sqlx::query("UPDATE transcript_editor_state SET cursor=? WHERE meeting_id=?")
+            .bind(if undo { key - 1 } else { key })
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+    } else {
+        if edit.kind == "restore" {
+            let raw: String = sqlx::query_scalar(
+                "SELECT original FROM transcript_editor_state WHERE meeting_id=?",
+            )
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+            after = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        } else {
+            apply(&mut after, edit)?;
+        }
+        sqlx::query("DELETE FROM transcript_edit_history WHERE meeting_id=? AND id>?")
+            .bind(id)
+            .bind(cursor)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+        let key = sqlx::query(
+            "INSERT INTO transcript_edit_history(meeting_id,before_json,after_json) VALUES(?,?,?)",
+        )
+        .bind(id)
+        .bind(encoded(&before)?)
+        .bind(encoded(&after)?)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?
+        .last_insert_rowid();
+        sqlx::query("UPDATE transcript_editor_state SET cursor=? WHERE meeting_id=?")
+            .bind(key)
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+        // Bounded persistent history: at most 20 operations, with an additional 32 MB cap.
+        sqlx::query("DELETE FROM transcript_edit_history WHERE meeting_id=? AND id NOT IN (SELECT id FROM transcript_edit_history WHERE meeting_id=? ORDER BY id DESC LIMIT 20)").bind(id).bind(id).execute(&mut *tx).await.map_err(|e|e.to_string())?;
+        loop {
+            let size:i64=sqlx::query_scalar("SELECT COALESCE(SUM(length(CAST(before_json AS BLOB))+length(CAST(after_json AS BLOB))),0) FROM transcript_edit_history WHERE meeting_id=?").bind(id).fetch_one(&mut *tx).await.map_err(|e|e.to_string())?;
+            if size <= 32_000_000 {
+                break;
+            }
+            sqlx::query("DELETE FROM transcript_edit_history WHERE id=(SELECT MIN(id) FROM transcript_edit_history WHERE meeting_id=?)").bind(id).execute(&mut *tx).await.map_err(|e|e.to_string())?;
+        }
+    }
+    if before == after {
+        return Ok(());
+    }
+    persist(&mut tx, id, &before, &after)
+        .await
+        .map_err(|e| e.to_string())?;
+    tx.commit().await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_transcript_annotations(
+    state: State<'_, AppState>,
+    meeting_id: String,
+) -> Result<Vec<Annotation>, String> {
+    sqlx::query_as("SELECT a.id,a.transcript_id,a.kind,a.quote,a.label,a.color FROM transcript_annotations a JOIN transcripts t ON t.id=a.transcript_id AND t.meeting_id=a.meeting_id WHERE a.meeting_id=? ORDER BY a.id").bind(meeting_id).fetch_all(state.db_manager.pool()).await.map_err(|e|e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    async fn fixture() -> SqlitePool {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::raw_sql("PRAGMA foreign_keys=ON; CREATE TABLE meetings(id TEXT PRIMARY KEY,updated_at TEXT,search_post_transcribed_at TEXT); CREATE TABLE transcripts(id TEXT PRIMARY KEY,meeting_id TEXT,transcript TEXT,timestamp TEXT,speaker TEXT,audio_start_time REAL,audio_end_time REAL,duration REAL,words TEXT,summary TEXT,action_items TEXT,key_points TEXT); CREATE TABLE embedding_chunks(meeting_id TEXT); CREATE TABLE transcript_chunks(meeting_id TEXT); INSERT INTO meetings VALUES('m','today','processed'); INSERT INTO transcripts(id,meeting_id,transcript,timestamp,speaker,audio_start_time,audio_end_time,duration,words) VALUES('a','m','Hello world','today','You',0,10,10,'[]'),('b','m','Next line','tomorrow','You',10,20,10,'[]'); INSERT INTO embedding_chunks VALUES('m');").execute(&pool).await.unwrap();
+        sqlx::raw_sql(include_str!(
+            "../migrations/20261211000000_transcript_workspace.sql"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool
+    }
+    fn edit(value: serde_json::Value) -> Edit {
+        serde_json::from_value(value).unwrap()
+    }
+    async fn run(pool: &SqlitePool, value: serde_json::Value) -> Document {
+        let d = load(pool, "m").await.unwrap();
+        mutate(pool, "m", d.revision, &d.basis, edit(value))
+            .await
+            .unwrap();
+        load(pool, "m").await.unwrap()
+    }
+    #[tokio::test]
+    async fn edit_undo_redo_preserve_identity_and_invalidate_index() {
+        let p = fixture().await;
+        let d = run(
+            &p,
+            serde_json::json!({"kind":"edit","id":"a","text":"Corrected words"}),
+        )
+        .await;
+        assert_eq!(d.lines[0].speaker.as_deref(), Some("You"));
+        assert_eq!(d.lines[0].audio_end_time, Some(10.));
+        assert!(d.lines[0].words.is_none());
+        assert!(d.can_undo);
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM embedding_chunks")
+                .fetch_one(&p)
+                .await
+                .unwrap(),
+            0
+        );
+        let d = run(&p, serde_json::json!({"kind":"undo"})).await;
+        assert_eq!(d.lines[0].transcript, "Hello world");
+        assert_eq!(d.lines[0].words.as_deref(), Some("[]"));
+        assert!(d.can_redo);
+        let d = run(&p, serde_json::json!({"kind":"redo"})).await;
+        assert_eq!(d.lines[0].transcript, "Corrected words");
+    }
+    #[tokio::test]
+    async fn stale_revision_and_external_changes_are_rejected() {
+        let p = fixture().await;
+        let d = load(&p, "m").await.unwrap();
+        run(&p, serde_json::json!({"kind":"edit","id":"b","text":"new"})).await;
+        assert!(mutate(
+            &p,
+            "m",
+            d.revision,
+            &d.basis,
+            edit(serde_json::json!({"kind":"delete","id":"a"}))
+        )
+        .await
+        .is_err());
+        let d = load(&p, "m").await.unwrap();
+        sqlx::query("UPDATE transcripts SET speaker='New name' WHERE id='a'")
+            .execute(&p)
+            .await
+            .unwrap();
+        assert!(mutate(
+            &p,
+            "m",
+            d.revision,
+            &d.basis,
+            edit(serde_json::json!({"kind":"delete","id":"a"}))
+        )
+        .await
+        .unwrap_err()
+        .contains("outside"));
+        let d = load(&p, "m").await.unwrap();
+        assert!(mutate(
+            &p,
+            "m",
+            d.revision,
+            &d.basis,
+            edit(serde_json::json!({"kind":"undo"}))
+        )
+        .await
+        .is_err());
+    }
+    #[tokio::test]
+    async fn replacements_are_atomic_and_deleted_segments_restore_annotations() {
+        let p = fixture().await;
+        let d=run(&p,serde_json::json!({"kind":"annotate","annotation":{"id":"ignored","transcriptId":"a","kind":"highlight","quote":"Hello","label":"Important","color":"green"}})).await;
+        let error=mutate(&p,"m",d.revision,&d.basis,edit(serde_json::json!({"kind":"replace","changes":[{"id":"a","before":"Hello world","after":"changed"},{"id":"b","before":"WRONG","after":"oops"}]}))).await;
+        assert!(error.is_err());
+        assert_eq!(
+            load(&p, "m").await.unwrap().lines[0].transcript,
+            "Hello world"
+        );
+        run(&p, serde_json::json!({"kind":"delete","id":"a"})).await;
+        let d = run(&p, serde_json::json!({"kind":"undo"})).await;
+        assert_eq!(d.annotations.len(), 1);
+        assert_eq!(d.lines.len(), 2);
+    }
+    #[tokio::test]
+    async fn unicode_split_requires_audio_boundary_and_merge_restores_text() {
+        let p = fixture().await;
+        run(
+            &p,
+            serde_json::json!({"kind":"edit","id":"a","text":"你好 world"}),
+        )
+        .await;
+        let d = load(&p, "m").await.unwrap();
+        assert!(mutate(
+            &p,
+            "m",
+            d.revision,
+            &d.basis,
+            edit(serde_json::json!({"kind":"split","id":"a","offset":2,"time":10}))
+        )
+        .await
+        .is_err());
+        let d = run(
+            &p,
+            serde_json::json!({"kind":"split","id":"a","offset":2,"time":4}),
+        )
+        .await;
+        assert_eq!(d.lines.len(), 3);
+        assert_eq!(d.lines[0].transcript, "你好");
+        assert_eq!(d.lines[1].transcript, "world");
+        assert_eq!(d.lines[1].audio_start_time, Some(4.));
+        let d = run(&p, serde_json::json!({"kind":"merge","id":"a"})).await;
+        assert_eq!(d.lines.len(), 2);
+        assert_eq!(d.lines[0].transcript, "你好 world");
+        assert_eq!(d.lines[0].audio_end_time, Some(10.));
+    }
+    #[tokio::test]
+    async fn edits_remove_stale_highlights_but_keep_bookmarks() {
+        let p = fixture().await;
+        for (kind, quote) in [("bookmark", ""), ("highlight", "Hello")] {
+            run(&p,serde_json::json!({"kind":"annotate","annotation":{"id":"","transcriptId":"a","kind":kind,"quote":quote,"label":"note","color":"yellow"}})).await;
+        }
+        let d = run(
+            &p,
+            serde_json::json!({"kind":"edit","id":"a","text":"Different"}),
+        )
+        .await;
+        assert_eq!(d.annotations.len(), 1);
+        assert_eq!(d.annotations[0].kind, "bookmark");
+        let d = run(&p, serde_json::json!({"kind":"undo"})).await;
+        assert_eq!(d.annotations.len(), 2);
+    }
+    #[tokio::test]
+    async fn new_edit_discards_redo_and_restore_can_be_undone() {
+        let p = fixture().await;
+        run(
+            &p,
+            serde_json::json!({"kind":"edit","id":"a","text":"First"}),
+        )
+        .await;
+        run(&p, serde_json::json!({"kind":"undo"})).await;
+        let d = run(
+            &p,
+            serde_json::json!({"kind":"edit","id":"a","text":"Second"}),
+        )
+        .await;
+        assert!(!d.can_redo);
+        let d = run(&p, serde_json::json!({"kind":"restore"})).await;
+        assert_eq!(d.lines[0].transcript, "Hello world");
+        let d = run(&p, serde_json::json!({"kind":"undo"})).await;
+        assert_eq!(d.lines[0].transcript, "Second");
+    }
+    #[tokio::test]
+    async fn insertion_uses_explicit_times_and_noop_keeps_word_timings() {
+        let p = fixture().await;
+        let before = load(&p, "m").await.unwrap();
+        let same = run(
+            &p,
+            serde_json::json!({"kind":"edit","id":"a","text":"Hello world"}),
+        )
+        .await;
+        assert_eq!(same.revision, before.revision);
+        assert_eq!(same.lines[0].words.as_deref(), Some("[]"));
+        let d=run(&p,serde_json::json!({"kind":"insert","text":"A missing passage","time":5,"endTime":6,"speaker":"You"})).await;
+        assert_eq!(d.lines.len(), 3);
+        assert_eq!(d.lines[1].transcript, "A missing passage");
+        assert_eq!(d.lines[1].audio_start_time, Some(5.));
+        assert!(d.lines[1].words.is_none());
+        let d = run(&p, serde_json::json!({"kind":"undo"})).await;
+        assert_eq!(d.lines.len(), 2);
+    }
+}

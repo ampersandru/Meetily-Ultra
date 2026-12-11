@@ -186,7 +186,7 @@ async fn run_meeting<R: Runtime>(
             .map_err(|e| e.to_string())?
             .ok_or("Select a summary model in settings")?;
         let rows = sqlx::query(
-            "SELECT transcript,speaker FROM transcripts WHERE meeting_id=? ORDER BY rowid",
+            "SELECT transcript,speaker FROM transcripts WHERE meeting_id=? ORDER BY COALESCE(audio_start_time,1e30),timestamp,id",
         )
         .bind(id)
         .fetch_all(pool)
