@@ -179,3 +179,8 @@ See [COHERE_LABS.md](COHERE_LABS.md) for the six default-off Labs controls,
 helper protocol extension, reversible speaker projection, test commands and
 qualification limits. These source changes require rebuilding the helper. No
 Windows installer is built or published as part of this follow-up.
+
+Edited-segment forced alignment is an explicit meeting editor operation owned by
+`meeting_tools.rs`; see [TRANSCRIPT_WORKSPACE.md](TRANSCRIPT_WORKSPACE.md) for its
+35-second bound, source text/timestamp preservation, lifecycle/CAS guards and the
+public-fixture RTX 5080 qualification. It does not enable any Labs toggle globally.

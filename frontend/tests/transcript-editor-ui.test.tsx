@@ -2,6 +2,14 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, mock, test } from "bun:test";
 const calls: any[] = [];
+const events = new EventTarget();
+(globalThis as any).window = {
+  confirm: () => true,
+  addEventListener: events.addEventListener.bind(events),
+  removeEventListener: events.removeEventListener.bind(events),
+  dispatchEvent: events.dispatchEvent.bind(events),
+  getSelection: () => ({ removeAllRanges() {}, isCollapsed: true }),
+};
 const doc = {
   revision: 3,
   basis: "current",
@@ -28,6 +36,9 @@ const doc = {
 mock.module("@tauri-apps/api/core", () => ({
   invoke: async (name: string, args: any) => {
     calls.push([name, args]);
+    if (name === "cohere_get_available_models") return [];
+    if (name === "search_meeting_transcript")
+      return { mode: "keyword", hits: [] };
     if (name === "edit_transcript" && args.edit.kind === "edit")
       return {
         ...doc,
@@ -38,19 +49,28 @@ mock.module("@tauri-apps/api/core", () => ({
     return doc;
   },
 }));
+mock.module("sonner", () => ({ toast: { error: () => {}, info: () => {} } }));
 mock.module("@/components/ui/button", () => ({
   Button: ({ children, ...p }: any) => <button {...p}>{children}</button>,
+}));
+mock.module("next/link", () => ({
+  default: ({ children, ...p }: any) => <a {...p}>{children}</a>,
 }));
 const { TranscriptEditor } = await import(
   "../src/components/meeting/TranscriptEditor"
 );
-(globalThis as any).window = { confirm: () => true };
+const { MeetingSearchPanel } = await import(
+  "../src/components/meeting/MeetingSearchPanel"
+);
+const { InlineTranscriptTools } = await import(
+  "../src/components/meeting/InlineTranscriptTools"
+);
 let root: ReactTestRenderer;
 afterEach(async () => {
   await act(async () => root?.unmount());
   calls.length = 0;
 });
-const mount = async () => {
+test("segment editor saves with concurrency tokens and does not contain find/replace", async () => {
   await act(async () => {
     root = create(
       <TranscriptEditor
@@ -60,9 +80,9 @@ const mount = async () => {
       />,
     );
   });
-};
-test("saving a segment supplies the meeting revision and snapshot token", async () => {
-  await mount();
+  expect(
+    root.root.findAllByProps({ "aria-label": "Find in transcript" }),
+  ).toHaveLength(0);
   await act(async () =>
     root.root
       .findAllByType("button")
@@ -90,11 +110,13 @@ test("saving a segment supplies the meeting revision and snapshot token", async 
     },
   ]);
 });
-test("replace all submits canonical before/after rows as one undoable action", async () => {
-  await mount();
+test("right-side Search owns literal replacements and undo", async () => {
+  await act(async () => {
+    root = create(<MeetingSearchPanel meetingId="m" />);
+  });
   await act(async () =>
     root.root
-      .findByProps({ "aria-label": "Find in transcript" })
+      .findByProps({ "aria-label": "Search this transcript" })
       .props.onChange({ target: { value: "Hello" } }),
   );
   await act(async () =>
@@ -108,59 +130,41 @@ test("replace all submits canonical before/after rows as one undoable action", a
       .find((b) => b.props.children === "Replace all")!
       .props.onClick(),
   );
-  expect(calls.at(-1)[1].edit).toEqual({
-    kind: "replace",
-    changes: [
-      { id: "a", before: "Hello world", after: "Hi world" },
-      { id: "b", before: "Hello again", after: "Hi again" },
-    ],
-  });
+  expect(
+    calls.find(
+      ([n, a]) => n === "edit_transcript" && a.edit.kind === "replace",
+    )?.[1].edit.changes,
+  ).toEqual([
+    { id: "a", before: "Hello world", after: "Hi world" },
+    { id: "b", before: "Hello again", after: "Hi again" },
+  ]);
+  expect(
+    root.root.findAllByType("button").some((b) => b.props.children === "Undo"),
+  ).toBe(true);
 });
-test("highlight uses selected canonical text and a stable transcript row", async () => {
-  await mount();
-  await act(async () =>
-    root.root
-      .findAllByType("button")
-      .find((b) => b.props.children === "Edit")!
-      .props.onClick(),
-  );
-  await act(async () =>
-    root.root.findByType("textarea").props.onSelect({
-      currentTarget: { selectionStart: 0, selectionEnd: 5 },
-    }),
-  );
-  await act(async () =>
-    root.root
-      .findAllByType("button")
-      .find((b) => b.props.children === "Highlight selection")!
-      .props.onClick(),
-  );
-  expect(calls.at(-1)[1].edit.annotation).toMatchObject({
-    transcriptId: "a",
-    kind: "highlight",
-    quote: "Hello",
-    color: "yellow",
-  });
-});
-
-test("annotation-only saves do not invalidate translated views", async () => {
-  let changed: boolean | undefined;
+test("inline bookmark icon targets a canonical segment", async () => {
+  let saved: any;
   await act(async () => {
     root = create(
-      <TranscriptEditor
-        meetingId="m"
-        onChanged={async (value) => {
-          changed = value;
+      <InlineTranscriptTools
+        id="a"
+        text="Hello"
+        onAnnotate={async (mark) => {
+          saved = mark;
         }}
-        onClose={() => {}}
-      />,
+      >
+        <p>Hello</p>
+      </InlineTranscriptTools>,
     );
   });
   await act(async () =>
-    root.root
-      .findAllByType("button")
-      .find((b) => b.props.children === "Bookmark")!
-      .props.onClick(),
+    root.root.findByProps({ "aria-label": "Bookmark segment" }).props.onClick(),
   );
-  expect(changed).toBe(false);
+  expect(saved).toMatchObject({
+    transcriptId: "a",
+    kind: "bookmark",
+    quote: "",
+    startOffset: null,
+  });
+  expect(saved.id).toBeTruthy();
 });

@@ -1,5 +1,6 @@
 'use client';
-import { findMatches, markedPieces, highlightClass, type Annotation } from '@/lib/transcript-editor';
+import { findMatches, markedPieces, highlightClass, projectAnnotations, type Annotation } from '@/lib/transcript-editor';
+import { InlineTranscriptTools } from '@/components/meeting/InlineTranscriptTools';
 import { useWordSpeakerTurns } from '@/lib/word-speaker-turns';
 import { timedTranscriptText } from '@/lib/timed-transcript-text';
 import { splitTranscriptLines, useTranscriptLineLimit } from '@/lib/transcript-line-limit';
@@ -100,6 +101,7 @@ export interface VirtualizedTranscriptViewProps {
   /** How translations should be rendered relative to original text */
   translationMode?: 'original' | 'translated' | 'bilingual';
   annotations?: Annotation[];
+  onAnnotate?:(mark:Annotation)=>Promise<void>;
 }
 
 const VIRTUALIZATION_THRESHOLD = 10;
@@ -199,6 +201,7 @@ const TurnRow = memo(function TurnRow({
   translations,
   translationMode = 'original',
   annotations = [],
+  onAnnotate,
 }: {
   turn: Turn;
   text: string;
@@ -221,6 +224,7 @@ const TurnRow = memo(function TurnRow({
   translations?: Record<string, string>;
   translationMode?: 'original' | 'translated' | 'bilingual';
   annotations?: Annotation[];
+  onAnnotate?:(mark:Annotation)=>Promise<void>;
 }) {
   const { labs } = useLabs();
   const speaker = turn.speaker;
@@ -230,8 +234,10 @@ const TurnRow = memo(function TurnRow({
   const clickable = !!speaker && !turn.provisional && !turn.displayOnlySpeakerTurn && (!!onSpeakerClick || !!onRenameSpeaker);
   const currentMs = active && activeTime != null ? activeTime * 1000 : null;
   const wordDisplay = useMemo(() => timedTranscriptText(text, turn.words ?? []), [text, turn.words]);
-  const marks = annotations.filter(a => turn.memberIds.includes(a.transcriptId) || a.transcriptId===turn.sourceId);
-  const ranges=marks.filter(a=>a.kind==='highlight').flatMap(a=>findMatches(text,a.quote,true).map(m=>({...m,color:a.color})));
+  const storedMarks = annotations.filter(a => turn.memberIds.includes(a.transcriptId) || a.transcriptId===turn.sourceId);
+  const marks=projectAnnotations(text,text,storedMarks,turn.sourceTextOffset??0);
+  const shownMarks=projectAnnotations(shown,text,storedMarks,turn.sourceTextOffset??0);
+  const ranges=marks.filter(a=>a.kind==='highlight').flatMap(a=>(a.startOffset!=null&&a.endOffset!=null?[{start:a.startOffset,end:a.endOffset}]:findMatches(text,a.quote,true)).map(m=>({...m,color:a.color})));
   const wordOffsets=useMemo(()=>{let offset=0;return (wordDisplay??[]).map(part=>{const start=offset;offset+=part.length;return start})},[wordDisplay]);
   const showWords = Boolean(labs.wordTimestamps && wordDisplay && !isStreaming);
 
@@ -268,7 +274,7 @@ const TurnRow = memo(function TurnRow({
   }, [currentMs, turn.words]);
 
   return (
-    <div id={`segment-${turn.id}`} className={cn('flex pb-3', leftAligned ? 'justify-start' : isYou ? 'justify-end pl-8' : 'justify-start pr-8')}>
+    <InlineTranscriptTools id={turn.sourceId??turn.id} text={text} base={turn.sourceTextOffset??0} bookmarked={storedMarks.some(a=>a.kind==='bookmark')} onAnnotate={!turn.provisional&&translationMode!=='translated'?onAnnotate:undefined}><div id={`segment-${turn.id}`} className={cn('flex pb-3', leftAligned ? 'justify-start' : isYou ? 'justify-end pl-8' : 'justify-start pr-8')}>
       <div className={cn(leftAligned ? 'grid w-full min-w-0 grid-cols-[minmax(70px,110px)_minmax(0,1fr)] items-start gap-3' : 'flex min-w-0 max-w-[92%] flex-col gap-1', !leftAligned && (isYou ? 'items-end' : 'items-start'))}>
         <div className={cn(leftAligned ? 'flex min-w-0 flex-col items-start gap-1' : 'flex items-center gap-2', !leftAligned && isYou && 'flex-row-reverse')}>
           <div className={cn('flex min-w-0 items-start gap-2', !leftAligned && isYou && 'flex-row-reverse')}>
@@ -336,7 +342,7 @@ const TurnRow = memo(function TurnRow({
               {translationText}
             </p>
           ) : showWords ? (
-            <p className="text-sm leading-relaxed text-af-text whitespace-pre-wrap select-text">
+            <p data-annotation-text className="text-sm leading-relaxed text-af-text whitespace-pre-wrap select-text">
               {turn.words!.map((w, idx) => {
                 const isWordActive = idx === activeWordIndex;
                 const start=wordOffsets[idx];
@@ -348,25 +354,25 @@ const TurnRow = memo(function TurnRow({
                       onSeek
                         ? (e) => {
                             e.stopPropagation();
+                            if(window.getSelection()?.isCollapsed===false)return;
                             onSeek(w.startTime / 1000);
                           }
                         : undefined
                     }
                     className={cn(
                       'inline transition-colors duration-75 rounded-sm',
-                      highlightClass(color),
                       onSeek && 'cursor-pointer hover:bg-af-accent/20 hover:text-af-accent',
                       isWordActive && 'bg-af-accent/25 text-af-accent font-semibold px-0.5 rounded shadow-sm'
                     )}
                     title={onSeek ? `Seek to ${clock(w.startTime / 1000)}` : undefined}
                   >
-                    {wordDisplay![idx]}
+                    {markedPieces(wordDisplay![idx],projectAnnotations(wordDisplay![idx],wordDisplay![idx],marks,wordOffsets[idx])).map((part,i)=><span key={i} className={highlightClass(part.color)}>{part.text}</span>)}
                   </span>
                 );
               })}
             </p>
           ) : (
-            <p className={cn('text-sm leading-relaxed text-af-text', isStreaming && 'opacity-80')}>{markedPieces(shown,marks).map((p,i)=><span key={i} className={highlightClass(p.color)}>{p.text}</span>)}</p>
+            <p data-annotation-text className={cn('text-sm leading-relaxed text-af-text', isStreaming && 'opacity-80')}>{markedPieces(shown,shownMarks).map((p,i)=><span key={i} className={highlightClass(p.color)}>{onSeek?p.text.split(/(\s+)/).map((word,j)=><span key={j} title="Word timing unavailable; play from segment start. Use Align words to audio for precise seeking." className="cursor-pointer hover:text-af-accent" onClick={()=>{if(window.getSelection()?.isCollapsed!==false)onSeek(turn.timestamp)}}>{word}</span>):p.text}</span>)}</p>
           )}
 
           {translationMode === 'bilingual' && translationText && (
@@ -379,7 +385,7 @@ const TurnRow = memo(function TurnRow({
           {turn.provisional && <span className="mt-1 block text-[10px] text-af-text-4">Updating…</span>}
         </div>
       </div>
-    </div>
+    </div></InlineTranscriptTools>
   );
 });
 
@@ -414,6 +420,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
   translations,
   translationMode = 'original',
   annotations = [],
+  onAnnotate,
 }) => {
   const userName = useUserName();
   const wordSpeakerSegments = useWordSpeakerTurns(segments, isRecording || translationMode !== 'original');
@@ -424,16 +431,16 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
   const priorLineLimit = useRef(maxLineSeconds);
   const shownLiveText = useRef(new Map<string, string>());
   const turns = useMemo(() => {
-    const live = nearLiveCaptions && isRecording;
+    const live = nearLiveCaptions && isRecording && !onAnnotate;
     if (priorLineLimit.current !== maxLineSeconds) { shownLiveText.current.clear(); priorLineLimit.current = maxLineSeconds; }
     const projected = splitTranscriptLines(interleaveTranscriptImages(wordSpeakerSegments, isRecording ? [] : meetingImages, hasMore, translations), maxLineSeconds);
-    const merged = mergeTurns(live ? mergeInterleavedSpeakerTurns(projected, 2.5, maxLineSeconds) : projected, 2.5, maxLineSeconds);
+    const merged = mergeTurns(live ? mergeInterleavedSpeakerTurns(projected, 2.5, maxLineSeconds) : projected, onAnnotate?-Infinity:2.5, maxLineSeconds);
     if (!live) {
       shownLiveText.current.clear();
       return merged;
     }
     return retainLiveText(merged, shownLiveText.current);
-  }, [wordSpeakerSegments, nearLiveCaptions, isRecording, meetingImages, hasMore, translations, maxLineSeconds]);
+  }, [wordSpeakerSegments, nearLiveCaptions, isRecording, meetingImages, hasMore, translations, maxLineSeconds,onAnnotate]);
   const [selectedImage, setSelectedImage] = useState<MeetingImage | null>(null);
   // One colour per speaker in first-spoken order, so a renamed speaker keeps theirs.
   const ownColorIndices = useMemo(
@@ -560,6 +567,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
       translations={translations}
       translationMode={translationMode}
       annotations={annotations}
+      onAnnotate={onAnnotate}
     />}
     {turn.imagesAfter?.length ? (
       <div className="mb-4 ml-4 flex flex-wrap gap-2" aria-label="Images captured at this point in the meeting">

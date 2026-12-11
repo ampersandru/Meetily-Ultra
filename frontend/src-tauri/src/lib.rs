@@ -69,6 +69,7 @@ pub mod state;
 pub mod summary;
 mod meeting_batch;
 mod transcript_editor;
+mod meeting_tools;
 mod import_queue;
 pub mod tray;
 pub mod utils;
@@ -842,6 +843,13 @@ pub fn run() {
             transcript_editor::get_transcript_document,
             transcript_editor::edit_transcript,
             transcript_editor::get_transcript_annotations,
+            transcript_editor::add_inline_annotation,
+            transcript_editor::save_live_annotations,
+            meeting_tools::search_meeting_transcript,
+            meeting_tools::get_meeting_index_details,
+            meeting_tools::align_edited_segment,
+            import_queue::select_import_folder,
+            import_queue::expand_import_paths,
             import_queue::select_import_files,
             import_queue::start_import_queue,
             import_queue::get_import_queue,

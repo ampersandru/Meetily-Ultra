@@ -12,6 +12,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Hint } from '@/components/ui/tooltip';
 import { NotesEditor, type NotesContent } from '@/components/editor/NotesEditor';
 import { MeetingImages } from '@/components/meeting/MeetingImages';
+import { LiveSearch } from './LiveSearch';
+import { LiveBookmarks } from './LiveBookmarks';
 import { ChatThread } from '@/components/chat/ChatThread';
 import { PossibleVoiceMatch } from '@/components/people/PossibleVoiceMatch';
 import { useUserName } from '@/hooks/useUserName';
@@ -20,7 +22,7 @@ import { buildLiveContext, lineAt, type LiveLine } from '@/lib/live-context';
 import { readLiveNotes, writeLiveNotes } from '@/lib/live-session';
 import type { DetectedSpeaker } from '@/types';
 
-export type LivePanelTab = 'speakers' | 'notes' | 'ask';
+export type LivePanelTab = 'speakers' | 'notes' | 'bookmarks' | 'ask' | 'search';
 
 const NOTES_SAVE_DELAY = 400;
 
@@ -202,20 +204,22 @@ export function LivePanel({
   return (
     <Tabs value={tab} onValueChange={(value) => onTabChange(value as LivePanelTab)} className="flex h-full min-h-0 flex-col">
       <div className="shrink-0 border-b border-af-border px-3 py-2.5">
-        <TabsList className="grid w-full grid-cols-3">
-          <TabsTrigger value="speakers">
+        <TabsList className="grid w-full grid-cols-5">
+          <TabsTrigger className="min-w-0 px-1 text-[11px] [&_svg]:hidden" value="speakers">
             <Users />
             Speakers
             {speakers.length > 0 && <span className="text-[11px] tabular-nums text-af-text-4">{speakers.length}</span>}
           </TabsTrigger>
-          <TabsTrigger value="notes">
+          <TabsTrigger className="min-w-0 px-1 text-[11px] [&_svg]:hidden" value="notes">
             <NotebookPen />
             Notes
           </TabsTrigger>
-          <TabsTrigger value="ask">
+          <TabsTrigger className="min-w-0 px-1 text-[11px] [&_svg]:hidden" value="bookmarks">Bookmarks</TabsTrigger>
+          <TabsTrigger className="min-w-0 px-1 text-[11px] [&_svg]:hidden" value="ask">
             <Sparkles />
             Ask AI
           </TabsTrigger>
+          <TabsTrigger className="min-w-0 px-1 text-[11px]" value="search">Search</TabsTrigger>
         </TabsList>
       </div>
       {/* Notes stay mounted so switching tabs never drops a keystroke. */}
@@ -225,6 +229,8 @@ export function LivePanel({
       <TabsContent value="notes" forceMount className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden">
         <NotesTab key={sessionKey} />
       </TabsContent>
+      <TabsContent value="bookmarks" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden"><LiveBookmarks key={sessionKey} onJumpTo={onJumpTo}/></TabsContent>
+      <TabsContent value="search" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden"><LiveSearch lines={lines} onJumpTo={onJumpTo}/></TabsContent>
       <TabsContent value="ask" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden">
         <ChatThread
           historyKey={`live:${sessionKey}`}

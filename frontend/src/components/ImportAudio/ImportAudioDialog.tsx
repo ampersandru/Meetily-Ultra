@@ -56,6 +56,7 @@ interface ImportAudioDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   preselectedFile?: string | null;
+  preselectedPaths?: string[];
   onComplete?: () => void;
 }
 
@@ -81,6 +82,7 @@ export function ImportAudioDialog({
   open,
   onOpenChange,
   preselectedFile,
+  preselectedPaths,
   onComplete,
 }: ImportAudioDialogProps) {
   const router = useRouter();
@@ -89,7 +91,7 @@ export function ImportAudioDialog({
 
   const [title, setTitle] = useState('');
   const [selectedLang, setSelectedLang] = useState(selectedLanguage || 'auto');
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(true);
   const [titleModifiedByUser, setTitleModifiedByUser] = useState(false);
   const [tab, setTab] = useState<'file' | 'youtube'>('file');
   const [youtubeUrl, setYoutubeUrl] = useState('');
@@ -202,7 +204,7 @@ export function ImportAudioDialog({
       setTitle('');
       setTitleModifiedByUser(false);
       setSelectedLang(selectedLanguage || 'auto');
-      setShowAdvanced(false);
+      setShowAdvanced(true);
       setTab('file');
       setYoutubeUrl('');
       setYoutubeInfo(null);
@@ -429,7 +431,7 @@ export function ImportAudioDialog({
         )}
 
         <div className="space-y-4 py-2">
-          {!isAnyProcessing && !hasAnyError && tab === 'file' && <BatchFileImport options={{language:isParakeetModel||selectedLang==='auto'?null:selectedLang,model:selectedModel?.name??null,provider:selectedModel?.provider??null,diarize:enableDiarization,diarizationEngine:selectedDiarizationEngine,numSpeakers:numSpeakers.trim()?Number(numSpeakers):null}} onQueued={()=>onOpenChange(false)}/>}
+          {!isAnyProcessing && !hasAnyError && tab === 'file' && <BatchFileImport preselectedPaths={preselectedPaths} options={{language:isParakeetModel||selectedLang==='auto'?null:selectedLang,model:selectedModel?.name??null,provider:selectedModel?.provider??null,diarize:enableDiarization,diarizationEngine:selectedDiarizationEngine,numSpeakers:numSpeakers.trim()?Number(numSpeakers):null}} onQueued={()=>onOpenChange(false)}/>}
           {/* File selection / info */}
           {!isAnyProcessing && !hasAnyError && tab === 'file' && (
             <>
@@ -490,14 +492,14 @@ export function ImportAudioDialog({
                 </div>
               )}
 
-              {/* Advanced options (collapsible) */}
-              {fileInfo && (
+              {/* Import options apply to staged files even before a single-file selection. */}
+              {true && (
                 <div className="border rounded-lg">
                   <button
                     onClick={() => setShowAdvanced(!showAdvanced)}
                     className="w-full flex items-center justify-between p-3 text-sm font-medium text-af-text-2 hover:bg-af-panel-2"
                   >
-                    <span>Advanced Options</span>
+                    <span>Import model, language & speaker detection</span>
                     {showAdvanced ? (
                       <ChevronUp className="h-4 w-4" />
                     ) : (

@@ -125,16 +125,19 @@ function ConditionalImportDialog({
   showImportDialog,
   handleImportDialogClose,
   importFilePath,
+  importFilePaths,
 }: {
   showImportDialog: boolean;
   handleImportDialogClose: (open: boolean) => void;
   importFilePath: string | null;
+  importFilePaths:string[];
 }) {
   return (
     <ImportAudioDialog
       open={showImportDialog}
       onOpenChange={handleImportDialogClose}
       preselectedFile={importFilePath}
+      preselectedPaths={importFilePaths}
     />
   );
 }
@@ -169,6 +172,7 @@ export default function RootLayout({
   const [showDropOverlay, setShowDropOverlay] = useState(false)
   const [showImportDialog, setShowImportDialog] = useState(false)
   const [importFilePath, setImportFilePath] = useState<string | null>(null)
+  const [importFilePaths,setImportFilePaths]=useState<string[]>([])
 
   // THEME_BOOT_SCRIPT already painted the saved theme; this also syncs the
   // native title bar. useAppTheme follows changes from Settings and from the
@@ -392,21 +396,7 @@ export default function RootLayout({
 
   // Handle file drop for audio import
   const handleFileDrop = useCallback((paths: string[]) => {
-    // Find the first audio file
-    const audioFile = paths.find(p => {
-      const ext = p.split('.').pop()?.toLowerCase();
-      return !!ext && isAudioExtension(ext);
-    });
-
-    if (audioFile) {
-      console.log('[Layout] Audio file dropped:', audioFile);
-      setImportFilePath(audioFile);
-      setShowImportDialog(true);
-    } else if (paths.length > 0) {
-      toast.error('Please drop an audio file', {
-        description: `Supported formats: ${getAudioFormatsDisplayList()}`
-      });
-    }
+    if(paths.length){setImportFilePath(null);setImportFilePaths(paths);setShowImportDialog(true);}
   }, []);
 
   // Listen for drag-drop events
@@ -464,12 +454,14 @@ export default function RootLayout({
     setShowImportDialog(open);
     if (!open) {
       setImportFilePath(null);
+      setImportFilePaths([]);
     }
   }, []);
 
   // Handler for ImportDialogProvider - opens import dialog from any child component
   const handleOpenImportDialog = useCallback((filePath?: string | null) => {
     setImportFilePath(filePath ?? null);
+    setImportFilePaths([]);
     setShowImportDialog(true);
   }, []);
 
@@ -559,6 +551,7 @@ export default function RootLayout({
                                   showImportDialog={showImportDialog}
                                   handleImportDialogClose={handleImportDialogClose}
                                   importFilePath={importFilePath}
+                                  importFilePaths={importFilePaths}
                                 />
                                 {/* Non-blocking crash report overlay */}
                                 {pendingCrashReport && (

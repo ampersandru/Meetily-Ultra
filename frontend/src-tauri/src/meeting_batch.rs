@@ -113,7 +113,7 @@ pub async fn start_meeting_batch<R: Runtime>(
     });
     Ok(())
 }
-async fn run_meeting<R: Runtime>(
+pub(crate) async fn run_meeting<R: Runtime>(
     app: &AppHandle<R>,
     id: &str,
     options: &BatchOptions,

@@ -1,12 +1,12 @@
-//! Durable file queue. One native task awaits each guarded import; closing the UI
-//! does not cancel it. Restarted active entries require an explicit retry.
+//! Native serial importer. Admission/empty-queue shutdown share one mutex so appends
+//! cannot be stranded while a worker exits. Inference never holds that mutex.
 use crate::{audio::import, database::repositories::setting::SettingsRepository, state::AppState};
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, OnceLock};
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use tauri_plugin_dialog::DialogExt;
 #[derive(Clone, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct Options {
     pub language: Option<String>,
     pub model: Option<String>,
@@ -14,6 +14,9 @@ pub struct Options {
     pub diarize: bool,
     pub diarization_engine: Option<String>,
     pub num_speakers: Option<usize>,
+    pub summary: bool,
+    pub reindex: bool,
+    pub use_file_date: bool,
 }
 #[derive(Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
@@ -31,17 +34,78 @@ struct Owner {
     stop: bool,
 }
 static OWNER: OnceLock<Mutex<Owner>> = OnceLock::new();
-pub(crate) fn is_running() -> bool {
-    owner().lock().unwrap().running
-}
+static ADMISSION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 fn owner() -> &'static Mutex<Owner> {
     OWNER.get_or_init(|| Mutex::new(Owner::default()))
+}
+pub(crate) fn is_running() -> bool {
+    owner().lock().unwrap().running
 }
 struct Guard;
 impl Drop for Guard {
     fn drop(&mut self) {
         owner().lock().unwrap().running = false;
     }
+}
+fn supported(path: &std::path::Path) -> bool {
+    path.extension().and_then(|s| s.to_str()).is_some_and(|s| {
+        crate::audio::constants::AUDIO_EXTENSIONS
+            .iter()
+            .any(|ext| s.eq_ignore_ascii_case(ext))
+    })
+}
+pub(crate) fn expand(paths: Vec<String>) -> Result<Vec<String>, String> {
+    if paths.len() > 500 {
+        return Err("Choose at most 500 paths".into());
+    }
+    let mut pending: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
+    let mut found = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut visited = 0;
+    while let Some(path) = pending.pop() {
+        visited += 1;
+        if visited > 20000 {
+            return Err("Folder scan exceeds 20,000 entries; select a smaller folder".into());
+        }
+        let meta =
+            std::fs::symlink_metadata(&path).map_err(|e| format!("{}: {}", path.display(), e))?;
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            for entry in std::fs::read_dir(&path).map_err(|e| e.to_string())? {
+                if visited + pending.len() > 20000 {
+                    return Err("Folder scan exceeds 20,000 entries".into());
+                }
+                pending.push(entry.map_err(|e| e.to_string())?.path());
+            }
+        } else if meta.is_file() && supported(&path) {
+            let path = path
+                .canonicalize()
+                .map_err(|e| e.to_string())?
+                .to_string_lossy()
+                .into_owned();
+            let key = if cfg!(windows) {
+                path.to_lowercase()
+            } else {
+                path.clone()
+            };
+            if seen.insert(key) {
+                found.push(path);
+                if found.len() > 500 {
+                    return Err("Choose at most 500 audio/video files".into());
+                }
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+#[tauri::command]
+pub async fn expand_import_paths(paths: Vec<String>) -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(move || expand(paths))
+        .await
+        .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub async fn select_import_files<R: Runtime>(app: AppHandle<R>) -> Result<Vec<String>, String> {
@@ -59,24 +123,43 @@ pub async fn select_import_files<R: Runtime>(app: AppHandle<R>) -> Result<Vec<St
     .map_err(|e| e.to_string())
 }
 #[tauri::command]
+pub async fn select_import_folder<R: Runtime>(app: AppHandle<R>) -> Result<Vec<String>, String> {
+    let paths = tokio::task::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .blocking_pick_folder()
+            .map(|p| vec![p.to_string()])
+            .unwrap_or_default()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    expand_import_paths(paths).await
+}
+#[tauri::command]
 pub async fn get_import_queue(state: State<'_, AppState>) -> Result<Vec<Entry>, String> {
-    let pool = state.db_manager.pool();
-    let mut rows:Vec<Entry>=sqlx::query_as("SELECT id,path,title,status,meeting_id,error FROM file_import_queue ORDER BY id DESC LIMIT 1000").fetch_all(pool).await.map_err(|e|e.to_string())?;
-    if !owner().lock().unwrap().running {
+    let mut rows:Vec<Entry>=sqlx::query_as("SELECT id,path,title,status,meeting_id,error FROM file_import_queue ORDER BY id DESC LIMIT 1000").fetch_all(state.db_manager.pool()).await.map_err(|e|e.to_string())?;
+    if !is_running() {
         for row in &mut rows {
             if row.status == "running" {
                 row.status = "interrupted".into();
-                row.error = Some(
-                    "Application closed during import. Check meetings before retrying.".into(),
-                );
+                row.error =
+                    Some("Application closed during import. Check meetings before retrying.".into())
             }
         }
     }
     Ok(rows)
 }
 #[tauri::command]
-pub fn cancel_import_queue() {
+pub async fn cancel_import_queue(state: State<'_, AppState>) -> Result<(), String> {
+    let _admission = ADMISSION.lock().await;
     owner().lock().unwrap().stop = true;
+    if !is_running() {
+        sqlx::query("UPDATE file_import_queue SET status='cancelled' WHERE status='queued'")
+            .execute(state.db_manager.pool())
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 #[tauri::command]
 pub async fn start_import_queue<R: Runtime>(
@@ -85,21 +168,13 @@ pub async fn start_import_queue<R: Runtime>(
     mut options: Options,
     retry: bool,
 ) -> Result<(), String> {
-    if paths.len() > 100 {
-        return Err("Choose at most 100 files".into());
-    }
-    if crate::audio::recording_commands::is_recording().await || import::is_import_in_progress() {
-        return Err("Wait for recording or the current import to finish".into());
-    }
+    let paths = expand_import_paths(paths).await?;
+    let _admission = ADMISSION.lock().await;
+    if crate::audio::recording_commands::is_recording().await
+        || (import::is_import_in_progress() && !is_running())
     {
-        let mut o = owner().lock().unwrap();
-        if o.running {
-            return Err("An import queue is already running".into());
-        }
-        o.running = true;
-        o.stop = false;
+        return Err("Wait for recording or the single-file import to finish".into());
     }
-    let guard = Guard;
     let state = app.state::<AppState>();
     let pool = state.db_manager.pool();
     if options.provider.is_none() && !paths.is_empty() {
@@ -111,11 +186,13 @@ pub async fn start_import_queue<R: Runtime>(
         options.model = Some(c.model);
     }
     if options.diarization_engine.is_none() {
-        options.diarization_engine = Some(crate::diarization::get_active_engine());
+        options.diarization_engine = Some(crate::diarization::get_active_engine())
     }
     let raw = serde_json::to_string(&options).map_err(|e| e.to_string())?;
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-    recover(&mut tx, retry).await.map_err(|e| e.to_string())?;
+    if !is_running() {
+        recover(&mut tx, retry).await.map_err(|e| e.to_string())?;
+    }
     let pending: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM file_import_queue WHERE status='queued'")
             .fetch_one(&mut *tx)
@@ -124,26 +201,9 @@ pub async fn start_import_queue<R: Runtime>(
     if pending + paths.len() as i64 > 500 {
         return Err("The queue supports at most 500 pending files".into());
     }
-    sqlx::query("DELETE FROM file_import_queue WHERE status!='queued' AND id NOT IN (SELECT id FROM file_import_queue WHERE status!='queued' ORDER BY id DESC LIMIT 500)").execute(&mut *tx).await.map_err(|e|e.to_string())?;
-    let mut seen = std::collections::HashSet::new();
+    sqlx::query("DELETE FROM file_import_queue WHERE status NOT IN ('queued','running') AND id NOT IN (SELECT id FROM file_import_queue WHERE status NOT IN ('queued','running') ORDER BY id DESC LIMIT 500)").execute(&mut *tx).await.map_err(|e|e.to_string())?;
     for path in paths {
-        let p = std::path::PathBuf::from(&path)
-            .canonicalize()
-            .map_err(|e| e.to_string())?;
-        if !p.is_file()
-            || !crate::audio::constants::AUDIO_EXTENSIONS.iter().any(|ext| {
-                p.extension()
-                    .and_then(|s| s.to_str())
-                    .is_some_and(|s| s.eq_ignore_ascii_case(ext))
-            })
-        {
-            return Err("Select supported audio/video files".into());
-        }
-        let path = p.to_string_lossy().into_owned();
-        if !seen.insert(path.clone()) {
-            continue;
-        }
-        let title = p
+        let title = std::path::Path::new(&path)
             .file_stem()
             .unwrap_or_default()
             .to_string_lossy()
@@ -157,56 +217,115 @@ pub async fn start_import_queue<R: Runtime>(
             .map_err(|e| e.to_string())?;
     }
     tx.commit().await.map_err(|e| e.to_string())?;
+    if is_running() {
+        return Ok(());
+    }
+    {
+        let mut o = owner().lock().unwrap();
+        o.running = true;
+        o.stop = false;
+    }
     tauri::async_runtime::spawn(async move {
-        let _guard = guard;
+        let mut guard = Some(Guard);
         let state = app.state::<AppState>();
         let pool = state.db_manager.pool();
         loop {
-            if owner().lock().unwrap().stop
-                || crate::audio::recording_commands::is_recording().await
-            {
-                let _ = sqlx::query(
-                    "UPDATE file_import_queue SET status='cancelled' WHERE status='queued'",
-                )
-                .execute(pool)
-                .await;
-                break;
-            }
-            let next=sqlx::query_as::<_,(i64,String,String,String)>("SELECT id,path,title,options FROM file_import_queue WHERE status='queued' ORDER BY id LIMIT 1").fetch_optional(pool).await;
-            let Ok(Some((id, path, title, raw))) = next else {
-                break;
+            let next = {
+                let _admission = ADMISSION.lock().await;
+                if owner().lock().unwrap().stop
+                    || crate::audio::recording_commands::is_recording().await
+                {
+                    let _ = sqlx::query(
+                        "UPDATE file_import_queue SET status='cancelled' WHERE status='queued'",
+                    )
+                    .execute(pool)
+                    .await;
+                    drop(guard.take());
+                    break;
+                }
+                let next=sqlx::query_as::<_,(i64,String,String,String,Option<String>)>("SELECT id,path,title,options,meeting_id FROM file_import_queue WHERE status='queued' ORDER BY id LIMIT 1").fetch_optional(pool).await;
+                match next {
+                    Ok(Some(row)) => row,
+                    _ => {
+                        drop(guard.take());
+                        break;
+                    }
+                }
             };
-            let Ok(options) = serde_json::from_str::<Options>(&raw) else {
-                let _=sqlx::query("UPDATE file_import_queue SET status='failed',error='Invalid saved options' WHERE id=?").bind(id).execute(pool).await;
-                continue;
-            };
-            if sqlx::query("UPDATE file_import_queue SET status='running' WHERE id=?")
-                .bind(id)
-                .execute(pool)
-                .await
-                .is_err()
-            {
-                break;
+            let (id, path, title, raw, previous) = next;
+            let result: Result<String, String> = async {
+                let options: Options = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+                sqlx::query("UPDATE file_import_queue SET status='running',error=NULL WHERE id=?")
+                    .bind(id)
+                    .execute(pool)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let meeting = if let Some(id) = previous {
+                    id
+                } else {
+                    let date = if options.use_file_date {
+                        let p = path.clone();
+                        Some(
+                            tokio::task::spawn_blocking(move || {
+                                let m = std::fs::metadata(p)?;
+                                m.created().or_else(|_| m.modified())
+                            })
+                            .await
+                            .map_err(|e| e.to_string())?
+                            .map_err(|e| e.to_string())?
+                            .into(),
+                        )
+                    } else {
+                        None
+                    };
+                    let imported = import::start_queued_import(
+                        app.clone(),
+                        path,
+                        title,
+                        options.language,
+                        options.model,
+                        options.provider,
+                        Some(options.diarize),
+                        options.diarization_engine,
+                        options.num_speakers,
+                        date,
+                    )
+                    .await
+                    .map_err(|e| e.to_string())?;
+                    sqlx::query("UPDATE file_import_queue SET meeting_id=? WHERE id=?")
+                        .bind(&imported.meeting_id)
+                        .bind(id)
+                        .execute(pool)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    imported.meeting_id
+                };
+                if options.summary || options.reindex {
+                    let _ = app.emit(
+                        "queue-import-progress",
+                        serde_json::json!({"message":"Running summary / indexing post-processing"}),
+                    );
+                    crate::meeting_batch::run_meeting(
+                        &app,
+                        &meeting,
+                        &crate::meeting_batch::BatchOptions {
+                            transcribe: false,
+                            speakers: false,
+                            summary: options.summary,
+                            reindex: options.reindex,
+                        },
+                    )
+                    .await?;
+                }
+                Ok(meeting)
             }
-            let result = import::start_queued_import(
-                app.clone(),
-                path,
-                title,
-                options.language,
-                options.model,
-                options.provider,
-                Some(options.diarize),
-                options.diarization_engine,
-                options.num_speakers,
-            )
             .await;
-            let (status, meeting, error) = match result {
-                Ok(r) => ("completed", Some(r.meeting_id), None),
-                Err(e) => ("failed", None, Some(e.to_string())),
+            let (status, error) = match result {
+                Ok(_) => ("completed", None),
+                Err(e) => ("failed", Some(e)),
             };
-            if sqlx::query("UPDATE file_import_queue SET status=?,meeting_id=?,error=? WHERE id=?")
+            if sqlx::query("UPDATE file_import_queue SET status=?,error=? WHERE id=?")
                 .bind(status)
-                .bind(meeting)
                 .bind(error)
                 .bind(id)
                 .execute(pool)
@@ -219,7 +338,6 @@ pub async fn start_import_queue<R: Runtime>(
     });
     Ok(())
 }
-
 async fn recover(c: &mut sqlx::SqliteConnection, retry: bool) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE file_import_queue SET status='interrupted',error='Application closed during import. Check meetings before retrying.' WHERE status='running'").execute(&mut *c).await?;
     if retry {
@@ -274,5 +392,20 @@ mod tests {
         let o: Options = serde_json::from_str(&raw).unwrap();
         assert_eq!(o.model.as_deref(), Some("nano-Q8_0"));
         assert_eq!(o.provider.as_deref(), Some("cohere"));
+    }
+    #[test]
+    fn folders_expand_recursively_and_ignore_non_media_duplicates() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(temp.path().join("nested")).unwrap();
+        std::fs::write(temp.path().join("a.wav"), b"fixture").unwrap();
+        std::fs::write(temp.path().join("nested/b.MP4"), b"fixture").unwrap();
+        std::fs::write(temp.path().join("notes.txt"), b"not audio").unwrap();
+        let files = expand(vec![
+            temp.path().to_string_lossy().into_owned(),
+            temp.path().join("a.wav").to_string_lossy().into_owned(),
+        ])
+        .unwrap();
+        assert_eq!(files.len(), 2);
+        assert!(files.iter().all(|p| !p.ends_with("txt")));
     }
 }

@@ -130,3 +130,7 @@ not an invented transcript location. Retrieval remains bounded to 20,000 keyword
 Citation qualification: all 57 isolated frontend files and TypeScript passed. The combined CPU native suite passed 454 tests, with 14 optional tests ignored. Synthetic tests cover answer-specific links, collapsed source lists, code/invalid-reference handling, fresh conversation history, canonical row IDs/times and group filtering; no model accuracy benchmark is implied.
 
 Older-source regression qualification: 456 combined CPU native tests passed (14 optional ignored), including a synthetic 20,000-row keyword boundary, scoped retrieval of an older indexed meeting, canonical ID/time retention and non-spaced-language matching.
+
+Meeting-local Search, index detail/reindex popups and file-import post-processing
+are owned by [TRANSCRIPT_WORKSPACE.md](TRANSCRIPT_WORKSPACE.md). Retrieval scopes to
+one meeting before ranking; live search remains explicitly keyword-only.

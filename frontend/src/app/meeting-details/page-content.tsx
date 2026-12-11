@@ -1,5 +1,5 @@
 "use client";
-import type { Annotation } from '@/lib/transcript-editor';
+import {addAnnotation,ANNOTATIONS_CHANGED,TRANSCRIPT_CHANGED,type Annotation} from '@/lib/transcript-editor';
 
 /**
  * The meeting page: header, transcript (with playback), and the meeting's
@@ -149,6 +149,7 @@ export default function PageContent({
   const [regenerateRequest, setRegenerateRequest] = useState<{ open: boolean; context: string; reason?: string } | null>(null);
 
   const meetingData = useMeetingData({ meeting, summaryData });
+  useEffect(()=>{const changed=(event:Event)=>{if((event as CustomEvent).detail?.meetingId!==meeting.id)return;void refreshAnnotations();if(event.type===TRANSCRIPT_CHANGED){void onRefetchTranscripts?.();if((event as CustomEvent).detail?.textChanged!==false){setTranslations([]);setCurrentTranslationLang(null);}}};window.addEventListener(ANNOTATIONS_CHANGED,changed);window.addEventListener(TRANSCRIPT_CHANGED,changed);return()=>{window.removeEventListener(ANNOTATIONS_CHANGED,changed);window.removeEventListener(TRANSCRIPT_CHANGED,changed)}},[meeting.id,refreshAnnotations,onRefetchTranscripts]);
   const {enabled: summaryNamingEnabled} = useSummarySpeakerNames();
   const aiSpeakerNames = useMemo(() => summaryNamingEnabled ? summarySpeakerNames(meetingData.aiSummary, summaryUserEdited) : {}, [summaryNamingEnabled, meetingData.aiSummary, summaryUserEdited]);
   const templates = useTemplates();
@@ -600,7 +601,7 @@ export default function PageContent({
           <div className="flex items-center justify-between border-b border-af-border/60 px-4 py-2 text-xs">
             <div className="flex items-center gap-2 text-af-text-3 font-medium">
               <span>Transcript</span>
-              <button type="button" className="rounded border border-af-border px-2 py-1 text-af-accent" onClick={()=>setEditorOpen(v=>!v)}>{editorOpen ? 'View transcript' : 'Edit / Find / Bookmarks'}</button>
+              <button type="button" className="rounded border border-af-border px-2 py-1 text-af-accent" onClick={()=>setEditorOpen(v=>!v)}>{editorOpen ? 'View transcript' : 'Edit segments'}</button>
               {audio.videoPath && !showVideo && (
                 <button
                   type="button"
@@ -703,6 +704,7 @@ export default function PageContent({
             {editorOpen ? <TranscriptEditor key={meeting.id} meetingId={meeting.id} onClose={()=>setEditorOpen(false)} onChanged={async(textChanged)=>{await refreshAnnotations();if(editorMeetingRef.current!==meeting.id||!textChanged)return;await onRefetchTranscripts?.();if(editorMeetingRef.current!==meeting.id)return;setTranslations([]);setCurrentTranslationLang(null);await onMeetingUpdated?.();}} onSeek={audio.status==='ready'?(t)=>audio.seek(t,true):undefined}/> : <VirtualizedTranscriptView
               segments={transcriptSegments}
               annotations={annotations}
+              onAnnotate={async(mark)=>{await addAnnotation(meeting.id,mark);await refreshAnnotations();}}
               meetingImages={meetingImages}
               aiSpeakerNames={aiSpeakerNames}
               onReviewAISpeakerName={(speaker, transcriptId) => setIdentity({speaker, transcriptId})}

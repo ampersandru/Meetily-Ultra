@@ -53,6 +53,7 @@ export function splitTranscriptLines<T extends TranscriptSegmentData & Partial<I
     };
     return bounds.slice(0,-1).map((timestamp, index) => ({ ...segment,
       id: `${segment.id}:line:${timestamp}`, sourceId: segment.sourceId ?? segment.id,
+      sourceTextOffset:(segment.sourceTextOffset??0)+offsets[index],
       timestamp, endTime: bounds[index+1], text: segment.text.slice(offsets[index], offsets[index+1]),
       words: segment.words?.slice(wordOffsets[index], wordOffsets[index+1]),
       imagesAfter: index === bounds.length-2 ? segment.imagesAfter : undefined,

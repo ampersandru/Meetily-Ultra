@@ -126,6 +126,8 @@ export interface PaginatedTranscriptsResponse {
  *   - `hooks/usePaginatedTranscripts.ts`                (details, paginated)
  */
 export interface TranscriptSegmentData {
+    /** UTF-16 source offset for display-only image/duration slices. */
+    sourceTextOffset?:number;
   /** Original persisted row for display-only line/speaker/image projections. */
   sourceId?: string;
   /** Experimental speaker projection; inline name edits would affect its original row. */

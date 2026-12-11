@@ -25,6 +25,7 @@ import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Avatar } from '@/components/ui/avatar';
 import { Hint } from '@/components/ui/tooltip';
+import { MeetingIndexDetails } from './MeetingIndexDetails';
 import { Spinner } from '@/components/ui/spinner';
 import {
   DropdownMenu,
@@ -169,7 +170,7 @@ export function MeetingHeader({
         <div className="min-w-0 flex-1">
           <EditableTitle value={title} onCommit={onRename} label="Meeting title" />
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-af-text-3">
-            {indexed !== null && <span title="Search index status for the selected embedding provider">{indexed ? 'Indexed for search' : 'Not indexed'}</span>}
+            {indexed !== null && <MeetingIndexDetails meetingId={meetingId} indexed={indexed}/>}
             {when && <span className="tabular-nums">{when}</span>}
             {durationSeconds ? <span className="tabular-nums">{formatDuration(durationSeconds)}</span> : null}
             <GroupPicker value={groupId} onChange={onGroupChange} placeholder="Add to group" />

@@ -1,34 +1,59 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 export function BatchFileImport({
   options,
   onQueued,
+  preselectedPaths = [],
 }: {
   options: Record<string, unknown>;
   onQueued: () => void;
+  preselectedPaths?: string[];
 }) {
   const [files, setFiles] = useState<string[]>([]),
-    [busy, setBusy] = useState(false);
-  const run = async (action: () => Promise<void>) => {
+    [busy, setBusy] = useState(false),
+    [summary, setSummary] = useState(false),
+    [reindex, setReindex] = useState(false),
+    [fileDate, setFileDate] = useState(false);
+  const add = (paths: string[]) =>
+    setFiles((old) => {
+      const next = [...new Set([...old, ...paths])];
+      if (next.length > 500) {
+        toast.error("Choose at most 500 files per submission");
+        return old;
+      }
+      return next;
+    });
+  const run = async (fn: () => Promise<void>) => {
     setBusy(true);
     try {
-      await action();
+      await fn();
     } catch (e) {
       toast.error(String(e));
     } finally {
       setBusy(false);
     }
   };
+  useEffect(() => {
+    let active = true;
+    if (preselectedPaths.length)
+      void invoke<string[]>("expand_import_paths", { paths: preselectedPaths })
+        .then((paths) => {
+          if (active) add(paths);
+        })
+        .catch((e) => toast.error(String(e)));
+    return () => {
+      active = false;
+    };
+  }, [preselectedPaths]);
   return (
-    <div className="space-y-2 rounded-lg border border-af-border p-3">
+    <section className="space-y-3 rounded-lg border border-af-border p-3">
       <strong className="text-sm">Batch file import</strong>
       <p className="text-xs text-af-text-3">
-        Uses the model, language, and speaker options below. Files run one at a
-        time; keep the app open. Interrupted imports can be reviewed and
-        retried.
+        Keep adding files or folders, then press Import. Folders include nested
+        audio/video files. An active queue accepts additional files.
       </p>
       <div className="flex flex-wrap gap-2">
         <Button
@@ -36,46 +61,102 @@ export function BatchFileImport({
           variant="secondary"
           disabled={busy}
           onClick={() =>
-            void run(async () => {
-              const paths = await invoke<string[]>("select_import_files");
-              if (paths.length > 100)
-                throw new Error("Choose at most 100 files");
-              setFiles(paths);
-            })
+            void run(async () =>
+              add(await invoke<string[]>("select_import_files")),
+            )
           }
         >
           Select multiple files
         </Button>
         <Button
           size="sm"
-          disabled={busy || !files.length}
+          variant="secondary"
+          disabled={busy}
           onClick={() =>
-            void run(async () => {
-              await invoke("start_import_queue", {
-                paths: files,
-                options,
-                retry: false,
-              });
-              toast.success(`${files.length} files queued`);
-              onQueued();
-            })
+            void run(async () =>
+              add(await invoke<string[]>("select_import_folder")),
+            )
           }
         >
-          Queue {files.length || ""} files
+          Select folder
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy || !files.length}
+          onClick={() => setFiles([])}
+        >
+          Clear selection
         </Button>
       </div>
+      <div className="space-y-2 text-xs">
+        <p>
+          Uses the transcription model, language and speaker detection options
+          below.
+        </p>
+        <label className="block">
+          <input
+            type="checkbox"
+            checked={summary}
+            onChange={(e) => setSummary(e.target.checked)}
+          />{" "}
+          Generate AI summary, title and action items
+        </label>
+        <label className="block">
+          <input
+            type="checkbox"
+            checked={reindex}
+            onChange={(e) => setReindex(e.target.checked)}
+          />{" "}
+          Index after transcription / summary
+        </label>
+        <label className="block">
+          <input
+            type="checkbox"
+            checked={fileDate}
+            onChange={(e) => setFileDate(e.target.checked)}
+          />{" "}
+          Use file creation date as meeting date (modified date if unavailable)
+        </label>
+      </div>
       {files.length > 0 && (
-        <details>
+        <details open>
           <summary className="text-xs">Selected files ({files.length})</summary>
           <ul className="max-h-32 overflow-auto text-xs">
             {files.map((p) => (
-              <li key={p} className="break-all">
-                {p}
+              <li key={p} className="flex gap-2">
+                <span className="min-w-0 flex-1 truncate" title={p}>
+                  {p}
+                </span>
+                <button
+                  aria-label={`Remove ${p}`}
+                  onClick={() => setFiles((old) => old.filter((x) => x !== p))}
+                >
+                  ×
+                </button>
               </li>
             ))}
           </ul>
         </details>
       )}
-    </div>
+      <Button
+        size="sm"
+        disabled={busy || !files.length}
+        onClick={() =>
+          void run(async () => {
+            await invoke("start_import_queue", {
+              paths: files,
+              options: { ...options, summary, reindex, useFileDate: fileDate },
+              retry: false,
+            });
+            toast.success(`${files.length} files submitted`);
+            setFiles([]);
+            onQueued();
+          })
+        }
+      >
+        Import {files.length || ""} files
+      </Button>
+    </section>
   );
 }

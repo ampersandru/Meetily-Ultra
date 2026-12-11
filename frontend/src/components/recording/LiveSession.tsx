@@ -1,4 +1,6 @@
 'use client';
+import {addLiveAnnotation,readLiveAnnotations} from '@/lib/live-annotations';
+import {ANNOTATIONS_CHANGED,type Annotation} from '@/lib/transcript-editor';
 
 /**
  * The recorder while a call is on: a header with the meeting's title, group
@@ -128,6 +130,8 @@ export function LiveSession({
     });
   }, [transcripts]);
 
+  const [liveMarks,setLiveMarks]=useState<Annotation[]>([]);
+  useEffect(()=>{const refresh=()=>setLiveMarks(readLiveAnnotations().map(m=>m.annotation));refresh();window.addEventListener(ANNOTATIONS_CHANGED,refresh);return()=>window.removeEventListener(ANNOTATIONS_CHANGED,refresh)},[]);
   const [live, setLive] = useState<LiveTitle | null>(null);
   const [panelOpen, setPanelOpen] = useState(true);
   const [tab, setTab] = useState<LivePanelTab>('speakers');
@@ -320,6 +324,8 @@ export function LiveSession({
         <div className="relative min-h-0 flex-1">
           <VirtualizedTranscriptView
             segments={segments}
+            annotations={liveMarks}
+            onAnnotate={async(mark)=>{const row=transcripts.find(t=>t.id===mark.transcriptId);if(!row)throw new Error('Wait for the final transcript segment');addLiveAnnotation(mark,row.audio_start_time??0,row.text);setLiveMarks(readLiveAnnotations().map(m=>m.annotation));}}
             nearLiveCaptions={labs.nearLiveCaptions}
             isRecording={isRecording}
             isPaused={isPaused}

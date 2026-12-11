@@ -1,0 +1,149 @@
+"use client";
+import { useEffect, useState, useRef } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import {INDEX_CHANGED} from '@/lib/transcript-editor';
+import { Button } from "@/components/ui/button";
+export function MeetingIndexDetails({
+  meetingId,
+  indexed,
+}: {
+  meetingId: string;
+  indexed: boolean;
+}) {
+  const [open, setOpen] = useState(false),
+    [data, setData] = useState<any>(null),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  const activeMeeting = useRef(meetingId);
+  activeMeeting.current = meetingId;
+  useEffect(() => {
+    setOpen(false);
+    setBusy(false);
+    setData(null);
+    setError("");
+  }, [meetingId]);
+  useEffect(() => {
+    let gone = false;
+    if (open) {
+      setData(null);
+      setError("");
+      void invoke("get_meeting_index_details", { meetingId })
+        .then((d) => {
+          if (!gone) setData(d);
+        })
+        .catch((e) => {
+          if (!gone) setError(String(e));
+        });
+    }
+    return () => {
+      gone = true;
+    };
+  }, [open, meetingId]);
+  return (
+    <>
+      <button
+        className="text-xs underline decoration-dotted underline-offset-4 hover:text-af-accent"
+        onClick={() => setOpen(true)}
+      >
+        {indexed ? "Indexed for search" : "Not indexed"}
+      </button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-h-[85vh] overflow-auto">
+          <DialogHeader>
+            <DialogTitle>Meeting search index</DialogTitle>
+            <DialogDescription>
+              Stored vector coverage and content statistics for this meeting.
+            </DialogDescription>
+          </DialogHeader>
+          {data && (
+            <div className="space-y-3 text-sm">
+              <p>
+                Selected provider: {data.provider} ·{" "}
+                {data.activeModel || "None"}
+              </p>
+              <p>
+                Transcript: {data.transcriptSegments} segments ·{" "}
+                {data.transcriptCharacters.toLocaleString()} characters
+              </p>
+              {data.records.length === 0 && (
+                <p>No content has been vectorized.</p>
+              )}
+              {data.records.map((row: any, i: number) => (
+                <article
+                  key={i}
+                  className="rounded border border-af-border p-3"
+                >
+                  <strong>{row.source}</strong>
+                  <p className="break-all text-xs">
+                    {row.model}
+                    {row.model === data.activeModel ? " · Active model" : ""}
+                  </p>
+                  <p>
+                    {row.chunks} chunks · {row.dimensions} dimensions ·{" "}
+                    {row.characters.toLocaleString()} characters ·{" "}
+                    {(row.bytes / 1024).toFixed(1)} KiB vectors
+                  </p>
+                  <p className="text-xs text-af-text-3">
+                    Indexed: {row.indexedAt}
+                  </p>
+                </article>
+              ))}
+              <details>
+                <summary>Indexed excerpts (up to 20)</summary>
+                {data.samples?.map((s: any, i: number) => (
+                  <p
+                    key={i}
+                    className="my-2 rounded border border-af-border p-2 text-xs"
+                  >
+                    <strong>
+                      {s.source} · chunk {s.index}
+                    </strong>
+                    <br />
+                    {s.text}
+                  </p>
+                ))}
+              </details>
+              <p className="text-xs text-af-text-3">
+                Only listed sources were vectorized. Recent edits may require
+                reindexing. Audio/images are not embedded.
+              </p>
+            </div>
+          )}
+          {error && (
+            <p role="alert" className="text-red-600">
+              {error}
+            </p>
+          )}
+          <Button
+            disabled={busy}
+            onClick={() =>
+              void (async () => {
+                setBusy(true);
+                setError("");
+                try {
+                  await invoke("index_meeting_embeddings", { meetingId });
+                  window.dispatchEvent(new CustomEvent(INDEX_CHANGED,{detail:{meetingId}}));
+                  const next=await invoke("get_meeting_index_details",{meetingId});
+                  if(activeMeeting.current===meetingId)setData(next);
+                } catch (e) {
+                  if(activeMeeting.current===meetingId)setError(String(e));
+                } finally {
+                  if(activeMeeting.current===meetingId)setBusy(false);
+                }
+              })()
+            }
+          >
+            {busy ? "Reindexing…" : "Reindex this meeting"}
+          </Button>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

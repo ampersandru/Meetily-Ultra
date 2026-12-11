@@ -281,6 +281,7 @@ pub async fn start_import<R: Runtime>(
         diarization_engine,
         num_speakers,
         false,
+        None,
     )
     .await
 }
@@ -294,6 +295,7 @@ pub async fn start_queued_import<R: Runtime>(
     diarize: Option<bool>,
     diarization_engine: Option<String>,
     num_speakers: Option<usize>,
+    recording_date:Option<DateTime<Utc>>,
 ) -> Result<ImportResult> {
     start_import_internal(
         app,
@@ -306,6 +308,7 @@ pub async fn start_queued_import<R: Runtime>(
         diarization_engine,
         num_speakers,
         true,
+        recording_date,
     )
     .await
 }
@@ -320,6 +323,7 @@ async fn start_import_internal<R: Runtime>(
     diarization_engine: Option<String>,
     num_speakers: Option<usize>,
     queued: bool,
+    recording_date:Option<DateTime<Utc>>,
 ) -> Result<ImportResult> {
     // Acquire guard - ensures flag is cleared even on panic/early return
     let _guard = ImportGuard::acquire().map_err(|e| anyhow!(e))?;
@@ -340,6 +344,7 @@ async fn start_import_internal<R: Runtime>(
         diarize,
         diarization_engine,
         num_speakers,
+        recording_date,
     )
     .await;
     drop(batch_lease);
@@ -394,6 +399,7 @@ async fn run_import<R: Runtime>(
     diarize: Option<bool>,
     diarization_engine: Option<String>,
     num_speakers: Option<usize>,
+    recording_date:Option<DateTime<Utc>>,
 ) -> Result<ImportResult> {
     let source = PathBuf::from(&source_path);
     let title_is_manual = is_import_title_manual(&title, &source);
@@ -790,7 +796,7 @@ async fn run_import<R: Runtime>(
     emit_progress(&app, "saving", 85, "Creating meeting...");
 
     // Create transcript segments
-    let recording_started_at = Utc::now();
+    let recording_started_at = recording_date.unwrap_or_else(Utc::now);
     let segments = create_transcript_segments_with_words(&all_transcripts, recording_started_at)?;
 
     // Save to database
@@ -981,7 +987,7 @@ fn is_import_title_manual(title: &str, source: &Path) -> bool {
     source
         .file_name()
         .and_then(|name| name.to_str())
-        .map(|filename| title.trim() != filename)
+        .map(|filename| title.trim()!=filename && Some(title.trim())!=source.file_stem().and_then(|s|s.to_str()))
         .unwrap_or(true)
 }
 
@@ -1314,6 +1320,7 @@ mod tests {
     fn imported_filename_is_automatic_until_edited() {
         let source = Path::new("recording.mp4");
         assert!(!is_import_title_manual("recording.mp4", source));
+        assert!(!is_import_title_manual("recording", source));
         assert!(is_import_title_manual("Customer Interview", source));
     }
 
