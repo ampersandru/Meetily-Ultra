@@ -133,7 +133,8 @@ export default function PageContent({
   const [exportOpen, setExportOpen] = useState(false);
   const [editorOpen,setEditorOpen]=useState(false);
   const [annotations,setAnnotations]=useState<Annotation[]>([]);
-  const refreshAnnotations=useCallback(async()=>{const rows=await invoke<Annotation[]>('get_transcript_annotations',{meetingId:meeting.id});setAnnotations(rows)},[meeting.id]);
+  const editorMeetingRef=useRef(meeting.id);editorMeetingRef.current=meeting.id;
+  const refreshAnnotations=useCallback(async()=>{const rows=await invoke<Annotation[]>('get_transcript_annotations',{meetingId:meeting.id});if(editorMeetingRef.current===meeting.id)setAnnotations(rows)},[meeting.id]);
   useEffect(()=>{let gone=false;setAnnotations([]);void invoke<Annotation[]>('get_transcript_annotations',{meetingId:meeting.id}).then(rows=>{if(!gone)setAnnotations(rows)}).catch(()=>{});return()=>{gone=true}},[meeting.id]);
   const [postCallDoneFor, setPostCallDoneFor] = useState<string | null>(null);
   const [documentWidth, setDocumentWidth] = useState(520);
@@ -699,7 +700,7 @@ export default function PageContent({
           </div>
 
           <div className="min-h-0 flex-1">
-            {editorOpen ? <TranscriptEditor key={meeting.id} meetingId={meeting.id} onClose={()=>setEditorOpen(false)} onChanged={async()=>{await refreshAnnotations();await onRefetchTranscripts?.();setTranslations([]);setCurrentTranslationLang(null);await onMeetingUpdated?.();}} onSeek={audio.status==='ready'?(t)=>audio.seek(t,true):undefined}/> : <VirtualizedTranscriptView
+            {editorOpen ? <TranscriptEditor key={meeting.id} meetingId={meeting.id} onClose={()=>setEditorOpen(false)} onChanged={async(textChanged)=>{await refreshAnnotations();if(editorMeetingRef.current!==meeting.id||!textChanged)return;await onRefetchTranscripts?.();if(editorMeetingRef.current!==meeting.id)return;setTranslations([]);setCurrentTranslationLang(null);await onMeetingUpdated?.();}} onSeek={audio.status==='ready'?(t)=>audio.seek(t,true):undefined}/> : <VirtualizedTranscriptView
               segments={transcriptSegments}
               annotations={annotations}
               meetingImages={meetingImages}

@@ -24,7 +24,7 @@ export function TranscriptEditor({
   onClose,
 }: {
   meetingId: string;
-  onChanged: () => Promise<void>;
+  onChanged: (textChanged: boolean) => Promise<void>;
   onSeek?: (time: number) => void;
   onClose: () => void;
 }) {
@@ -82,7 +82,10 @@ export function TranscriptEditor({
       setEditing(null);
       setAdding(false);
       setNewText("");
-      await onChanged();
+      const textChanged =
+        JSON.stringify(next.lines.map((l) => [l.id, l.transcript])) !==
+        JSON.stringify(doc.lines.map((l) => [l.id, l.transcript]));
+      await onChanged(textChanged);
     } catch (e) {
       if (g === generation.current) setError(String(e));
     } finally {

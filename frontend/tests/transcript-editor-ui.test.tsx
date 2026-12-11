@@ -28,6 +28,13 @@ const doc = {
 mock.module("@tauri-apps/api/core", () => ({
   invoke: async (name: string, args: any) => {
     calls.push([name, args]);
+    if (name === "edit_transcript" && args.edit.kind === "edit")
+      return {
+        ...doc,
+        lines: doc.lines.map((l) =>
+          l.id === args.edit.id ? { ...l, transcript: args.edit.text } : l,
+        ),
+      };
     return doc;
   },
 }));
@@ -118,11 +125,9 @@ test("highlight uses selected canonical text and a stable transcript row", async
       .props.onClick(),
   );
   await act(async () =>
-    root.root
-      .findByType("textarea")
-      .props.onSelect({
-        currentTarget: { selectionStart: 0, selectionEnd: 5 },
-      }),
+    root.root.findByType("textarea").props.onSelect({
+      currentTarget: { selectionStart: 0, selectionEnd: 5 },
+    }),
   );
   await act(async () =>
     root.root
@@ -136,4 +141,26 @@ test("highlight uses selected canonical text and a stable transcript row", async
     quote: "Hello",
     color: "yellow",
   });
+});
+
+test("annotation-only saves do not invalidate translated views", async () => {
+  let changed: boolean | undefined;
+  await act(async () => {
+    root = create(
+      <TranscriptEditor
+        meetingId="m"
+        onChanged={async (value) => {
+          changed = value;
+        }}
+        onClose={() => {}}
+      />,
+    );
+  });
+  await act(async () =>
+    root.root
+      .findAllByType("button")
+      .find((b) => b.props.children === "Bookmark")!
+      .props.onClick(),
+  );
+  expect(changed).toBe(false);
 });
