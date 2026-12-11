@@ -1224,10 +1224,20 @@ pub async fn diarize_meeting<R: tauri::Runtime>(
 
         let (wav, is_temp) = ensure_wav(&source)?;
         let out = diarize_file_with_engine(&wav, &engine_for_blocking, num_speakers, threshold);
+        // Imports have a single mixed track. Match saved voices before deleting
+        // its decoded WAV, just as the separate-system-track path does above.
+        let names = match &out {
+            Ok(result) => voice_profiles::match_offline_speakers(&wav, &result.segments)
+                .unwrap_or_else(|error| {
+                    log::warn!("Named voice matching unavailable for imported audio: {error}");
+                    std::collections::HashMap::new()
+                }),
+            Err(_) => std::collections::HashMap::new(),
+        };
         if is_temp {
             let _ = std::fs::remove_file(&wav);
         }
-        out.map(|result| (result, false, std::collections::HashMap::new()))
+        out.map(|result| (result, false, names))
     })
     .await
     .map_err(|e| format!("Diarization task failed: {}", e))?

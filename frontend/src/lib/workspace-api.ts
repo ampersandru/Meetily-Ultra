@@ -313,13 +313,15 @@ export const translateMeetingTranscript = (meetingId: string, targetLanguage: st
 export interface WatchFolderConfig {
   enabled: boolean;
   folders: string[];
+  autoTranscribe?: boolean;
+  options?: { provider?: string | null; model?: string | null; diarize?: boolean; diarizationEngine?: string | null; summary?: boolean; reindex?: boolean; useFileDate?: boolean };
 }
 
 export const getWatchFolders = () =>
   invoke<WatchFolderConfig>('api_get_watch_folders');
 
-export const setWatchFolders = (enabled: boolean, folders: string[]) =>
-  invoke<WatchFolderConfig>('api_set_watch_folders', { enabled, folders });
+export const setWatchFolders = (enabled: boolean, folders: string[], autoTranscribe?: boolean, options?: WatchFolderConfig["options"]) =>
+  invoke<WatchFolderConfig>('api_set_watch_folders', { enabled, folders, autoTranscribe, options });
 
 export const addWatchFolder = (folder: string) =>
   invoke<WatchFolderConfig>('api_add_watch_folder', { folder });

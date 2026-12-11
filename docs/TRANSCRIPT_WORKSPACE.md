@@ -103,3 +103,31 @@ public 11-second JFK sample and intentionally edited supplied text: text was ret
 and 22 word timings stayed inside the audio bounds. This tests helper alignment,
 not natural-meeting accuracy or the complete interactive UI. No private audio,
 databases, weights or diagnostic artifacts belong in the repository.
+
+## Unified import and watched processing follow-up
+Single and multiple file/folder selections now share the staged import form and
+its installed-model, language, speaker, summary/title/action, indexing and file-date
+options. The start action is disabled until an installed model is selected. Long
+paths are displayed as truncated filenames with full-path tooltips; grid children
+and selectors have bounded widths so they do not expand the dialog horizontally.
+Both live and saved Bookmarks panels filter bookmarks/highlights independently,
+with both enabled initially. Filtering never removes saved marks.
+
+Watch-folder JSON now persists autoTranscribe and the same queue Options. Older
+configs retain automatic transcription and speaker detection; summary/index/date
+remain opt-in. The scanner waits for stable files, submits to the durable serial
+queue, and records a path as processed only after successful admission. Pausing
+auto-transcription does not mark files processed. These options apply to new jobs;
+already queued jobs keep their snapshot. Failed jobs are retried from the queue.
+
+Queued imports checkpoint their meeting before selected-engine diarization, then
+summary/index processing. Diarization failures or zero assignments fail the job
+with the saved meeting retained; retry does not repeat ASR. Single-track imported
+audio now attempts saved voice-profile matching before decoded audio is removed,
+using the existing matching thresholds and enabled settings. A low-confidence or
+unavailable match keeps anonymous labels. No speaker number establishes identity.
+
+A read-only inspection of the latest three local queued imports found speaker
+labels on 94/94, 116/116 and 114/115 canonical rows. This confirms labels persisted,
+not speaker accuracy or successful named-voice recognition. No private transcript,
+database, audio or diagnostic artifacts are included in source control.

@@ -7,10 +7,14 @@ export function BatchFileImport({
   options,
   onQueued,
   preselectedPaths = [],
+  disabled = false,
+  children,
 }: {
   options: Record<string, unknown>;
   onQueued: () => void;
   preselectedPaths?: string[];
+  disabled?: boolean;
+  children?: React.ReactNode;
 }) {
   const [files, setFiles] = useState<string[]>([]),
     [busy, setBusy] = useState(false),
@@ -49,8 +53,8 @@ export function BatchFileImport({
     };
   }, [preselectedPaths]);
   return (
-    <section className="space-y-3 rounded-lg border border-af-border p-3">
-      <strong className="text-sm">Batch file import</strong>
+    <section className="min-w-0 max-w-full space-y-3 rounded-lg border border-af-border p-3">
+      <strong className="text-sm">Import files</strong>
       <p className="text-xs text-af-text-3">
         Keep adding files or folders, then press Import. Folders include nested
         audio/video files. An active queue accepts additional files.
@@ -66,7 +70,7 @@ export function BatchFileImport({
             )
           }
         >
-          Select multiple files
+          Select files
         </Button>
         <Button
           size="sm"
@@ -89,11 +93,8 @@ export function BatchFileImport({
           Clear selection
         </Button>
       </div>
+      {children}
       <div className="space-y-2 text-xs">
-        <p>
-          Uses the transcription model, language and speaker detection options
-          below.
-        </p>
         <label className="block">
           <input
             type="checkbox"
@@ -122,11 +123,11 @@ export function BatchFileImport({
       {files.length > 0 && (
         <details open>
           <summary className="text-xs">Selected files ({files.length})</summary>
-          <ul className="max-h-32 overflow-auto text-xs">
+          <ul className="max-h-32 min-w-0 max-w-full overflow-y-auto overflow-x-hidden text-xs">
             {files.map((p) => (
-              <li key={p} className="flex gap-2">
+              <li key={p} className="flex min-w-0 max-w-full gap-2">
                 <span className="min-w-0 flex-1 truncate" title={p}>
-                  {p}
+                  {p.split(/[\\/]/).pop()}
                 </span>
                 <button
                   aria-label={`Remove ${p}`}
@@ -141,7 +142,7 @@ export function BatchFileImport({
       )}
       <Button
         size="sm"
-        disabled={busy || !files.length}
+        disabled={disabled || busy || !files.length}
         onClick={() =>
           void run(async () => {
             await invoke("start_import_queue", {

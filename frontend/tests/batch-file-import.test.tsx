@@ -43,9 +43,9 @@ test("selections accumulate across folders; queue starts only on Import with cho
     root.root
       .findAllByType("button")
       .find((b: any) => b.props.children === label)!;
-  await act(async () => button("Select multiple files").props.onClick());
+  await act(async () => button("Select files").props.onClick());
   selection = ["second.wav"];
-  await act(async () => button("Select multiple files").props.onClick());
+  await act(async () => button("Select files").props.onClick());
   await act(async () => button("Select folder").props.onClick());
   expect(calls.some(([name]) => name === "start_import_queue")).toBe(false);
   expect(closed).toBe(false);

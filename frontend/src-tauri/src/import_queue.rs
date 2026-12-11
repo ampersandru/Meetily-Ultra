@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use tauri_plugin_dialog::DialogExt;
-#[derive(Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Options {
     pub language: Option<String>,
@@ -285,8 +285,8 @@ pub async fn start_import_queue<R: Runtime>(
                         options.language,
                         options.model,
                         options.provider,
-                        Some(options.diarize),
-                        options.diarization_engine,
+                        Some(false),
+                        options.diarization_engine.clone(),
                         options.num_speakers,
                         date,
                     )
@@ -300,6 +300,17 @@ pub async fn start_import_queue<R: Runtime>(
                         .map_err(|e| e.to_string())?;
                     imported.meeting_id
                 };
+                // Checkpoint ASR before speaker inference. A failed selected engine is
+                // retryable on this meeting, never a silent success or duplicate import.
+                if options.diarize {
+                    let result = crate::diarization::diarize_meeting(
+                        app.clone(), app.state::<AppState>(), meeting.clone(), None,
+                        options.num_speakers, None, options.diarization_engine.clone(),
+                    ).await.map_err(|e| format!("Transcription saved; speaker detection failed: {e}"))?;
+                    if result.labeled == 0 {
+                        return Err("Transcription saved; speaker detection assigned no transcript rows. Check the audio and selected speaker model, then retry.".into());
+                    }
+                }
                 if options.summary || options.reindex {
                     let _ = app.emit(
                         "queue-import-progress",

@@ -835,22 +835,8 @@ async fn run_import<R: Runtime>(
 
     // Optional post-import speaker diarization
     let should_diarize = diarize.unwrap_or(true);
-    let engine_to_use = match diarization_engine.as_deref() {
-        Some("nemotron") if crate::diarization::nemotron_models_available() => "nemotron".to_string(),
-        Some("pyannote") if crate::diarization::pyannote_models_available() => "pyannote".to_string(),
-        _ => {
-            let active = crate::diarization::get_active_engine();
-            if crate::diarization::models_available_for_engine(&active) {
-                active
-            } else if crate::diarization::pyannote_models_available() {
-                "pyannote".to_string()
-            } else if crate::diarization::nemotron_models_available() {
-                "nemotron".to_string()
-            } else {
-                active
-            }
-        }
-    };
+    // Respect the selected engine even when unavailable; do not substitute one.
+    let engine_to_use = diarization_engine.unwrap_or_else(crate::diarization::get_active_engine);
 
     if should_diarize && crate::diarization::models_available_for_engine(&engine_to_use) {
         let display_engine = if engine_to_use.eq_ignore_ascii_case("nemotron") {

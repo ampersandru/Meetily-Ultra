@@ -26,6 +26,11 @@ export function MeetingBookmarks({ meetingId }: { meetingId: string }) {
       setError(String(e));
     }
   }, [meetingId]);
+  const [showBookmarks, setShowBookmarks] = useState(true);
+  const [showHighlights, setShowHighlights] = useState(true);
+  const visible = marks.filter(({ kind }) =>
+    kind === "bookmark" ? showBookmarks : showHighlights,
+  );
   useEffect(() => {
     let active = true;
     void loadDocument(meetingId)
@@ -50,6 +55,28 @@ export function MeetingBookmarks({ meetingId }: { meetingId: string }) {
   return (
     <section className="h-full space-y-3 overflow-auto p-4 text-sm">
       <h2 className="font-medium">Bookmarks & highlights</h2>
+      <div className="flex flex-wrap gap-4 text-xs">
+        <label>
+          <input
+            type="checkbox"
+            checked={showBookmarks}
+            onChange={(e) => setShowBookmarks(e.target.checked)}
+          />{" "}
+          Bookmarks
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={showHighlights}
+            onChange={(e) => setShowHighlights(e.target.checked)}
+          />{" "}
+          Highlights
+        </label>
+      </div>
+      {marks.length > 0 && visible.length === 0 && (
+        <p className="text-af-text-3">No annotations match these filters.</p>
+      )}
+
       {error && (
         <p role="alert" className="text-red-600">
           {error}
@@ -60,7 +87,7 @@ export function MeetingBookmarks({ meetingId }: { meetingId: string }) {
           Bookmark a segment or select transcript text to highlight it.
         </p>
       )}
-      {marks.map((mark) => {
+      {visible.map((mark) => {
         const line = lines.find((l) => l.id === mark.transcriptId);
         return (
           <article
