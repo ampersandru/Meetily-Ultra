@@ -43,7 +43,9 @@ The **Build verified Ultra Windows CUDA installer** workflow runs on GitHub
 windows-2022, not the developer PC. It installs only compiler/runtime/header
 components from the pinned NVIDIA CUDA 13.0.2 redistributable manifest. Archive
 SHA256 values are locked in frontend/scripts/cuda-windows-13.0.2.json. No display
-driver is installed.
+driver is installed. The pinned NVML development component supplies `nvml.h`,
+which ggml requires even on a runner without a GPU. Both SDK validation and the
+compile smoke check require this header before model-helper compilation.
 
 Only Cargo source downloads are cached. A fresh short native target and separate
 Cohere CMake directory prevent CPU/SM120 artifacts from being reused as general

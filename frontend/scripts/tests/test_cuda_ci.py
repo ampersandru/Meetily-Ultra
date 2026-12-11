@@ -23,7 +23,9 @@ class CudaCiTests(unittest.TestCase):
     def test_locked_windows_components_cover_split_cuda13_toolchain(self):
         lock = json.loads(bootstrap.LOCK.read_text())
         self.assertEqual(lock['version'], '13.0.2')
-        self.assertEqual(set(lock['components']), {'cuda_nvcc','cuda_crt','cuda_cccl','cuda_cudart','cuda_cuobjdump','libcublas','libnvvm','libnvptxcompiler'})
+        self.assertIn('include/nvml.h', bootstrap.REQUIRED)
+        self.assertIn('#include <nvml.h>', (SCRIPTS/'cuda-toolchain-smoke.cu').read_text())
+        self.assertEqual(set(lock['components']), {'cuda_nvcc','cuda_crt','cuda_cccl','cuda_cudart','cuda_cuobjdump','libcublas','libnvvm','libnvptxcompiler','cuda_nvml_dev'})
         for item in lock['components'].values():
             self.assertRegex(item['sha256'], r'^[0-9a-f]{64}$')
             self.assertIn('/windows-x86_64/', item['relative_path'])

@@ -18,7 +18,7 @@ BASE = 'https://developer.download.nvidia.com/compute/cuda/redist/'
 LOCK = Path(__file__).with_name('cuda-windows-13.0.2.json')
 REQUIRED = ['bin/nvcc.exe', 'bin/cuobjdump.exe', 'bin/ptxas.exe',
             'nvvm/bin/cicc.exe', 'nvvm/libdevice/libdevice.10.bc',
-            'include/cuda_runtime.h', 'include/cublas_v2.h',
+            'include/cuda_runtime.h', 'include/cublas_v2.h', 'include/nvml.h',
             'include/crt/host_config.h', 'include/cccl/cuda/std/version',
             'lib/x64/cuda.lib', 'lib/x64/cudart_static.lib',
             'lib/x64/cublas.lib', 'bin/x64/cudart64_13.dll',
