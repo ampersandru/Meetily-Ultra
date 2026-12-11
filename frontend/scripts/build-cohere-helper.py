@@ -11,7 +11,10 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--cuda', action='store_true')
 parser.add_argument('--target', default='')
 parser.add_argument('--source', help='Optional local checkout of the pinned transcribe.cpp revision')
+parser.add_argument('--skip-version-check', action='store_true', help='GPU-less GitHub CUDA build only; inspect the binary statically instead')
 args = parser.parse_args()
+if args.skip_version_check and not (args.cuda and sys.platform == 'win32' and os.environ.get('GITHUB_ACTIONS') == 'true'):
+    raise SystemExit('Skipping helper execution is restricted to hosted Windows CUDA builds')
 repo = pathlib.Path(__file__).resolve().parents[2]
 variant = 'cuda' if args.cuda else 'cpu-metal'
 # An isolated checkout can share Cargo's target cache without sharing CMake's
@@ -62,5 +65,8 @@ shutil.copy2(repo / 'frontend/cohere-helper/NOTICE.md', output / 'NOTICE.md')
 source = pathlib.Path(args.source).resolve() if args.source else build / '_deps/transcribe-src'
 for name in ['LICENSE', 'THIRD-PARTY-LICENSES.md']:
     shutil.copy2(source / name, output / name)
-subprocess.run([str(output / binary), '--version'], check=True)
+if not args.skip_version_check:
+    subprocess.run([str(output / binary), '--version'], check=True)
+else:
+    print('Hosted CUDA build: helper execution requires a separate physical GPU qualification.')
 print(f'Cohere helper staged at {output}')

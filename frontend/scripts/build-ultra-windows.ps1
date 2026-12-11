@@ -1,6 +1,7 @@
-param([switch]$Cuda, [string]$LlvmDir, [string]$VsInstall)
+param([switch]$Cuda, [switch]$HostedNoGpu, [string]$LlvmDir, [string]$VsInstall)
 
 $ErrorActionPreference = 'Stop'
+if ($HostedNoGpu -and (-not $Cuda -or $env:GITHUB_ACTIONS -ne 'true')) { throw 'HostedNoGpu is restricted to GitHub CUDA builds' }
 $frontend = Split-Path $PSScriptRoot -Parent
 $repo = Split-Path $frontend -Parent
 $tauri = Join-Path $frontend 'src-tauri'
@@ -29,6 +30,8 @@ $env:PNPM_CONFIG_ENABLE_GLOBAL_VIRTUAL_STORE = 'false'
 $env:NEXT_TELEMETRY_DISABLED = '1'
 $env:ORT_LIB_LOCATION = Join-Path $tauri 'binaries/onnxruntime'
 $target = 'x86_64-pc-windows-msvc'
+$buildRoot = if ($env:CARGO_TARGET_DIR) { [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR) } else { Join-Path $repo 'target' }
+$profile = Join-Path $buildRoot "$target/release"
 $features = 'custom-protocol'
 $helperFeatures = @()
 $variant = 'cpu'
@@ -54,13 +57,29 @@ New-Item -ItemType Directory -Force (Join-Path $tauri 'runtime-deps'), (Join-Pat
 Set-Content (Join-Path $tauri 'installer-variants/README.txt') "Ultra $variant release; one explicitly selected backend is bundled."
 Push-Location $repo
 try {
+  if ($Cuda) {
+    # Fail fast on missing split CUDA-13 compiler/runtime/header components.
+    # This executable is inspected, never launched on GPU-less hosted runners.
+    $smoke = Join-Path $buildRoot 'cuda-toolchain-smoke.exe'
+    New-Item -ItemType Directory -Force $buildRoot | Out-Null
+    $gpuCode = @('75','80','86','89','120') | ForEach-Object { "--generate-code=arch=compute_$_,code=sm_$_" }
+    & "$env:CUDA_PATH/bin/nvcc.exe" frontend/scripts/cuda-toolchain-smoke.cu -std=c++17 @gpuCode -lcublas -lcuda -o $smoke
+    if ($LASTEXITCODE -ne 0) { throw 'CUDA compiler/linker smoke failed' }
+  }
   $cohereArgs = @('--target', $target)
   if ($Cuda) { $cohereArgs += '--cuda' }
+  if ($HostedNoGpu) { $cohereArgs += '--skip-version-check' }
   python frontend/scripts/build-cohere-helper.py @cohereArgs
   if ($LASTEXITCODE -ne 0) { throw 'Cohere helper build failed' }
-  cargo build --locked --release -p llama-helper --target $target @helperFeatures
+  $helperArtifact = $null
+  cargo build --locked --release -p llama-helper --target $target @helperFeatures --message-format=json-render-diagnostics | ForEach-Object {
+    $message = $_ | ConvertFrom-Json
+    if ($message.reason -eq 'compiler-artifact' -and $message.target.name -eq 'llama-helper' -and $message.executable) { $helperArtifact = $message.executable }
+    if ($message.reason -eq 'compiler-message' -and $message.message.rendered) { Write-Host $message.message.rendered }
+  }
   if ($LASTEXITCODE -ne 0) { throw 'llama-helper build failed' }
-  Copy-Item "target/$target/release/llama-helper.exe" "$tauri/binaries/llama-helper-$target.exe" -Force
+  if (-not $helperArtifact -or -not (Test-Path -LiteralPath $helperArtifact)) { throw 'Cargo did not report a built llama-helper executable' }
+  Copy-Item -LiteralPath $helperArtifact -Destination "$tauri/binaries/llama-helper-$target.exe" -Force
   Push-Location $frontend
   try {
     & node (Join-Path $frontend 'node_modules/@tauri-apps/cli/tauri.js') build --target $target --no-bundle -- --no-default-features --features $features
@@ -95,8 +114,18 @@ try {
     Write-Host 'Headless runner: excluding the physical default-output-device integration test.'
     $hardwareTestArgs = @('--','--skip','audio::playback_monitor::tests::test_get_output_device')
   }
-  cargo test --locked --release -p meetily --lib --target $target --no-default-features --features $features @hardwareTestArgs
+  if ($HostedNoGpu) {
+    # CUDA-linked programs can import nvcuda.dll, which does not exist on hosted
+    # runners. Compile the CUDA test binary, then execute the CPU regression suite.
+    cargo test --locked --release -p meetily --lib --target $target --no-default-features --features $features --no-run
+    if ($LASTEXITCODE -ne 0) { throw 'CUDA test compilation failed' }
+    cargo test --locked --release -p meetily --lib --target $target --no-default-features --features custom-protocol @hardwareTestArgs
+  } else {
+    cargo test --locked --release -p meetily --lib --target $target --no-default-features --features $features @hardwareTestArgs
+  }
   if ($LASTEXITCODE -ne 0) { throw 'Native regression tests failed' }
-  python frontend/scripts/verify-ultra-release.py windows $target $variant
+  $verifyArgs = @('windows', $target, $variant)
+  if ($HostedNoGpu) { $verifyArgs += '--skip-cuda-execution' }
+  python frontend/scripts/verify-ultra-release.py @verifyArgs
   if ($LASTEXITCODE -ne 0) { throw 'Installer verification failed' }
 } finally { Pop-Location }

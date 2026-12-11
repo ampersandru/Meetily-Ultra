@@ -62,6 +62,12 @@ pnpm install --frozen-lockfile
 
 Use Node.js 24, pnpm 11.9.0, Rust 1.97.1 or newer, and your platform's native compiler. Windows needs Visual Studio C++ Build Tools, CMake/Ninja and LLVM; macOS needs Xcode command-line tools and OpenSSL 3 headers. Build instructions and verification are in [docs/ULTRA_RELEASE.md](docs/ULTRA_RELEASE.md). The **Release Meetily Ultra** workflow builds, verifies and publishes Windows CPU and both macOS installers together; the verified multi-architecture CUDA installer is attached to the same release.
 
+The [Windows CUDA workflow](https://github.com/ampersandru/Meetily-Ultra/actions/workflows/ultra-cuda-windows.yml)
+builds on GitHub for SM75/80/86/89/120, checks all three engine binaries, and can
+attach the verified installer to an existing matching release. It does not require
+your PC to compile the release. See [hosted CUDA build details](docs/ULTRA_RELEASE.md#hosted-windows-cuda-builds)
+for verification limits.
+
 The recording/transcription architecture and feature qualification notes are mapped in [docs/DEVELOPMENT_MAP.md](docs/DEVELOPMENT_MAP.md).
 
 ## Credits and license
@@ -69,3 +75,4 @@ The recording/transcription architecture and feature qualification notes are map
 Ultra is maintained by [ampersandru](https://github.com/ampersandru). It is based on [Meetily — ActuallyFree by Tyler Buza](https://github.com/TylerBuza/Meetily-ActuallyFree) and [the original Meetily project by Zackriya Solutions](https://github.com/Zackriya-Solutions/meetily). Original copyright and license notices are retained. Ultra is an independent community fork, not an official upstream product.
 
 See [LICENSE.md](LICENSE.md) and the bundled third-party model/runtime notices. Model downloads remain hosted by their existing providers and retain their own licenses.
+

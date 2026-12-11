@@ -14,7 +14,7 @@ Installers are not Windows Authenticode signed or Apple Developer ID notarized. 
 
 Cold-run follow-ups: LLVM is fetched from its public release URL with bounded retries/timeouts and the existing SHA-256 pin. After Mac native tests complete, only intermediate outputs inside the selected target/release directories are removed before APFS clone staging and DMG creation; source, app bundles and executables are preserved. This addresses hosted Intel runner disk exhaustion.
 
-The separate NVIDIA build uses `build-ultra-windows.ps1 -Cuda`, CUDA 13.3, and SASS targets 75/80/86/89/120. Both Whisper and llama-helper compile with CUDA. Verification additionally compares all three shipped CUDA runtime DLLs before producing the distinct `windows-x64-cuda-setup.exe` asset. CPU and CUDA installers share Ultra identity/data; neither uses the upstream updater. The hosted workflow publishes the three baseline installers; the separately verified CUDA installer and its checksum are attached to the same release after its native build completes.
+The separate NVIDIA build uses `build-ultra-windows.ps1 -Cuda`, CUDA 13.x, and SASS targets 75/80/86/89/120. Both Whisper and llama-helper compile with CUDA. Verification additionally compares all three shipped CUDA runtime DLLs before producing the distinct `windows-x64-cuda-setup.exe` asset. CPU and CUDA installers share Ultra identity/data; neither uses the upstream updater. The hosted workflow publishes the three baseline installers; the separately verified CUDA installer and its checksum are attached to the same release after its native build completes.
 
 Windows packaging uses the current Microsoft v18 redistributable and checks both its Authenticode publisher and its version against `VCToolsVersion`. The extracted installer payload is checked again for that runtime floor. This includes CUDA builds made with Visual Studio 2026; using an older v17 redistributable is insufficient for those compiler versions.
 
@@ -36,3 +36,37 @@ Attach the source-matched, verified multi-architecture CUDA installer and rebuil
 SHA256SUMS.txt to cover all four assets before explicitly publishing the draft.
 CUDA release helpers must contain SM75/80/86/89/120; an SM120-only local test
 installer must not be published as the general NVIDIA release.
+
+## Hosted Windows CUDA builds
+
+The **Build verified Ultra Windows CUDA installer** workflow runs on GitHub
+windows-2022, not the developer PC. It installs only compiler/runtime/header
+components from the pinned NVIDIA CUDA 13.0.2 redistributable manifest. Archive
+SHA256 values are locked in frontend/scripts/cuda-windows-13.0.2.json. No display
+driver is installed.
+
+Only Cargo source downloads are cached. A fresh short native target and separate
+Cohere CMake directory prevent CPU/SM120 artifacts from being reused as general
+CUDA outputs. The builder honors CARGO_TARGET_DIR and stages Cargo's reported
+helper executable. A compile/link smoke catches missing split CUDA-13 components
+before the long build. The release verifier uses cuobjdump to require
+SM75/80/86/89/120 in the application/Whisper binary, Cohere helper and AI/embedding
+helper, in addition to archive/runtime/hash checks.
+
+Hosted runners have no NVIDIA GPU/driver. -HostedNoGpu is explicitly gated to
+GitHub Windows CUDA builds: it compiles CUDA tests, runs the CPU regression suite
+(excluding the physical output-device test), and performs static CUDA payload
+checks. CUDA-linked sidecar execution and physical/model-dependent GPU inference
+do not run there. Local -Cuda retains executable smoke tests. Embedded architecture
+coverage is not inference-accuracy or per-device qualification.
+
+Dispatch with optional release_tag=v0.4.0 to attach the verified generic CUDA
+installer to that existing release. Application inputs must match the tag;
+packaging scripts/tests may differ. The attachment job validates baseline asset
+digests, adds the CUDA digest to SHA256SUMS.txt, and updates the pending-CUDA release
+note. An SM120-only artifact cannot pass the publication gate. With an empty
+release_tag, the workflow produces an Actions artifact only.
+
+Targeted offline tests cover split SDK component coverage, verified extraction/hash
+rejection, SM120-only rejection, all-target parsing and publication checksum/
+architecture guards. No model/audio fixture is used by those tests.

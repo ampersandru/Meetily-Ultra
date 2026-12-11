@@ -5,8 +5,11 @@ CONFIG = json.loads((ROOT/'frontend/src-tauri/tauri.conf.json').read_text())
 VERSION = CONFIG['version']
 PLATFORM, TARGET = sys.argv[1:3]
 VARIANT = sys.argv[3] if len(sys.argv)>3 else 'cpu'
-PROFILE = ROOT/'target'/TARGET/'release'
+PROFILE = pathlib.Path(os.environ.get('CARGO_TARGET_DIR', ROOT/'target'))/TARGET/'release'
 DIST = ROOT/'dist-ultra'; DIST.mkdir(exist_ok=True)
+SKIP_CUDA_EXECUTION = '--skip-cuda-execution' in sys.argv[4:]
+if SKIP_CUDA_EXECUTION and not (PLATFORM == 'windows' and VARIANT == 'cuda' and os.environ.get('GITHUB_ACTIONS') == 'true'):
+    raise RuntimeError('Execution skip is restricted to hosted Windows CUDA verification')
 def run(*args, **kwargs): return subprocess.check_output(args, **kwargs)
 def require(condition, message):
     if not condition: raise RuntimeError(message)
@@ -15,11 +18,22 @@ def smoke(sidecars):
     require(b'ffmpeg version' in run(str(sidecars/('ffmpeg'+suffix)),'-version'), 'FFmpeg smoke failed')
     # Reject cached pre-EmbeddingGemma-2 native libraries, even when ping works.
     require(b'gemma-embedding2' in (sidecars/('llama-helper'+suffix)).read_bytes(), 'Stale llama-helper: gemma-embedding2 architecture is missing')
+    if SKIP_CUDA_EXECUTION:
+        print('GPU-less hosted verification: CUDA sidecar execution not performed.')
+        return
     result = run(str(sidecars/('llama-helper'+suffix)),input=b'{"type":"ping"}\n{"type":"shutdown"}\n').decode()
     messages = [json.loads(line) for line in result.splitlines() if line.startswith('{')]
     require(any(x.get('type')=='pong' for x in messages), 'llama-helper did not respond')
 if PLATFORM == 'windows':
-    installer = next((PROFILE/'bundle/nsis').glob('*.exe'))
+    installers = list((PROFILE/'bundle/nsis').glob(f'*_{VERSION}_x64-setup.exe'))
+    require(len(installers) == 1, 'Expected exactly one installer for this version')
+    installer = installers[0]
+    if VARIANT == 'cuda':
+        from importlib.util import spec_from_file_location, module_from_spec
+        spec = spec_from_file_location('cuda_architectures', ROOT/'frontend/scripts/verify-cuda-architectures.py')
+        arch = module_from_spec(spec); spec.loader.exec_module(arch)
+        tool = pathlib.Path(os.environ['CUDA_PATH'])/'bin/cuobjdump.exe'
+        arch.verify(ROOT, PROFILE, tool, DIST/'cuda-architectures.json')
     seven = shutil.which('7z') or 'C:/Program Files/7-Zip/7z.exe'
     require(pathlib.Path(seven).is_file(), '7-Zip is required for installer verification')
     run(seven,'t',str(installer))
@@ -49,7 +63,10 @@ if PLATFORM == 'windows':
         smoke(stage)
         helper=stage/'cohere-helper/cohere-helper.exe'
         require(helper.read_bytes()==(ROOT/'frontend/src-tauri/cohere-helper/cohere-helper.exe').read_bytes(), 'Wrong Cohere helper')
-        require(b'protocol 1' in run(str(helper),'--version'), 'Cohere helper smoke failed')
+        if SKIP_CUDA_EXECUTION:
+            require(b'protocol 1' in helper.read_bytes(), 'Missing Cohere helper protocol identity')
+        else:
+            require(b'protocol 1' in run(str(helper),'--version'), 'Cohere helper smoke failed')
     suffix='-cuda' if VARIANT=='cuda' else ''
     output=DIST/f'Meetily-Ultra_{VERSION}_windows-x64{suffix}-setup.exe'
     shutil.copy2(installer,output)

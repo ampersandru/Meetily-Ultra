@@ -98,3 +98,4 @@ dist-labs-cuda-test/
 dist-ultra/
 
 frontend/src-tauri/cohere-helper/
+__pycache__/

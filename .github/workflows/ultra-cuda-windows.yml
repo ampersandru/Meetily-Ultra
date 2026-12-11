@@ -1,0 +1,105 @@
+name: Build verified Ultra Windows CUDA installer
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional existing release to attach the verified installer to (application sources must match)'
+        type: string
+        default: ''
+permissions:
+  contents: read
+concurrency:
+  group: ultra-windows-cuda
+  cancel-in-progress: false
+jobs:
+  cuda:
+    runs-on: windows-2022
+    timeout-minutes: 360
+    env:
+      CARGO_HOME: 'C:\mc'
+      # Never restore compiled CPU/SM120 artifacts into this general CUDA build.
+      CARGO_TARGET_DIR: 'C:\t-cuda-1302-all-v1'
+      COHERE_BUILD_DIR: 'C:\cohere-cuda-1302-all-v1'
+      CARGO_BUILD_JOBS: '2'
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+      COHERE_BUILD_JOBS: '4'
+      NEXT_TELEMETRY_DISABLED: '1'
+      PNPM_CONFIG_ENABLE_GLOBAL_VIRTUAL_STORE: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.9.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.97.1
+          targets: x86_64-pc-windows-msvc
+      - name: Cache downloaded Cargo sources only
+        uses: actions/cache@v4
+        with:
+          path: |
+            C:\mc\registry
+            C:\mc\git
+          key: cuda13-sources-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+      - name: Check source compatibility with requested release
+        if: inputs.release_tag != ''
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          $version = (Get-Content frontend/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($env:RELEASE_TAG -ne "v$version") { throw 'Release tag does not match application version' }
+          git rev-parse --verify "$env:RELEASE_TAG^{commit}"
+          if ($LASTEXITCODE -ne 0) { throw 'Release tag not found' }
+          $changed = git diff --name-only $env:RELEASE_TAG HEAD -- Cargo.toml Cargo.lock llama-helper vendor frontend
+          if ($LASTEXITCODE -ne 0) { throw 'Could not compare release sources' }
+          $application = $changed | Where-Object { $_ -notlike 'frontend/scripts/*' -and $_ -notlike 'frontend/tests/*' }
+          if ($application) { throw "Application inputs differ from release: $application" }
+      - name: Test CUDA bootstrap and architecture guards
+        run: python -m unittest discover -s frontend/scripts/tests -p test_cuda_ci.py -v
+      - name: Install pinned NVIDIA CUDA build components (no driver)
+        run: python frontend/scripts/bootstrap-cuda-windows.py --destination C:/cuda
+      - run: pnpm install --frozen-lockfile
+        working-directory: frontend
+      - name: Frontend regression tests
+        run: pnpm dlx bun@1.3.10 scripts/test-isolated.mjs
+        working-directory: frontend
+      - name: Build and verify all supported CUDA targets
+        shell: pwsh
+        run: ./frontend/scripts/build-ultra-windows.ps1 -Cuda -HostedNoGpu
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ultra-windows-cuda
+          path: dist-ultra/*
+          if-no-files-found: error
+          retention-days: 14
+  attach:
+    if: inputs.release_tag != ''
+    needs: cuda
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: ultra-windows-cuda
+          path: dist-ultra
+      - name: Attach CUDA installer and merge release checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          REPOSITORY: ${{ github.repository }}
+        run: python frontend/scripts/attach-cuda-release.py --repo "$REPOSITORY" --tag "$RELEASE_TAG" --folder dist-ultra
