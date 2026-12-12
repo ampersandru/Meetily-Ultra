@@ -76,3 +76,22 @@ architecture guards. No model/audio fixture is used by those tests.
 Release 0.4.1 is built from merged PR #4. Baseline publication is enabled after
 verification; the separately dispatched general CUDA workflow attaches its verified
 installer and updates checksums/notes. Local SM120-only installers are excluded.
+
+## Windows native test harness manifests
+
+`windows-native-tests.ps1` compiles library tests with Cargo --no-run and reads the
+exact executable path from Cargo JSON and stages a private copy. It embeds/verifies the Common Controls v6
+manifest with the Windows SDK mt.exe before running that test executable. Existing
+manifest entries are merged. Cargo cached executables and application/installer
+binaries are never modified. Only the verified owned test-staging directory is
+removed afterward.
+Hosted GPU-less builds prepare the CUDA harness without executing it, then run the
+CPU harness with the same manifest check and existing hardware-test exclusion.
+
+Tauri supplies the application manifest to the main executable, not the library
+unit-test executable. The older locally successful CUDA harness did not import
+TaskDialogIndirect; the PR5 queue-control harness does, exposing this latent gap.
+Both lacked a manifest. Windows then loaded default Common Controls v5 and failed
+before the Rust test runner started (0xC0000139). Retrying or changing GPU use cannot
+correct that missing activation metadata. Do not copy a system DLL into the bundle
+or skip native regressions to work around it.
