@@ -40,10 +40,10 @@ Get installers from [Meetily Ultra releases](https://github.com/ampersandru/Meet
 
 | Platform | File | Requirements |
 | --- | --- | --- |
-| Windows | `Meetily-Ultra_0.4.0_windows-x64-setup.exe` | Windows 10/11 x64; CPU transcription, bundled local AI/audio runtimes and Visual C++ installer. AVX2 is required for the built-in local AI helper. |
-| Windows, NVIDIA CUDA | `Meetily-Ultra_0.4.0_windows-x64-cuda-setup.exe` | NVIDIA RTX 20/30/40/50 series or Ampere SM80 GPU, with a current CUDA 13-compatible driver. |
-| macOS, Apple Silicon | `Meetily-Ultra_0.4.0_macos-arm64.dmg` | macOS 14.2 or newer; Apple Silicon. |
-| macOS, Intel | `Meetily-Ultra_0.4.0_macos-x64.dmg` | macOS 14.2 or newer; Intel processor. |
+| Windows | `Meetily-Ultra_0.4.1_windows-x64-setup.exe` | Windows 10/11 x64; CPU transcription, bundled local AI/audio runtimes and Visual C++ installer. AVX2 is required for the built-in local AI helper. |
+| Windows, NVIDIA CUDA | `Meetily-Ultra_0.4.1_windows-x64-cuda-setup.exe` | NVIDIA RTX 20/30/40/50 series or Ampere SM80 GPU, with a current CUDA 13-compatible driver. |
+| macOS, Apple Silicon | `Meetily-Ultra_0.4.1_macos-arm64.dmg` | macOS 14.2 or newer; Apple Silicon. |
+| macOS, Intel | `Meetily-Ultra_0.4.1_macos-x64.dmg` | macOS 14.2 or newer; Intel processor. |
 
 Windows builds are unsigned. macOS builds are ad-hoc signed, not Apple Developer ID notarized; macOS may require you to approve the app under **System Settings → Privacy & Security → Open Anyway** after attempting to open it. Mount the DMG and drag **Meetily Ultra** into Applications. Grant microphone and system-audio recording permissions when prompted. Each release includes SHA-256 checksums.
 

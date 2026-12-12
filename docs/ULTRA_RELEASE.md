@@ -1,6 +1,6 @@
 # Meetily Ultra releases
 
-Ultra's default branch is `codex/meetily-ultra`. PR38's original `codex/combined-audio-speakers-labs` branch remains unchanged. Ultra has bundle ID `com.ampersandru.meetily-ultra`, binary `meetily-ultra`, version 0.4.0, and separate macOS/fallback data directory `Meetily Ultra`. Portable Windows data stays beside Ultra's executable. Copyrights and model download origins are retained.
+Ultra's default branch is `codex/meetily-ultra`. PR38's original `codex/combined-audio-speakers-labs` branch remains unchanged. Ultra has bundle ID `com.ampersandru.meetily-ultra`, binary `meetily-ultra`, version 0.4.1, and separate macOS/fallback data directory `Meetily Ultra`. Portable Windows data stays beside Ultra's executable. Copyrights and model download origins are retained.
 
 The editable vector logo is `frontend/public/ultra-mark.svg`; regenerate desktop icons with `cd frontend && pnpm exec tauri icon public/ultra-mark.svg --output src-tauri/icons`. Sidebar, About, app/window, tray, toast and installer branding use Ultra assets. The old upstream updater is not registered or queried. About and the tray direct users to Ultra's release downloads.
 
@@ -72,3 +72,7 @@ release_tag, the workflow produces an Actions artifact only.
 Targeted offline tests cover split SDK component coverage, verified extraction/hash
 rejection, SM120-only rejection, all-target parsing and publication checksum/
 architecture guards. No model/audio fixture is used by those tests.
+
+Release 0.4.1 is built from merged PR #4. Baseline publication is enabled after
+verification; the separately dispatched general CUDA workflow attaches its verified
+installer and updates checksums/notes. Local SM120-only installers are excluded.
