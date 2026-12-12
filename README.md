@@ -16,7 +16,7 @@ These additions include the original PR38 work and Ultra’s local Cohere transc
 | Cohere Labs | Optional short/long context, two-window batches, independent word timing, reversible word/speaker display, and exact-text Whisper alignment. All experiments start off. |
 | Meeting search | Keyword, semantic and hybrid search with local or remote EmbeddingGemma 2. Filter meetings, action items, transcripts, summaries, notes, people, groups and images. Inspect meeting index statistics, reindex missing meetings or index automatically after processing. |
 | Image search | Optionally index screenshots with a local model/projector or a remote server verified for image embeddings. Results include vector-ranked thumbnails; Settings provides model/projector download, uninstall and runtime status. |
-| Meetings library | Remember search, group/contact filters, date ranges, sort and display limit. Quick ranges span Past Day to Any Time; calendars select both endpoints in either order. Six sort orders and Show 25/50/100/All sit beside the results count. Defaults: Past Month, Newest First, Show 25; Clear filters resets them. |
+| Meetings library | Remember search, group/contact filters, date ranges, sort and display limit. Quick ranges span Past Day to Any Time; calendars select both endpoints in either order. Six sort orders and Show 25/50/100/All sit beside the results count, with page controls above and below the meetings. Defaults: Past Month, Newest First, Show 25; Clear filters resets them. |
 | Video frame indexing (preview) | Optional EmbeddingGemma 2 frame vectors, adjustable sampling, near-duplicate skipping and CPU/GPU FFmpeg decoding. Video results seek to the matching frame time; video audio stays in transcript indexing. |
 | OCR (preview) | Optional downloadable local OCR models make text in screenshots and sampled frames searchable and available to Ask AI/MCP. |
 | Updates (preview) | About offers GitHub release notes/history, Release/Beta channels, startup checks and SHA-256-verified downloads, with installation gated on idle recording/processing. |
@@ -35,7 +35,7 @@ These additions include the original PR38 work and Ultra’s local Cohere transc
 | Translation | Post-call transcript translation, including English, with bilingual, translated-only and original-only views. |
 | More sources | YouTube transcription with synchronized video, audio/video imports, and experimental watched folders. |
 | Transcript controls | Clean Transcript and waveform scrubbing default on; optional display-line duration; left-aligned names and independent speaker dots. |
-| Meeting tools | Rich previews, notes and action items; collapsible import/batch progress above Settings with Clear completed controls. Audio-only MP4 imports hide the video player. Keep recordings or delete their folders when removing meetings. |
+| Meeting tools | Rich previews, notes and action items; collapsible import/batch progress above Settings and an expanded right-side activity panel with progress, pause/resume/cancel and Clear completed controls. Audio-only MP4 imports hide the video player. Keep recordings or delete their folders when removing meetings. |
 
 Some features remain under **Labs**. Voice matching and AI name suggestions are uncertain; review them before saving an identity. Speaker detection does not separate overlapping voices into independent audio tracks.
 

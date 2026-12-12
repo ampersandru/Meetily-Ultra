@@ -164,7 +164,7 @@ pub async fn cancel_import_queue(state: State<'_, AppState>) -> Result<(), Strin
     let _admission = ADMISSION.lock().await;
     owner().lock().unwrap().stop = true;
     if !is_running() {
-        sqlx::query("UPDATE file_import_queue SET status='cancelled' WHERE status='queued'")
+        sqlx::query("UPDATE file_import_queue SET status='cancelled' WHERE status IN ('queued','paused')")
             .execute(state.db_manager.pool())
             .await
             .map_err(|e| e.to_string())?;
@@ -215,7 +215,7 @@ pub async fn start_import_queue<R: Runtime>(
     if pending + paths.len() as i64 > 500 {
         return Err("The queue supports at most 500 pending files".into());
     }
-    sqlx::query("DELETE FROM file_import_queue WHERE status NOT IN ('queued','running') AND id NOT IN (SELECT id FROM file_import_queue WHERE status NOT IN ('queued','running') ORDER BY id DESC LIMIT 500)").execute(&mut *tx).await.map_err(|e|e.to_string())?;
+    sqlx::query("DELETE FROM file_import_queue WHERE status NOT IN ('queued','paused','running') AND id NOT IN (SELECT id FROM file_import_queue WHERE status NOT IN ('queued','paused','running') ORDER BY id DESC LIMIT 500)").execute(&mut *tx).await.map_err(|e|e.to_string())?;
     for path in paths {
         let title = std::path::Path::new(&path)
             .file_stem()
@@ -231,6 +231,7 @@ pub async fn start_import_queue<R: Runtime>(
             .map_err(|e| e.to_string())?;
     }
     tx.commit().await.map_err(|e| e.to_string())?;
+    if retry{let ids:Vec<i64>=sqlx::query_scalar("SELECT id FROM file_import_queue WHERE status='queued'").fetch_all(pool).await.map_err(|e|e.to_string())?;for id in ids{crate::activity::reset(&format!("import:{id}"));}}
     if is_running() {
         return Ok(());
     }
@@ -261,13 +262,14 @@ pub async fn start_import_queue<R: Runtime>(
                 match next {
                     Ok(Some(row)) => row,
                     _ => {
-                        drop(guard.take());
-                        break;
+                        let paused:i64=sqlx::query_scalar("SELECT COUNT(*) FROM file_import_queue WHERE status='paused'").fetch_one(pool).await.unwrap_or(0);
+                        if paused>0{tokio::time::sleep(std::time::Duration::from_millis(200)).await;continue;}
+                        drop(guard.take());break;
                     }
                 }
             };
             let (id, path, title, raw, previous) = next;
-            let result: Result<String, String> = async {
+            let result: Result<String, String> = crate::activity::track_id(format!("import:{id}"),format!("Import: {title}"),async {
                 let options: Options = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
                 sqlx::query("UPDATE file_import_queue SET status='running',error=NULL WHERE id=?")
                     .bind(id)
@@ -317,6 +319,7 @@ pub async fn start_import_queue<R: Runtime>(
                 crate::media_index::set_meeting_video(pool,&meeting,options.index_video_frames).await.map_err(|e|e.to_string())?;
                 // Checkpoint ASR before speaker inference. A failed selected engine is
                 // retryable on this meeting, never a silent success or duplicate import.
+                crate::activity::checkpoint().await.map_err(|e|e.to_string())?;
                 if options.diarize {
                     let result = crate::diarization::diarize_meeting(
                         app.clone(), app.state::<AppState>(), meeting.clone(), None,
@@ -330,6 +333,7 @@ pub async fn start_import_queue<R: Runtime>(
                     let visual=crate::media_index::load(pool).await.map_err(|e|e.to_string())?;
                     if !visual.video_enabled {return Err("Transcription saved; enable video frame indexing in Indexing settings, then retry indexing".into());}
                 }
+                crate::activity::checkpoint().await.map_err(|e|e.to_string())?;
                 if options.summary || options.reindex || options.index_video_frames {
                     let _ = app.emit(
                         "queue-import-progress",
@@ -348,11 +352,11 @@ pub async fn start_import_queue<R: Runtime>(
                     .await?;
                 }
                 Ok(meeting)
-            }
+            })
             .await;
             let (status, error) = match result {
                 Ok(_) => ("completed", None),
-                Err(e) => ("failed", Some(e)),
+                Err(e) => (if e.contains("Cancelled by user"){"cancelled"}else{"failed"}, Some(e)),
             };
             if sqlx::query("UPDATE file_import_queue SET status=?,error=? WHERE id=?")
                 .bind(status)

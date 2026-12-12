@@ -1,6 +1,5 @@
 'use client';
 
-import { VisualIndexSettings } from './VisualIndexSettings';
 import { ImageIndexSettings } from './ImageIndexSettings';
 import { useCallback, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -36,6 +35,8 @@ export function SearchSettings() {
     defaultSearchMode: 'hybrid',
     autoIndexAfterProcessing: false,
   });
+  const [indexing,setIndexing]=useState(false);
+  useEffect(()=>{let active=true;const poll=()=>void invoke<string[]>("get_indexing_meetings").then(ids=>{if(active)setIndexing(ids.length>0);}).catch(()=>{});poll();const timer=setInterval(poll,1000);return()=>{active=false;clearInterval(timer);};},[]);
   const [indexStats, setIndexStats] = useState<IndexStats | null>(null);
   const [saving, setSaving] = useState(false);
   const [reindexing, setReindexing] = useState(false);
@@ -105,7 +106,6 @@ export function SearchSettings() {
 
   return (
     <div className="space-y-5">
-      <VisualIndexSettings />
       {/* Enable/disable semantic search + default search mode */}
       <section className="rounded-2xl border border-af-border bg-af-panel-2/40 p-5 space-y-4">
         <div className="flex items-center justify-between gap-4">
@@ -230,7 +230,7 @@ export function SearchSettings() {
           <Button
             size="sm"
             variant="secondary"
-            disabled={reindexing || !hasProvider}
+            disabled={reindexing || indexing || !hasProvider}
             onClick={() => void handleRescanAndReindex(false)}
           >
             Reindex Missing Meetings
@@ -238,7 +238,7 @@ export function SearchSettings() {
           <Button
             size="sm"
             variant="secondary"
-            disabled={reindexing || !hasProvider}
+            disabled={reindexing || indexing || !hasProvider}
             onClick={() => void handleRescanAndReindex(true)}
           >
             {reindexing ? (

@@ -672,7 +672,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             media_index::get_visual_index_settings, media_index::save_visual_index_settings,
             media_index::download_ocr_models, media_index::visual_tool_status, media_index::uninstall_visual_tool,
-            media_index::get_video_frame_preview, activity::get_background_activity, activity::clear_background_activity,
+            media_index::get_video_frame_preview, activity::get_background_activity, activity::clear_background_activity, activity::control_background_activity, embeddings::indexer::get_indexing_meetings,
             ultra_updates::check_ultra_updates, ultra_updates::download_ultra_update, ultra_updates::install_ultra_update,
             start_recording,
             stop_recording,

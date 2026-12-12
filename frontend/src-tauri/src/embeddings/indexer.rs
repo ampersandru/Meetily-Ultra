@@ -190,13 +190,24 @@ fn bounded_pending_chunks(chunks: Vec<PendingChunk>) -> Vec<PendingChunk> {
     result
 }
 
-pub async fn index_meeting(
+type SharedIndex=tokio::sync::watch::Sender<Option<Result<usize,String>>>;
+static IN_FLIGHT:std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String,SharedIndex>>>=std::sync::OnceLock::new();
+fn in_flight()->&'static std::sync::Mutex<std::collections::HashMap<String,SharedIndex>>{IN_FLIGHT.get_or_init(Default::default)}
+#[tauri::command]pub fn get_indexing_meetings()->Vec<String>{in_flight().lock().unwrap().keys().cloned().collect()}
+struct IndexAdmission(String);
+impl Drop for IndexAdmission{fn drop(&mut self){if let Some(sender)=in_flight().lock().unwrap().remove(&self.0){if sender.borrow().is_none(){let _=sender.send(Some(Err("Indexing interrupted".into())));}}}}
+pub async fn index_meeting(pool:&SqlitePool,settings:&EmbeddingSettings,meeting_id:&str)->Result<usize>{
+ let (sender,mut receiver,owner)={let mut map=in_flight().lock().unwrap();if let Some(s)=map.get(meeting_id){(s.clone(),s.subscribe(),false)}else{if map.len()>=500{return Err(anyhow!("Index queue is full (500 meetings)"));}let(s,r)=tokio::sync::watch::channel(None);map.insert(meeting_id.into(),s.clone());(s,r,true)}};
+ if !owner{loop{crate::activity::checkpoint().await?;if let Some(result)=receiver.borrow().clone(){return result.map_err(|e|anyhow!(e));}let _=tokio::time::timeout(std::time::Duration::from_millis(200),receiver.changed()).await;}}
+ let _admission=IndexAdmission(meeting_id.into());let result=index_meeting_once(pool,settings,meeting_id).await;let _=sender.send(Some(result.as_ref().copied().map_err(ToString::to_string)));result
+}
+async fn index_meeting_once(
     pool: &SqlitePool,
     settings: &EmbeddingSettings,
     meeting_id: &str,
 ) -> Result<usize> {
     crate::activity::track(format!("Indexing: {meeting_id}"), async {
-    let _index_guard = INDEX_LOCK.lock().await;
+    let _index_guard=loop{crate::activity::checkpoint().await?;let guard=INDEX_LOCK.lock().await;if crate::activity::pause_requested(){drop(guard);continue;}crate::activity::checkpoint().await?;break guard;};
     let model_id = settings
         .active_model_id()
         .ok_or_else(|| anyhow!("Embeddings are not enabled or configured"))?;
@@ -310,7 +321,9 @@ pub async fn index_meeting(
     let mut detected_dims: usize = 0;
     let mut detected_ctx: u32 = 0;
 
-    for batch in pending.chunks(EMBED_BATCH_SIZE) {
+    for (batch_index,batch) in pending.chunks(EMBED_BATCH_SIZE).enumerate() {
+        crate::activity::report("Embedding transcript and notes",Some(100.0*(batch_index*EMBED_BATCH_SIZE) as f64/(pending.len().max(1) as f64)));
+        crate::activity::checkpoint().await?;
         let texts: Vec<String> = batch.iter().map(|c| c.content.clone()).collect();
         let out = embed_texts(settings, &texts, Some(&title), false).await?;
         if out.dimensions > 0 {
@@ -334,6 +347,7 @@ pub async fn index_meeting(
         return Err(anyhow!("Image and text embedding dimensions differ; previous index retained"));
     }
     if detected_dims>0 && visual.iter().any(|v|v.vector.len()!=detected_dims || v.vector.iter().any(|x|!x.is_finite())) {return Err(anyhow!("Visual/text embedding dimensions differ; previous index retained"));}
+    crate::activity::checkpoint().await?;
     // Persist atomically
     let mut tx = pool.begin().await?;
     sqlx::query("DELETE FROM embedding_chunks WHERE meeting_id = ?")
@@ -671,4 +685,13 @@ mod chunk_bounds_tests {
         assert!(out.last().unwrap().content.ends_with("END"));
         assert!(out.iter().all(|c| c.content.chars().count() <= 900));
     }
+}
+#[cfg(test)]mod single_flight_tests{
+ use super::*;
+ #[tokio::test]async fn duplicate_request_joins_the_existing_owner_without_reading_the_database(){
+  let id=Uuid::new_v4().to_string();let (sender,_receiver)=tokio::sync::watch::channel(None);in_flight().lock().unwrap().insert(id.clone(),sender.clone());
+  let pool=SqlitePool::connect("sqlite::memory:").await.unwrap();let meeting=id.clone();
+  let task=tokio::spawn(async move{index_meeting(&pool,&EmbeddingSettings::default(),&meeting).await});
+  tokio::time::sleep(std::time::Duration::from_millis(25)).await;sender.send(Some(Ok(42))).unwrap();assert_eq!(task.await.unwrap().unwrap(),42);in_flight().lock().unwrap().remove(&id);
+ }
 }

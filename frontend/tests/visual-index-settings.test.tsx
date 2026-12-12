@@ -28,6 +28,7 @@ mock.module("@tauri-apps/api/core", () => ({
     }
     if (name === "save_visual_index_settings") {
       settings = { ...args.settings };
+      if(settings.ocrEnabled)installed=true;
     }
     if (name === "uninstall_visual_tool") {
       installed = false;
@@ -58,7 +59,7 @@ test("video settings are independent from OCR; download gates activation and uni
       .find((n: any) => n.children.includes(text));
   expect(
     root.root.findByProps({ "aria-label": "Enable OCR" }).props.disabled,
-  ).toBe(true);
+  ).toBe(false);
   await act(async () =>
     root.root
       .findByProps({ "aria-label": "Index video frames" })
@@ -73,13 +74,13 @@ test("video settings are independent from OCR; download gates activation and uni
   );
   await act(async () => button("Save video/OCR settings").props.onClick());
   expect(settings.decodeDevice).toBe("cpu");
-  await act(async () => button("Download OCR models").props.onClick());
   await act(async () =>
     root.root
       .findByProps({ "aria-label": "Enable OCR" })
       .props.onCheckedChange(true),
   );
   expect(settings.ocrEnabled).toBe(true);
+  expect(button("Download OCR models")).toBeUndefined();
   await act(async () => button("Uninstall OCR models").props.onClick());
   expect(settings.ocrEnabled).toBe(false);
   expect(settings.videoEnabled).toBe(true);

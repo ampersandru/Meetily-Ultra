@@ -796,7 +796,7 @@ pub async fn whisper_download_model(
     model_name: String,
     enable_post_call: Option<bool>,
 ) -> Result<(), String> {
-    crate::activity::track("Downloading Whisper",async {
+    crate::activity::track(format!("Downloading Whisper: {model_name}"),async {
     if enable_post_call.unwrap_or(false) && model_name != crate::optional_models::WHISPER_MODEL {
         return Err("Native optional activation is only supported for the recommended Whisper model".into());
     }

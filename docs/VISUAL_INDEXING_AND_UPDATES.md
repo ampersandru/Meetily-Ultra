@@ -89,11 +89,45 @@ The ignored OCR fixture test requires explicit pinned models and a generated ima
 No private meeting fixtures, databases or models belong in Git. See the PR for
 executed checks and platform-specific qualification limits.
 
-Executed on Windows: 72 isolated frontend test files, standalone TypeScript and
-production Next export passed. CPU native suite: 484 passed, 15 opt-in ignored.
+Executed on Windows: 73 isolated frontend test files, standalone TypeScript and
+production Next export passed. CPU native suite: 488 passed, 15 opt-in ignored.
 The OCR opt-in test additionally ran and recognized the generated Invoice VX-5103
 fixture using both checksum-verified downloaded models. The silent two-scene MP4
 regression exercised actual FFmpeg CPU decoding and fractional presentation times.
 Final native compilation checks use the locked dependency graph. GPU video decoding,
 macOS runtime behavior and update installer launch were not physically qualified;
-no installer was built, installed or published for this PR.
+the current follow-up is not published or installed automatically. Local CUDA installers are development builds, separate from GitHub release publication.
+
+## Queue controls and navigation follow-up
+
+Image/video/OCR options now share one Image and Video Indexing section below
+Semantic Search. Enabling OCR downloads missing pinned models natively before
+activation. Meetings Show 25/50/100 now paginates with controls above and below;
+Show All bypasses pagination, and changing filters resets the page.
+
+Activity uses a task-local parent identity: nested extraction/embedding stages
+update the parent progress instead of appearing as independent running jobs.
+A right-side expanded panel is portaled outside the collapsible Sidebar; imports,
+batch queue entries and native jobs expose individual/all Pause, Resume and Cancel.
+Pause/cancel is cooperative at safe stage boundaries. Existing cancellable import,
+transcription and summary owners receive targeted cancellation. Queued paused
+items do not start; cancelling one import cannot stop a different activity's engine.
+YouTube downloads kill only their owned child tree and resume partial files with
+yt-dlp --continue after a pause. Inference and SQLite transactions are not dropped
+mid-operation. Finished stages/recordings remain saved after cancellation.
+
+YouTube's dialog closes/minimizes without cancellation; its completion is separate
+from the shared import hook's earlier transcription-complete event. Selected summary
+and frame indexing must finish before the YouTube job completes. A minimized job
+does not force navigation. Only explicit Cancel requests cancellation.
+
+A per-meeting single-flight owner reserves indexing before the global index lock.
+Concurrent automatic, YouTube and manual requests join its result instead of
+performing duplicate extraction/inference. Index buttons poll admission IDs and
+remain disabled while that meeting is queued/running. Failed replacement keeps the
+previous index, and cancellation is checked before committing replacement vectors.
+
+Regression coverage includes nested progress ownership, queued pause/cancel/resume,
+index request coalescing without a second inference, and expanded-panel controls
+whose minimize action does not cancel work. Native/GUI histories remain session-only;
+file-import queue statuses remain durable in SQLite.

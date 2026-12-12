@@ -163,6 +163,7 @@ pub async fn check_ultra_updates(
     }
 }
 async fn download(beta: bool) -> Result<PathBuf> {
+    crate::activity::track("Downloading Ultra update",async {
     let _owner = OWNER.lock().await;
     let job = crate::activity::start("Downloading Ultra update");
     let release = check(beta)
@@ -215,6 +216,8 @@ async fn download(beta: bool) -> Result<PathBuf> {
         let _ = tokio::fs::remove_file(part).await;
     }
     result
+
+    }).await
 }
 #[tauri::command]
 pub async fn download_ultra_update(state: State<'_, AppState>) -> Result<String, String> {

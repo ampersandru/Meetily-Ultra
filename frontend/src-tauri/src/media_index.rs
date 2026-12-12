@@ -74,9 +74,7 @@ pub async fn save_visual_index_settings(
     if settings.video_enabled {
         crate::embeddings::images::prepare_image_backend(app, state.clone(), false).await?;
     }
-    if settings.ocr_enabled && !ocr_installed() {
-        return Err("Download OCR models before enabling OCR".into());
-    }
+    if settings.ocr_enabled && !ocr_installed() {download_ocr_models().await?;}
     sqlx::query("INSERT INTO visual_index_settings(id,config) VALUES('default',?) ON CONFLICT(id) DO UPDATE SET config=excluded.config").bind(serde_json::to_string(&settings).map_err(|e|e.to_string())?).execute(state.db_manager.pool()).await.map_err(|e|e.to_string())?;
     Ok(())
 }
@@ -105,6 +103,7 @@ fn ocr_installed() -> bool {
 }
 #[tauri::command]
 pub async fn download_ocr_models() -> Result<(), String> {
+    crate::activity::track("Downloading OCR models",async {
     let _tool = TOOLS.lock().await;
     let progress = crate::activity::start("Downloading OCR models");
     let result = async {
@@ -128,7 +127,8 @@ pub async fn download_ocr_models() -> Result<(), String> {
             let mut total = 0;
             let mut hash = Sha256::new();
             while let Some(bytes) = response.next().await {
-                let bytes = bytes?;
+                crate::activity::checkpoint().await?;
+            let bytes = bytes?;
                 total += bytes.len() as u64;
                 anyhow::ensure!(total <= size, "OCR model exceeds expected size");
                 tokio::io::AsyncWriteExt::write_all(&mut file, &bytes).await?;
@@ -151,6 +151,8 @@ pub async fn download_ocr_models() -> Result<(), String> {
         progress.fail(e.to_string());
     }
     result.map_err(|e| e.to_string())
+
+    }).await
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -492,6 +494,8 @@ pub async fn visual_chunks(
     let mut retained_bytes = 0u64;
     let count = (length / settings.interval_seconds).ceil() as usize;
     for i in 0..count {
+        crate::activity::checkpoint().await?;
+        progress.progress((i as f64)*100.0/(count as f64));
         progress.stage(format!("Frame {} of {}", i + 1, count));
         let id = uuid::Uuid::new_v4().to_string();
         let path = directory.join(format!("{id}.jpg"));

@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { importModelDefault } from "@/lib/import-model-default";
 import { BatchFileImport } from './BatchFileImport';
 import { COHERE_LANGUAGES } from '@/lib/cohere';
@@ -98,6 +99,7 @@ export function ImportAudioDialog({
   const [titleModifiedByUser, setTitleModifiedByUser] = useState(false);
   const [tab, setTab] = useState<'file' | 'youtube'>('file');
   const [youtubeProcessing,setYoutubeProcessing]=useState({summary:false,reindex:false,indexVideoFrames:false,useFileDate:false});
+  const youtubeActive=useRef(false);
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [youtubeInfo, setYoutubeInfo] = useState<YoutubeVideoInfo | null>(null);
   const [isFetchingInfo, setIsFetchingInfo] = useState(false);
@@ -164,6 +166,7 @@ export function ImportAudioDialog({
     resetSelection,
   } = useTranscriptionModels(transcriptModelConfig);
 
+  const dialogVisible=useRef(open);dialogVisible.current=open;
   const handleImportComplete = useCallback((result: ImportResult) => {
     toast.success(`Import complete! ${result.segments_count} segments created.`);
 
@@ -171,7 +174,7 @@ export function ImportAudioDialog({
     refetchMeetings();
     onComplete?.();
     onOpenChange(false);
-    router.push(`/meeting-details?id=${result.meeting_id}`);
+    if(dialogVisible.current)router.push(`/meeting-details?id=${result.meeting_id}`);
   }, [router, refetchMeetings, onComplete, onOpenChange]);
 
   const handleImportError = useCallback((error: string) => {
@@ -191,7 +194,7 @@ export function ImportAudioDialog({
     cancelImport,
     reset,
   } = useImportAudio({
-    onComplete: handleImportComplete,
+    onComplete: result=>{if(!youtubeActive.current)handleImportComplete(result);},
     onError: handleImportError,
   });
 
@@ -202,7 +205,7 @@ export function ImportAudioDialog({
     prevOpenRef.current = open;
 
     // Only initialize when transitioning from closed (false) to open (true)
-    if (open && !wasOpen) {
+    if (open && !wasOpen && !isProcessingYoutube && !isProcessing) {
       reset();
       resetSelection();
       setTitle('');
@@ -255,6 +258,7 @@ export function ImportAudioDialog({
 
   const handleStartYoutubeImport = async () => {
     if (!youtubeUrl.trim()) return;
+    youtubeActive.current=true;
     setIsProcessingYoutube(true);
     setYoutubeError(null);
     setYoutubeProgress({ stage: 'Starting download...', percent: 5, message: 'Connecting to YouTube...' });
@@ -271,8 +275,10 @@ export function ImportAudioDialog({
         Number.isFinite(parsedSpeakers as number) ? parsedSpeakers : null,
         youtubeProcessing,
       );
+      youtubeActive.current=false;setIsProcessingYoutube(false);
       handleImportComplete(result);
     } catch (err: any) {
+      youtubeActive.current=false;
       setIsProcessingYoutube(false);
       const msg = typeof err === 'string' ? err : (err?.message || String(err) || 'Failed to download and transcribe YouTube video');
       setYoutubeError(msg);
@@ -335,31 +341,17 @@ export function ImportAudioDialog({
       toast.info('Import cancelled');
     }
     if (isProcessingYoutube) {
-      setIsProcessingYoutube(false);
-      toast.info('YouTube process cancelled');
+      const jobs=await invoke<Array<{id:string;label:string}>>('get_background_activity');
+      for(const job of jobs.filter(j=>j.label.startsWith('YouTube import')))await invoke('control_background_activity',{id:job.id,action:'cancel'});
+      toast.info('Cancellation requested; the current processing step may finish first');
     }
     onOpenChange(false);
   };
 
-  // Prevent closing during processing
-  const handleOpenChange = (newOpen: boolean) => {
-    if (!newOpen && isAnyProcessing) {
-      return;
-    }
-    onOpenChange(newOpen);
-  };
-
-  const handleEscapeKeyDown = (event: KeyboardEvent) => {
-    if (isAnyProcessing) {
-      event.preventDefault();
-    }
-  };
-
-  const handleInteractOutside = (event: Event) => {
-    if (isAnyProcessing) {
-      event.preventDefault();
-    }
-  };
+  const minimize=()=>{onOpenChange(false);window.dispatchEvent(new Event('open-background-activity'));};
+  const handleOpenChange=(next:boolean)=>{if(!next&&isAnyProcessing)minimize();else onOpenChange(next);};
+  const handleEscapeKeyDown=()=>{};
+  const handleInteractOutside=()=>{};
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -368,6 +360,7 @@ export function ImportAudioDialog({
         onEscapeKeyDown={handleEscapeKeyDown}
         onInteractOutside={handleInteractOutside}
       >
+        {isAnyProcessing&&<Button variant="outline" size="sm" className="mr-8 self-end" onClick={minimize}>Minimize to background</Button>}
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {isAnyProcessing ? (

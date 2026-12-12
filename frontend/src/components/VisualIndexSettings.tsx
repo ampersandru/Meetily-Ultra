@@ -19,7 +19,7 @@ interface Tools {
   ffmpegBundled: boolean;
   ocrInstalled: boolean;
 }
-export function VisualIndexSettings() {
+export function VisualIndexSettings({embedded=false}:{embedded?:boolean}) {
   const [settings, setSettings] = useState<VisualSettings | null>(null),
     [tools, setTools] = useState<Tools | null>(null),
     [busy, setBusy] = useState(false);
@@ -59,7 +59,7 @@ export function VisualIndexSettings() {
   };
   if (!settings) return null;
   return (
-    <section className="space-y-4 rounded-2xl border border-af-border p-5">
+    <section className={embedded?"space-y-4 border-t border-af-border pt-4":"space-y-4 rounded-2xl border border-af-border p-5"}>
       <h3 className="font-semibold">Video frames and OCR</h3>
       <label className="flex items-center justify-between gap-3">
         Index video frames
@@ -162,7 +162,7 @@ export function VisualIndexSettings() {
         <Switch
           aria-label="Enable OCR"
           checked={settings.ocrEnabled}
-          disabled={busy || !tools?.ocrInstalled}
+          disabled={busy}
           onCheckedChange={(ocrEnabled) =>
             void run(() =>
               invoke("save_visual_index_settings", {
