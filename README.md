@@ -16,6 +16,9 @@ These additions include the original PR38 work and Ultra’s local Cohere transc
 | Cohere Labs | Optional short/long context, two-window batches, independent word timing, reversible word/speaker display, and exact-text Whisper alignment. All experiments start off. |
 | Meeting search | Keyword, semantic and hybrid search with local or remote EmbeddingGemma 2, opt-in indexing after processing, missing-only recovery and meeting index status. |
 | Workspace Ask AI | Group-scoped meeting chat, new conversations, inline numbered sources with meeting-title hover and transcript-location links, and collapsed source lists. All groups and Ungrouped start selected. |
+| Transcript editor | Edit segments, optionally realign edited words, and use the right-side Search tab for find/replace, undo/redo and original restore. |
+| Bookmarks and highlights | Bookmark segments and highlight exact text during calls or playback; review saved passages and notes in the right panel. |
+| Batch file import | Stage files/folders before Import, append while running, and choose transcription, speaker/summary/index options and file dates. |
 | Batch actions | Transcribe, re-identify speakers, regenerate summaries/action items, and reindex selected meetings, with a persistent expandable progress queue. Manual/edited/completed action items are retained. |
 | Local integrations | Optional authenticated, read-only local MCP server for meeting search and retrieval. |
 | Live captions | Near-live Parakeet previews, independent microphone/computer captions, and more resilient recording and transcript updates. |
@@ -37,10 +40,10 @@ Get installers from [Meetily Ultra releases](https://github.com/ampersandru/Meet
 
 | Platform | File | Requirements |
 | --- | --- | --- |
-| Windows | `Meetily-Ultra_0.4.0_windows-x64-setup.exe` | Windows 10/11 x64; CPU transcription, bundled local AI/audio runtimes and Visual C++ installer. AVX2 is required for the built-in local AI helper. |
-| Windows, NVIDIA CUDA | `Meetily-Ultra_0.4.0_windows-x64-cuda-setup.exe` | NVIDIA RTX 20/30/40/50 series or Ampere SM80 GPU, with a current CUDA 13-compatible driver. |
-| macOS, Apple Silicon | `Meetily-Ultra_0.4.0_macos-arm64.dmg` | macOS 14.2 or newer; Apple Silicon. |
-| macOS, Intel | `Meetily-Ultra_0.4.0_macos-x64.dmg` | macOS 14.2 or newer; Intel processor. |
+| Windows | `Meetily-Ultra_0.4.1_windows-x64-setup.exe` | Windows 10/11 x64; CPU transcription, bundled local AI/audio runtimes and Visual C++ installer. AVX2 is required for the built-in local AI helper. |
+| Windows, NVIDIA CUDA | `Meetily-Ultra_0.4.1_windows-x64-cuda-setup.exe` | NVIDIA RTX 20/30/40/50 series or Ampere SM80 GPU, with a current CUDA 13-compatible driver. |
+| macOS, Apple Silicon | `Meetily-Ultra_0.4.1_macos-arm64.dmg` | macOS 14.2 or newer; Apple Silicon. |
+| macOS, Intel | `Meetily-Ultra_0.4.1_macos-x64.dmg` | macOS 14.2 or newer; Intel processor. |
 
 Windows builds are unsigned. macOS builds are ad-hoc signed, not Apple Developer ID notarized; macOS may require you to approve the app under **System Settings → Privacy & Security → Open Anyway** after attempting to open it. Mount the DMG and drag **Meetily Ultra** into Applications. Grant microphone and system-audio recording permissions when prompted. Each release includes SHA-256 checksums.
 

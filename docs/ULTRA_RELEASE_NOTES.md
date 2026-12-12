@@ -1,17 +1,15 @@
-Meetily Ultra 0.4.0 combines PR #2 and PR #3.
+Meetily Ultra 0.4.1 adds transcript editing, bookmarks and improved imports/search.
 
-- Experimental local Cohere Transcribe 2 Nano/full for live chunks, post-call transcription and imports, with selectable quantization and CUDA/Metal-capable helpers.
-- Default-off Cohere Labs: short/long context, two-window batches, post-call word timing, reversible word/speaker display, and exact-text Whisper alignment.
-- Local or remote EmbeddingGemma 2 semantic/hybrid search, automatic indexing after transcription and summary, missing-only recovery and per-meeting index status.
-- Workspace Ask AI with group filters (all groups and Ungrouped selected by default), New conversation, inline numbered citations that jump to transcript locations, meeting-title hover text and collapsed sources.
-- Batch transcription, speaker identification, summary/action-item regeneration and selected-meeting reindexing, with an expandable progress popup.
-- Category titles retain the AI-generated title; saved live Cohere selections restore correctly after restart. Timed transcript rendering preserves spaces and punctuation.
-- Optional authenticated read-only local MCP server for meeting retrieval.
+- Edit individual transcript segments, find/replace with undo/restore, and bookmark or highlight text during and after meetings. Bookmarks and Search have dedicated meeting panels.
+- Unified multi-file/folder import queue with model selection, speaker detection, AI summary/title/action items, indexing and file-date options. Watch folders share processing options; import and batch progress sit in collapsible sidebar panels.
+- Optional local/remote screenshot embeddings, image search results and source filters. Model/projector management and Local AI status are available in Settings.
+- Saved Meetings filters, calendar date ranges in either direction, six sort orders and Show 25/50/100/All. Defaults: Past Month, Newest First, Show 25.
+- Fixes audio-only MP4 video boxes, import speaker matching, bookmark removal during imports and SQLite writer contention.
 
-Downloads: Windows x64 CPU setup, Windows NVIDIA CUDA setup, macOS Apple Silicon DMG and Intel DMG. macOS 14.2+ is required. The Windows local AI helper requires AVX2. CUDA targets SM75/80/86/89/120 (RTX 20/30/40/50 and Ampere SM80), with a CUDA 13-compatible NVIDIA driver. SHA256SUMS.txt covers the installers.
+Downloads available: Windows x64 CPU setup, macOS Apple Silicon DMG and Intel DMG. SHA256SUMS.txt covers all three installers.
 
-Windows installers are unsigned; macOS apps are ad-hoc signed, not Developer ID notarized. Approve the app in macOS Privacy & Security if required. This release uses manual Ultra downloads.
+**Windows CUDA is pending full SM75/80/86/89/120 verification. The RTX 5080-only local test installer is not included as the general CUDA release.**
 
-Local models process meeting content on-device. Optional remote AI/embedding providers receive the content needed for their work. AI answers, name suggestions and voice matches require review. Speaker projections are reversible display changes; original transcript text and source provenance are retained.
+macOS 14.2+ is required. Windows local AI requires AVX2. Windows installers are unsigned; macOS apps are ad-hoc signed, not Developer ID notarized. Manual downloads only. Local models process content on-device; configured remote providers receive the content required for their work. AI results require review.
 
-MIT project license. Thanks to the ActuallyFree and original Meetily contributors; third-party models and runtimes retain their own notices.
+MIT project license. Thanks to the ActuallyFree and original Meetily contributors; third-party models and runtimes retain their notices.

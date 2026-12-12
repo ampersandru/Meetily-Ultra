@@ -1,3 +1,4 @@
+import {transferLiveAnnotations,readLiveAnnotations} from '@/lib/live-annotations';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { listen } from '@tauri-apps/api/event';
@@ -102,7 +103,7 @@ export function useRecordingStop(
       /* ignore */
     }
 
-    if (elapsedSecs > 0 && elapsedSecs < MIN_MEETING_SECS) {
+    if (elapsedSecs > 0 && elapsedSecs < MIN_MEETING_SECS && readLiveAnnotations().length===0) {
       console.log(`Recording too short (${elapsedSecs.toFixed(1)}s) — discarding`);
       setStatus(RecordingStatus.IDLE);
       setIsRecording(false);
@@ -305,6 +306,7 @@ export function useRecordingStop(
                 });
               }
             }
+            try{await transferLiveAnnotations(meetingId)}catch(error){notesSaved=false;toast.warning('Some live bookmarks/highlights could not be saved',{description:String(error)})}
             if (notesSaved) endLiveSession();
             else writeLiveTitle(null);
           }

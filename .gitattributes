@@ -13,3 +13,7 @@ frontend/src-tauri/migrations/20260928010000_reset_placeholder_titles.sql text e
 frontend/src-tauri/migrations/20261209000000_add_embeddings_and_mcp.sql text eol=lf
 
 frontend/src-tauri/migrations/20261210000000_search_auto_index.sql text eol=lf
+frontend/src-tauri/migrations/20261211000000_transcript_workspace.sql text eol=lf
+frontend/src-tauri/migrations/20261211010000_annotation_ranges.sql text eol=lf
+
+frontend/src-tauri/migrations/20261212000000_image_embeddings.sql text eol=lf

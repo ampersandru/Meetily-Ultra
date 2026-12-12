@@ -9,7 +9,7 @@ use super::provider::embed_texts;
 const TARGET_CHUNK_CHARS: usize = 900;
 const CHUNK_OVERLAP_CHARS: usize = 150;
 const EMBED_BATCH_SIZE: usize = 16;
-static INDEX_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static INDEX_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Debug, Clone)]
 struct PendingChunk {
@@ -76,15 +76,15 @@ pub async fn get_index_stats(
     let active_model_id = settings.active_model_id();
     let (indexed_meetings, total_chunks) = if let Some(ref model_id) = active_model_id {
         let im: i64 = sqlx::query_scalar(
-            "SELECT COUNT(DISTINCT meeting_id) FROM embedding_chunks WHERE model_id = ?",
+            "SELECT COUNT(DISTINCT meeting_id) FROM embedding_chunks WHERE model_id = ? AND (source_type!='image' OR ?)",
         )
-        .bind(model_id)
+        .bind(model_id).bind(settings.image_embeddings_enabled)
         .fetch_one(pool)
         .await
         .unwrap_or(0);
         let tc: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM embedding_chunks WHERE model_id = ?")
-                .bind(model_id)
+            sqlx::query_scalar("SELECT COUNT(*) FROM embedding_chunks WHERE model_id = ? AND (source_type!='image' OR ?)")
+                .bind(model_id).bind(settings.image_embeddings_enabled)
                 .fetch_one(pool)
                 .await
                 .unwrap_or(0);
@@ -209,7 +209,7 @@ pub async fn index_meeting(
 
     // 1. Transcript rows -> speaker-aware sliding window chunks
     let rows = sqlx::query(
-        "SELECT transcript, speaker FROM transcripts WHERE meeting_id = ? ORDER BY rowid ASC",
+        "SELECT transcript, speaker FROM transcripts WHERE meeting_id = ? ORDER BY COALESCE(audio_start_time,1e30),timestamp,id",
     )
     .bind(meeting_id)
     .fetch_all(pool)
@@ -294,7 +294,8 @@ pub async fn index_meeting(
 
     let pending = bounded_pending_chunks(pending);
 
-    if pending.is_empty() {
+    let images = if settings.image_embeddings_enabled { super::images::vectors(pool,settings,meeting_id).await? } else { Vec::new() };
+    if pending.is_empty() && images.is_empty() {
         delete_meeting_embeddings(pool, meeting_id).await?;
         return Ok(0);
     }
@@ -324,6 +325,9 @@ pub async fn index_meeting(
         ));
     }
 
+    if detected_dims>0 && images.iter().any(|image|image.vector.len()!=detected_dims) {
+        return Err(anyhow!("Image and text embedding dimensions differ; previous index retained"));
+    }
     // Persist atomically
     let mut tx = pool.begin().await?;
     sqlx::query("DELETE FROM embedding_chunks WHERE meeting_id = ?")
@@ -351,6 +355,13 @@ pub async fn index_meeting(
         .execute(&mut *tx)
         .await?;
     }
+    for image in &images {
+        sqlx::query("INSERT INTO embedding_chunks(id,meeting_id,source_type,source_id,chunk_index,start_ms,content,model_id,dimensions,vector) VALUES(?,?,'image',?,0,?,?,?,?,?)")
+            .bind(Uuid::new_v4().to_string()).bind(meeting_id).bind(&image.id)
+            .bind((image.time*1000.0) as i64).bind(&image.content)
+            .bind(&model_id).bind(image.vector.len() as i64).bind(encode_vector(&image.vector))
+            .execute(&mut *tx).await?;
+    }
     tx.commit().await?;
 
     // Update only detected metadata: a long-running backfill must not overwrite newer provider/toggle changes.
@@ -358,7 +369,7 @@ pub async fn index_meeting(
     if detected_dims > 0 && (settings.dimensions != detected_dims as i64) {
         let mut updated = super::config::load_settings(pool).await?;
         if updated.active_model_id() != settings.active_model_id() {
-            return Ok(pending.len());
+            return Ok(pending.len()+images.len());
         }
         updated.dimensions = detected_dims as i64;
         if detected_ctx > 0 {
@@ -367,7 +378,7 @@ pub async fn index_meeting(
         let _ = save_settings(pool, &updated).await;
     }
 
-    Ok(pending.len())
+    Ok(pending.len()+images.len())
 }
 
 pub async fn backfill_all_meetings(
@@ -401,7 +412,11 @@ pub async fn backfill_all_meetings(
             .await
             .unwrap_or(0);
 
-            if existing > 0 {
+            let missing_images=if settings.image_embeddings_enabled {
+                sqlx::query_scalar::<_,i64>("SELECT COUNT(*) FROM meeting_images i JOIN meetings m ON m.folder_path=i.folder_path WHERE m.id=? AND NOT EXISTS(SELECT 1 FROM embedding_chunks c WHERE c.meeting_id=m.id AND c.source_type='image' AND c.source_id=i.id AND c.model_id=?)")
+                    .bind(&meeting_id).bind(&model_id).fetch_one(pool).await?
+            }else{0};
+            if existing > 0 && missing_images==0 {
                 skipped_meetings += 1;
                 continue;
             }
@@ -480,8 +495,8 @@ mod tests {
     #[tokio::test]
     async fn missing_only_skips_existing_and_failed_force_preserves_index() {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        sqlx::raw_sql("CREATE TABLE meetings(id TEXT PRIMARY KEY,title TEXT,created_at TEXT);CREATE TABLE transcripts(meeting_id TEXT,transcript TEXT,speaker TEXT);CREATE TABLE summary_processes(meeting_id TEXT,result TEXT);CREATE TABLE meeting_notes(meeting_id TEXT,notes_markdown TEXT);
-   INSERT INTO meetings VALUES('a','A','2026'),('b','B','2026');INSERT INTO transcripts VALUES('a','Existing meeting',NULL),('b','Missing meeting',NULL);").execute(&pool).await.unwrap();
+        sqlx::raw_sql("CREATE TABLE meetings(id TEXT PRIMARY KEY,title TEXT,created_at TEXT);CREATE TABLE transcripts(meeting_id TEXT,transcript TEXT,speaker TEXT,audio_start_time REAL,timestamp TEXT,id TEXT);CREATE TABLE summary_processes(meeting_id TEXT,result TEXT);CREATE TABLE meeting_notes(meeting_id TEXT,notes_markdown TEXT);
+   INSERT INTO meetings VALUES('a','A','2026'),('b','B','2026');INSERT INTO transcripts VALUES('a','Existing meeting',NULL,0,'now','a-row'),('b','Missing meeting',NULL,0,'now','b-row');").execute(&pool).await.unwrap();
         sqlx::raw_sql(include_str!(
             "../../migrations/20261209000000_add_embeddings_and_mcp.sql"
         ))

@@ -1,0 +1,47 @@
+import React from 'react';
+import {act,create} from 'react-test-renderer';
+import {test,expect,mock} from 'bun:test';
+const Shell=({children}:any)=><div>{children}</div>;
+mock.module('@/components/ui/popover',()=>({Popover:Shell,PopoverTrigger:Shell,PopoverContent:Shell}));
+mock.module('@/components/ui/button',()=>({Button:({children,...props}:any)=><button {...props}>{children}</button>}));
+const {MeetingDateRange}=await import('../src/components/meetings/MeetingDateRange');
+test('custom range validates before applying; presets clear endpoints; calendar includes ending day',async()=>{
+ const changes:any[]=[];let root:any;
+ await act(async()=>{root=create(<MeetingDateRange view={{range:'month',from:'',to:''}} onChange={(...args)=>changes.push(args)}/>);});
+ const button=(text:string)=>root.root.findAllByType('button').find((n:any)=>n.children.includes(text));
+ const input=(label:string)=>root.root.findByProps({'aria-label':label});
+ await act(async()=>button('Apply time range').props.onClick());
+ expect(changes).toEqual([]);
+ expect(root.root.findByProps({role:'alert'}).children.join('')).toContain('valid dates');
+ await act(async()=>{
+  input('From date and time').props.onChange({target:{value:'2026-12-12T10:00:00'}});
+  input('To date and time').props.onChange({target:{value:'2026-12-11T10:00:00'}});
+ });
+ await act(async()=>button('Apply time range').props.onClick());
+ expect(changes).toEqual([]);
+ await act(async()=>input('To date and time').props.onChange({target:{value:'2026-12-13T11:00:00'}}));
+ await act(async()=>button('Apply time range').props.onClick());
+ expect(changes[0]).toEqual(['custom','2026-12-12T10:00:00','2026-12-13T11:00:00']);
+ await act(async()=>button('Past Week').props.onClick());
+ expect(changes[1]).toEqual(['week','','']);
+ const openCalendar=async(index:number)=>act(async()=>root.root.findAllByType(Shell).filter((n:any)=>n.props.onOpenChange)[index].props.onOpenChange(true));
+ const pick=async(index:number,label:string)=>act(async()=>root.root.findAllByProps({'aria-label':'Calendar date selection'})[index].findByProps({'aria-label':label}).props.onClick());
+ await openCalendar(1);
+ await pick(0,'December 12, 2026');
+ expect(input('From date and time').props.value).toBe('2026-12-12T00:00:00');
+ expect(root.root.findAllByProps({role:'status'})[0].children.join('')).toContain('To');
+ expect(root.root.findAllByProps({'aria-label':'Calendar date selection'})[0].findByProps({'aria-label':'December 11, 2026'}).props.disabled).toBe(true);
+ await pick(0,'December 14, 2026');
+ expect(input('To date and time').props.value).toBe('2026-12-14T23:59:59');
+ expect(root.root.findAllByType(Shell).filter((n:any)=>n.props.onOpenChange)[1].props.open).toBe(false);
+ // Opening To starts a fresh selection in reverse order.
+ await openCalendar(2);
+ await pick(1,'December 18, 2026');
+ expect(root.root.findAllByProps({role:'status'})[1].children.join('')).toContain('From');
+ expect(root.root.findAllByProps({'aria-label':'Calendar date selection'})[1].findByProps({'aria-label':'December 19, 2026'}).props.disabled).toBe(true);
+ await pick(1,'December 16, 2026');
+ expect(input('From date and time').props.value).toBe('2026-12-16T00:00:00');
+ expect(input('To date and time').props.value).toBe('2026-12-18T23:59:59');
+ expect(changes).toHaveLength(2);
+ await act(async()=>root.unmount());
+});

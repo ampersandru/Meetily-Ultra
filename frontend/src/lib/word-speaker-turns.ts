@@ -13,7 +13,8 @@ export function projectWordSpeakerTurns(segments:TranscriptSegmentData[],project
     const words=projected.turns.flatMap(t=>t.words);
     const original=segment.words ?? [];
     if(words.length!==original.length || words.some((word,i)=>word.wordID!==original[i].wordID || word.text!==original[i].text || word.startTime!==original[i].startTime || word.endTime!==original[i].endTime)) return [segment];
-    return projected.turns.map((turn,index)=>({...segment,...turn,id:`${segment.id}:word-speaker:${index}`,sourceId:segment.id,displayOnlySpeakerTurn:true}));
+    let sourceOffset=segment.sourceTextOffset??0;
+    return projected.turns.map((turn,index)=>{const offset=sourceOffset;sourceOffset+=turn.text.length;return {...segment,...turn,id:`${segment.id}:word-speaker:${index}`,sourceId:segment.id,sourceTextOffset:offset,displayOnlySpeakerTurn:true};});
   });
 }
 export function useWordSpeakerTurns(segments:TranscriptSegmentData[],recording:boolean):TranscriptSegmentData[] {

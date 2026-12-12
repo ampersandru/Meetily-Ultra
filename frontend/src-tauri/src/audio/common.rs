@@ -52,6 +52,16 @@ pub(crate) async fn acquire_stt_batch_lease() -> SttBatchLease {
     }
 }
 
+/// Optional alignment must not hold the diarization guard while waiting for an
+/// import's lifecycle lease: that importer may need diarization before finishing.
+pub(crate) async fn try_acquire_stt_batch_lease() -> Result<SttBatchLease,String> {
+    let guard=ENGINE_LIFECYCLE_LOCK.clone().try_lock_owned().map_err(|_|"Finish the active transcription/model operation before aligning words".to_string())?;
+    if crate::audio::recording_commands::is_recording().await{return Err("Stop recording before aligning words".into())}
+    prepare_for_stt().await;
+    mark_stt_activity();
+    Ok(SttBatchLease{_engine_lifecycle_guard:guard})
+}
+
 impl Drop for SttBatchLease {
     fn drop(&mut self) {
         // An idle-unload waiter re-checks activity after acquiring the lock.
@@ -504,4 +514,8 @@ mod tests {
 
         assert_eq!(json["segments"][0]["speaker"], "You");
     }
+}
+
+#[cfg(test)]mod optional_alignment_lease_tests{use super::*;
+ #[tokio::test]async fn optional_alignment_refuses_an_owned_lifecycle_instead_of_waiting(){let guard=acquire_engine_lifecycle_lock().await;assert!(try_acquire_stt_batch_lease().await.is_err());drop(guard);}
 }

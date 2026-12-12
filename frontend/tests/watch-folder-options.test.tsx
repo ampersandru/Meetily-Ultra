@@ -1,0 +1,22 @@
+import React from 'react';
+import {act,create} from 'react-test-renderer';
+import {test,expect,mock} from 'bun:test';
+let saved:any;
+mock.module('@/contexts/ConfigContext',()=>({useConfig:()=>({})}));
+const fetchModels=async()=>{};
+mock.module('@/hooks/useTranscriptionModels',()=>({useTranscriptionModels:()=>({fetchModels,loadingModels:false,availableModels:[{provider:'cohere',name:'nano-Q8_0',displayName:'Nano'}]})}));
+mock.module('@/hooks/useDiarizationEngine',()=>({useDiarizationEngine:()=>({engine:'nemotron',nemotronAvailable:true,pyannoteAvailable:false})}));
+mock.module('@/lib/workspace-api',()=>({setWatchFolders:async(...args:any[])=>{saved=args;return {enabled:args[0],folders:args[1],autoTranscribe:args[2],options:args[3]};}}));
+mock.module('sonner',()=>({toast:{success:()=>{},error:()=>{}}}));
+mock.module('@/components/ui/button',()=>({Button:({children,...props}:any)=><button {...props}>{children}</button>}));
+const {WatchFolderProcessingOptions}=await import('../src/components/WatchFolderProcessingOptions');
+test('watch folder model and post-processing selections persist only on explicit save',async()=>{
+ let root:any; const config={enabled:true,folders:['folder'],autoTranscribe:true,options:{diarize:true}};
+ await act(async()=>{root=create(<WatchFolderProcessingOptions config={config} onSaved={()=>{}}/>);});
+ await act(async()=>root.root.findAllByType('select')[0].props.onChange({target:{value:'cohere:nano-Q8_0'}}));
+ await act(async()=>root.root.findAllByType('input').forEach((n:any)=>n.props.onChange({target:{checked:true}})));
+ expect(saved).toBeUndefined();
+ await act(async()=>root.root.findByType('button').props.onClick());
+ expect(saved).toEqual([true,['folder'],true,{provider:'cohere',model:'nano-Q8_0',diarize:true,summary:true,reindex:true,useFileDate:true}]);
+ await act(async()=>root.unmount());
+});

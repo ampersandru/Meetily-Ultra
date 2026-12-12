@@ -83,7 +83,7 @@ export function interleaveTranscriptImages(
       const text = segment.text.slice(textStart, textEnd);
       const pictures = time === undefined ? undefined : assigned.filter(image => image.audioTime === time);
       if (text.trim() || pictures?.length) {
-        out.push({...segment, id: `${segment.id}:image-part:${cutIndex}`, sourceId,
+        out.push({...segment, id: `${segment.id}:image-part:${cutIndex}`, sourceId, sourceTextOffset:(segment.sourceTextOffset??0)+textStart,
           timestamp: rowStart, endTime: time === undefined ? end : Math.max(rowStart, time), text,
           words: segment.words?.slice(wordStart, safeWordEnd), imagesAfter: pictures,
           translatedText: translation === undefined ? undefined : translation.slice(translationStart, translationEnd)});

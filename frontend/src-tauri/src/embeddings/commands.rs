@@ -50,6 +50,14 @@ pub async fn save_embedding_settings(
     state: State<'_, AppState>,
     settings: EmbeddingSettings,
 ) -> Result<(), String> {
+    if settings.image_embeddings_enabled {
+        if settings.provider=="remote" {
+            let probe=probe_remote_server(&settings.remote_base_url,&settings.remote_api_key,&settings.remote_model).await.map_err(|e|e.to_string())?;
+            if !probe.image_embeddings_enabled {return Err("Remote server failed the image embedding capability test".into());}
+        } else if settings.provider=="local" && (!super::images::get_image_embedding_status().await || !settings.resolved_local_model_path().is_file()) {
+            return Err("Enable image indexing in Search settings to download the required models".into());
+        }
+    }
     save_settings(state.db_manager.pool(), &settings)
         .await
         .map_err(|e| format!("Failed to save embedding settings: {}", e))
@@ -91,7 +99,7 @@ pub async fn get_local_embedding_model_status(
     })
 }
 
-static DOWNLOAD_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static DOWNLOAD_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[tauri::command]
 pub async fn download_local_embedding_model(
@@ -240,4 +248,36 @@ mod index_status_tests {
         assert!(!super::meeting_has_index(&pool,"a","embeddinggemma2-local").await.unwrap());
         assert!(!super::meeting_has_index(&pool,"b","remote:test").await.unwrap());
     }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all="camelCase")]
+pub struct EmbeddingAsset {pub installed:bool,pub path:String,pub size_bytes:u64}
+#[derive(Serialize)]
+pub struct EmbeddingAssets {pub model:EmbeddingAsset,pub projector:EmbeddingAsset}
+async fn asset_status(path:std::path::PathBuf)->EmbeddingAsset {
+    let size=tokio::fs::metadata(&path).await.ok().filter(|m|m.is_file()).map_or(0,|m|m.len());
+    EmbeddingAsset{installed:size>1024*1024,path:path.to_string_lossy().into_owned(),size_bytes:size}
+}
+#[tauri::command]
+pub async fn get_embedding_assets()->EmbeddingAssets {
+    EmbeddingAssets{model:asset_status(default_local_embedding_model_path()).await,projector:asset_status(super::images::projector_path()).await}
+}
+#[tauri::command]
+pub async fn uninstall_embedding_asset(state:State<'_,AppState>,asset:String)->Result<EmbeddingAssets,String> {
+    // Match activation's projector -> backbone lock order, then the index and
+    // inference owners. Never remove a mapped GGUF or an in-flight download.
+    let _projector=super::images::DOWNLOAD.lock().await;
+    let _download=DOWNLOAD_LOCK.lock().await;
+    let _index=super::indexer::INDEX_LOCK.lock().await;
+    let path=match asset.as_str(){"model"=>default_local_embedding_model_path(),"projector"=>super::images::projector_path(),_=>return Err("Unknown embedding asset".into())};
+    let mut settings=load_settings(state.db_manager.pool()).await.map_err(|e|e.to_string())?;
+    if settings.provider=="local" {
+        if asset=="projector" {settings.image_embeddings_enabled=false;}
+        else if settings.resolved_local_model_path()==path {settings.image_embeddings_enabled=false;settings.semantic_search_enabled=false;}
+    }
+    save_settings(state.db_manager.pool(),&settings).await.map_err(|e|e.to_string())?;
+    // Fixed app-managed paths only; overrides and meeting content are retained.
+    crate::summary::summary_engine::client::remove_embedding_asset_files(vec![path.clone(),path.with_extension("gguf.part")]).await.map_err(|e|e.to_string())?;
+    Ok(get_embedding_assets().await)
 }

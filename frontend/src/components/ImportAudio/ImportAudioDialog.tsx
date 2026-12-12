@@ -1,3 +1,5 @@
+import { importModelDefault } from "@/lib/import-model-default";
+import { BatchFileImport } from './BatchFileImport';
 import { COHERE_LANGUAGES } from '@/lib/cohere';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Spinner } from '@/components/ui/spinner';
@@ -55,6 +57,7 @@ interface ImportAudioDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   preselectedFile?: string | null;
+  preselectedPaths?: string[];
   onComplete?: () => void;
 }
 
@@ -80,15 +83,18 @@ export function ImportAudioDialog({
   open,
   onOpenChange,
   preselectedFile,
+  preselectedPaths,
   onComplete,
 }: ImportAudioDialogProps) {
+  const stagedPaths = useMemo(() => preselectedPaths ?? (preselectedFile ? [preselectedFile] : []), [preselectedPaths, preselectedFile]);
   const router = useRouter();
   const { refetchMeetings } = useSidebar();
   const { selectedLanguage, transcriptModelConfig } = useConfig();
 
   const [title, setTitle] = useState('');
+  const [defaultModelReady, setDefaultModelReady] = useState(false);
   const [selectedLang, setSelectedLang] = useState(selectedLanguage || 'auto');
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(true);
   const [titleModifiedByUser, setTitleModifiedByUser] = useState(false);
   const [tab, setTab] = useState<'file' | 'youtube'>('file');
   const [youtubeUrl, setYoutubeUrl] = useState('');
@@ -201,7 +207,7 @@ export function ImportAudioDialog({
       setTitle('');
       setTitleModifiedByUser(false);
       setSelectedLang(selectedLanguage || 'auto');
-      setShowAdvanced(false);
+      setShowAdvanced(true);
       setTab('file');
       setYoutubeUrl('');
       setYoutubeInfo(null);
@@ -219,8 +225,10 @@ export function ImportAudioDialog({
         });
       }
 
-      // Fetch available models using centralized hook
-      fetchModels();
+      setDefaultModelReady(false);
+      void importModelDefault(transcriptModelConfig).then(config => fetchModels(config))
+        .then(() => setDefaultModelReady(true))
+        .catch(error => toast.error('Could not load the post-call model', {description:String(error)}));
     }
   }, [open, preselectedFile, selectedLanguage, transcriptModelConfig, reset, resetSelection, validateFile, fetchModels]);
 
@@ -354,7 +362,7 @@ export function ImportAudioDialog({
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
-        className="sm:max-w-[520px]"
+        className="sm:max-w-[600px] min-w-0 overflow-x-hidden [&>*]:min-w-0"
         onEscapeKeyDown={handleEscapeKeyDown}
         onInteractOutside={handleInteractOutside}
       >
@@ -378,7 +386,7 @@ export function ImportAudioDialog({
             ) : (
               <>
                 {tab === 'youtube' ? <Video className="h-5 w-5 text-af-accent" /> : <Upload className="h-5 w-5 text-af-accent" />}
-                {tab === 'youtube' ? 'YouTube URL Transcription' : 'Import Audio File'}
+                {tab === 'youtube' ? 'YouTube URL Transcription' : 'Import Audio / Video'}
               </>
             )}
           </DialogTitle>
@@ -391,7 +399,7 @@ export function ImportAudioDialog({
               ? error || youtubeError
               : tab === 'youtube'
               ? 'Download and transcribe any YouTube video with synchronized playback'
-              : 'Import an audio file to create a new meeting with transcripts'}
+              : 'Select one or more files or folders. Choose processing options, then import.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -428,74 +436,15 @@ export function ImportAudioDialog({
         )}
 
         <div className="space-y-4 py-2">
-          {/* File selection / info */}
-          {!isAnyProcessing && !hasAnyError && tab === 'file' && (
-            <>
-              {fileInfo ? (
-                <div className="bg-af-panel-2 rounded-lg p-4 space-y-3">
-                  <div className="flex items-start gap-3">
-                    <FileAudio className="h-8 w-8 text-af-accent flex-shrink-0" />
-                    <div className="flex-1 min-w-0">
-                      <p className="font-medium text-af-text truncate">{fileInfo.filename}</p>
-                      <div className="flex items-center gap-4 text-sm text-af-text-3 mt-1">
-                        <span className="flex items-center gap-1">
-                          <Clock className="h-3.5 w-3.5" />
-                          {formatDuration(fileInfo.duration_seconds)}
-                        </span>
-                        <span className="flex items-center gap-1">
-                          <HardDrive className="h-3.5 w-3.5" />
-                          {formatFileSize(fileInfo.size_bytes)}
-                        </span>
-                        <span className="text-af-accent font-medium">{fileInfo.format}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Editable title */}
-                  <div className="space-y-1">
-                    <label className="text-sm font-medium text-af-text-2">Meeting Title</label>
-                    <Input
-                      value={title}
-                      onChange={(e) => {
-                        setTitle(e.target.value);
-                        setTitleModifiedByUser(true);
-                      }}
-                      placeholder="Enter meeting title"
-                    />
-                  </div>
-
-                  <Button variant="outline" size="sm" onClick={handleSelectFile} className="w-full">
-                    Choose Different File
-                  </Button>
-                </div>
-              ) : (
-                <div className="border-2 border-dashed border-af-border-strong rounded-lg p-8 text-center">
-                  <FileAudio className="h-12 w-12 text-af-text-4 mx-auto mb-4" />
-                  <Button onClick={handleSelectFile} disabled={status === 'validating'}>
-                    {status === 'validating' ? (
-                      <>
-                        <Spinner className="h-4 w-4 mr-2 " />
-                        Validating...
-                      </>
-                    ) : (
-                      <>
-                        <Upload className="h-4 w-4 mr-2" />
-                        Select Audio File
-                      </>
-                    )}
-                  </Button>
-                  <p className="text-sm text-af-text-3 mt-2">MP4, WAV, MP3, FLAC, OGG, MKV, WebM, WMA</p>
-                </div>
-              )}
-
-              {/* Advanced options (collapsible) */}
-              {fileInfo && (
+          {!isAnyProcessing && !hasAnyError && tab === 'file' && <BatchFileImport preselectedPaths={stagedPaths} options={{language:isParakeetModel||selectedLang==='auto'?null:selectedLang,model:selectedModel?.name??null,provider:selectedModel?.provider??null,diarize:enableDiarization,diarizationEngine:selectedDiarizationEngine,numSpeakers:numSpeakers.trim()?Number(numSpeakers):null}} disabled={!defaultModelReady || loadingModels || !selectedModel} onQueued={()=>onOpenChange(false)}>
+              {/* Import options apply to staged files even before a single-file selection. */}
+              {(
                 <div className="border rounded-lg">
                   <button
                     onClick={() => setShowAdvanced(!showAdvanced)}
                     className="w-full flex items-center justify-between p-3 text-sm font-medium text-af-text-2 hover:bg-af-panel-2"
                   >
-                    <span>Advanced Options</span>
+                    <span>Import model, language & speaker detection</span>
                     {showAdvanced ? (
                       <ChevronUp className="h-4 w-4" />
                     ) : (
@@ -513,7 +462,7 @@ export function ImportAudioDialog({
                             <span className="text-sm font-medium">Language</span>
                           </div>
                           <Select value={selectedLang} onValueChange={setSelectedLang}>
-                            <SelectTrigger className="w-full">
+                            <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
                               <SelectValue placeholder="Select language" />
                             </SelectTrigger>
                             <SelectContent className="max-h-60">
@@ -537,6 +486,7 @@ export function ImportAudioDialog({
                         </div>
                       )}
 
+                      {!loadingModels && !selectedModel && <p role="alert" className="text-xs text-af-danger">Select an installed transcription model before importing. Download models in Transcription settings if none are available.</p>}
                       {/* Model selector */}
                       {availableModels.length > 0 && (
                         <div className="space-y-2">
@@ -549,7 +499,7 @@ export function ImportAudioDialog({
                             onValueChange={setSelectedModelKey}
                             disabled={loadingModels}
                           >
-                            <SelectTrigger className="w-full">
+                            <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
                               <SelectValue placeholder={loadingModels ? 'Loading models...' : 'Select model'} />
                             </SelectTrigger>
                             <SelectContent>
@@ -585,14 +535,14 @@ export function ImportAudioDialog({
                         </div>
 
                         {enableDiarization && (
-                          <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs [&>*]:min-w-0">
                             <div>
                               <label className="text-[11px] text-af-text-3 font-medium">Model</label>
                               <Select
                                 value={selectedDiarizationEngine}
                                 onValueChange={setSelectedDiarizationEngine}
                               >
-                                <SelectTrigger className="h-8 mt-1 text-xs">
+                                <SelectTrigger className="h-8 mt-1 text-xs min-w-0 [&>span]:truncate">
                                   <SelectValue placeholder="Diarization engine" />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -619,7 +569,7 @@ export function ImportAudioDialog({
                                   value={numSpeakers}
                                   onChange={(e) => setNumSpeakers(e.target.value)}
                                   placeholder="Auto-detect"
-                                  className="h-8 mt-1 text-xs"
+                                  className="h-8 mt-1 text-xs min-w-0 [&>span]:truncate"
                                 />
                               </div>
                             )}
@@ -630,8 +580,8 @@ export function ImportAudioDialog({
                   )}
                 </div>
               )}
-            </>
-          )}
+
+          </BatchFileImport>}
 
           {/* YouTube ingestion tab */}
           {!isAnyProcessing && !hasAnyError && tab === 'youtube' && (
@@ -721,7 +671,7 @@ export function ImportAudioDialog({
                     onValueChange={setSelectedModelKey}
                     disabled={loadingModels}
                   >
-                    <SelectTrigger className="w-full">
+                    <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
                       <SelectValue placeholder={loadingModels ? 'Loading models...' : 'Select model'} />
                     </SelectTrigger>
                     <SelectContent>
@@ -757,14 +707,14 @@ export function ImportAudioDialog({
                 </div>
 
                 {enableDiarization && (
-                  <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs [&>*]:min-w-0">
                     <div>
                       <label className="text-[11px] text-af-text-3 font-medium">Model</label>
                       <Select
                         value={selectedDiarizationEngine}
                         onValueChange={setSelectedDiarizationEngine}
                       >
-                        <SelectTrigger className="h-8 mt-1 text-xs">
+                        <SelectTrigger className="h-8 mt-1 text-xs min-w-0 [&>span]:truncate">
                           <SelectValue placeholder="Diarization engine" />
                         </SelectTrigger>
                         <SelectContent>
@@ -791,7 +741,7 @@ export function ImportAudioDialog({
                           value={numSpeakers}
                           onChange={(e) => setNumSpeakers(e.target.value)}
                           placeholder="Auto-detect"
-                          className="h-8 mt-1 text-xs"
+                          className="h-8 mt-1 text-xs min-w-0 [&>span]:truncate"
                         />
                       </div>
                     )}
@@ -855,16 +805,7 @@ export function ImportAudioDialog({
               <Button variant="outline" onClick={() => onOpenChange(false)}>
                 Cancel
               </Button>
-              {tab === 'file' ? (
-                <Button
-                  onClick={handleStartImport}
-                  className="bg-af-accent hover:bg-af-accent-hover"
-                  disabled={!fileInfo}
-                >
-                  <Upload className="h-4 w-4 mr-2" />
-                  Import
-                </Button>
-              ) : (
+              {tab === 'youtube' && (
                 <Button
                   onClick={handleStartYoutubeImport}
                   className="bg-af-accent hover:bg-af-accent-hover"

@@ -74,6 +74,10 @@ pub fn get_meeting_batch_status() -> BatchStatus {
     job().lock().unwrap().clone()
 }
 #[tauri::command]
+pub fn clear_completed_batch_entries() {
+    job().lock().unwrap().entries.retain(|row|row.stage!="completed");
+}
+#[tauri::command]
 pub async fn start_meeting_batch<R: Runtime>(
     app: AppHandle<R>,
     mut meeting_ids: Vec<String>,
@@ -113,7 +117,7 @@ pub async fn start_meeting_batch<R: Runtime>(
     });
     Ok(())
 }
-async fn run_meeting<R: Runtime>(
+pub(crate) async fn run_meeting<R: Runtime>(
     app: &AppHandle<R>,
     id: &str,
     options: &BatchOptions,
@@ -186,7 +190,7 @@ async fn run_meeting<R: Runtime>(
             .map_err(|e| e.to_string())?
             .ok_or("Select a summary model in settings")?;
         let rows = sqlx::query(
-            "SELECT transcript,speaker FROM transcripts WHERE meeting_id=? ORDER BY rowid",
+            "SELECT transcript,speaker FROM transcripts WHERE meeting_id=? ORDER BY COALESCE(audio_start_time,1e30),timestamp,id",
         )
         .bind(id)
         .fetch_all(pool)

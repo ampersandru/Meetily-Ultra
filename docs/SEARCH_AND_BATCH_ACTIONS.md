@@ -66,7 +66,7 @@ runs. Sources link to meeting details. Answers cite numbered evidence and are
 instructed to treat records as untrusted data and disclose missing evidence.
 Retrieval is bounded (up to 20,000 keyword source rows and 16 final excerpts), so
 it is not an exhaustive analysis of every meeting or a guarantee of LLM accuracy.
-Only text records are indexed; image/audio multimodal embeddings are not enabled.
+Text records are indexed by default. Attached-image indexing is opt-in as described below; audio embeddings are not enabled.
 
 ## Verification
 
@@ -89,7 +89,7 @@ Local inference caps embedding context at 8K even when GGUF training metadata ad
 The helper sizes each local embedding context to the actual token batch, bounded by the requested limit and 8K. Short chunks therefore do not reserve an entire advertised training context.
 
 ## Batch visibility and meeting index status
-The main layout mounts BatchProgress independently of the selection dialog. It polls
+The sidebar mounts BatchProgress and ImportQueueProgress above Settings, independently of the selection dialog. It polls
 the native queue once per second, shows the current stage, and expands to show all
 queued/completed/failed meetings. Closing or navigating does not cancel native work;
 app shutdown still interrupts it. Reindex is a fourth optional batch stage, after
@@ -130,3 +130,110 @@ not an invented transcript location. Retrieval remains bounded to 20,000 keyword
 Citation qualification: all 57 isolated frontend files and TypeScript passed. The combined CPU native suite passed 454 tests, with 14 optional tests ignored. Synthetic tests cover answer-specific links, collapsed source lists, code/invalid-reference handling, fresh conversation history, canonical row IDs/times and group filtering; no model accuracy benchmark is implied.
 
 Older-source regression qualification: 456 combined CPU native tests passed (14 optional ignored), including a synthetic 20,000-row keyword boundary, scoped retrieval of an older indexed meeting, canonical ID/time retention and non-spaced-language matching.
+
+Meeting-local Search, index detail/reindex popups and file-import post-processing
+are owned by [TRANSCRIPT_WORKSPACE.md](TRANSCRIPT_WORKSPACE.md). Retrieval scopes to
+one meeting before ranking; live search remains explicitly keyword-only.
+
+## Attached-image embeddings and sidebar status
+Search settings has an explicit Index attached images switch. Local activation
+natively downloads the compatible Q8 projector (554,821,120 bytes), pinned to
+Unsloth revision 031f0d4b35536f69ab3509d4893c923264fcf253 and SHA256
+90e7b0238009e2954f856f2081dcf7f35af026b64c765e98f4777053e1754460. The existing
+local embedding-model download is reused. Only successful completion enables the
+flag; incomplete/checksum-invalid downloads never activate it. Migration resets
+the earlier server-capability flag because it was not an image-upload opt-in.
+
+Remote activation runs an actual multimodal /v1/embeddings probe: two synthetic
+64x64 PNGs must return distinct finite nonzero vectors in the text-vector dimension,
+and malformed image data must be rejected. Vision metadata alone never qualifies.
+Changing remote settings while image indexing is enabled repeats qualification.
+The wire format follows llama.cpp's documented content/image_url embedding input:
+https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md#post-v1embeddings-openai-compatible-embeddings-api
+Enabling Remote explicitly permits sending attached meeting images to that server;
+a remote projector is managed on the server, with no local mmproj download needed.
+
+The indexer resolves only UUID-named PNG/JPEG attachments inside the meeting images
+folder, up to 500 images, 8 MB each. Local helper decoding additionally caps images
+at 32 megapixels / 8192 tokens and uses MTMD with EmbeddingGemma 2. Remote images
+are sent one at a time; local requests contain up to eight. Image/text vectors share
+the selected model ID and dimensions. A failure retains the prior index atomically.
+Image chunks carry source_id and recording-relative start_ms; the index-details
+popup lists actual image counts. Missing-only backfill also picks up unindexed
+attachments. Disabling excludes stored image vectors from search; full reindex
+removes them. Deleting an attachment serializes with indexing and removes its
+vectors. This is visual similarity retrieval, not OCR or image captioning: text-only
+Ask AI receives an attachment/time descriptor, not a claim about unread image facts.
+
+Both status boxes default collapsed, expand independently and remain mounted across
+routes. Clear completed removes only successful queue entries, never meetings,
+recordings, active jobs, pending jobs or failures. Sidebar rail mode hides the boxes
+until expanded. Model/audio inference ownership and queue cancellation are unchanged.
+
+Local vision inference assembles text-marker embedding rows and image patches into
+one noncausal decode batch before mean pooling. Decoding MTMD chunks separately
+would discard image context in a bidirectional encoder. A small pinned C++ bridge
+exposes llama-ext.h's token-row lookup without compiler-specific symbol names.
+Native model/projector/context/batch/bitmap ownership is RAII scoped to each bounded
+request; the previous text model is dropped first. PNG/JPEG dimensions are checked
+before bitmap allocation. The helper shares the existing serial inference owner
+and refuses indexing during recording.
+
+Qualification: 66 isolated frontend files, production frontend and 476 CPU native
+tests passed (14 optional tests ignored). The new helper was run on the physical
+RTX 5080 with two synthetic 64x64 red/blue PNGs: it produced distinct normalized
+768-dimensional vectors and ranked each color query's matching image higher.
+The configured remote server returned distinct 768-dimensional vectors for those
+synthetic images and rejected malformed input. No private screenshots or meeting
+text were sent in this qualification. This is a narrow transport/GPU/retrieval check,
+not a document/OCR accuracy benchmark or complete interactive UI qualification.
+
+## Search source filters and model management
+The image-indexing switch sits directly below Semantic Search. App-managed backbone
+and mmproj information and download/uninstall controls sit under the local GGUF
+path (and remain available when Remote is selected). Uninstall serializes projector
+and backbone downloads, indexing and inference; it stops a helper mapping the
+removed model before removing fixed app-managed files/partials. Custom GGUF paths,
+meeting attachments and saved indexes are retained. Removing a required local
+backbone disables local semantic/image search; removing mmproj disables only local
+image search. Remote configuration remains enabled when local assets are removed.
+Local AI's embedding card separately reports projector installation and image opt-in.
+
+General search includes Meetings, Action Items, Transcript, Summary, Notes, People,
+Groups and Images filters, all initially selected. Native lexical filtering precedes
+the final limit, and semantic source filtering happens in SQL before ranking.
+Images retain their own attachment UUID and recording time rather than collapsing
+into a meeting/transcript result. Thumbnails are served only through the existing
+native meeting-image scope; selecting one opens that attachment in its meeting.
+Images match vectors in Hybrid/Semantic modes, not filename keyword matching.
+
+## All meetings view preferences
+The Meetings page persists title/group search, group/contact filters, date preset
+or absolute local-time range, sort and display limit under ultra-meetings-view-v1.
+Client hydration completes before preference writes, so navigation cannot overwrite
+saved choices with SSR defaults. Invalid stored values fall back to Past Month,
+Newest First and Show 25; Clear filters restores all those defaults and removes
+the person deep-link parameter. Batch selection and dialog state are not persisted.
+
+Quick ranges are Past Day (24 hours), Past Week (7 days), Past Month (one calendar
+month), Past Year (one calendar year) and Any Time. Relative ranges are capped at
+now and refresh each minute/on focus. The popover accepts local From/To datetimes
+and offers separate calendar popouts; invalid/reversed ranges cannot apply. The
+ending second is included in full. Calendar-month/year arithmetic clamps leap days
+and month ends. Any Time also includes undated rows.
+
+Filtering and all six sort modes precede Show 25/50/100/All slicing. Non-date sort
+modes remain one ordered section rather than being regrouped by recording date.
+Select-all/shift selection use only the displayed IDs. The toolbar count distinguishes
+visible rows from total matches; the page heading retains the complete library count.
+Sort sits to the right of Clear filters even when there are no matches. No meeting
+records, saved dates or native search/indexing settings are changed.
+
+Coverage: meetings-view.test.ts checks preference validation, calendar bounds and all sort orders. meeting-date-range.test.tsx checks rejected ranges, explicit apply, presets and the inclusive ending day. No native schema changes.
+
+Calendar buttons use a two-click range selection: From then To, or To then From
+when opened from the ending field. The second click cannot reverse the range;
+selecting both endpoints closes the calendar without applying the filter. Native
+datetime picker icons are hidden to avoid duplicate calendar affordances. The
+display-limit dropdown sits beside the visible/matching count. UI regressions
+cover both selection directions, disabled endpoints and explicit apply.

@@ -12,6 +12,8 @@
  * width and the meeting list.
  */
 
+import { ImportQueueProgress } from '@/components/ImportAudio/ImportQueueProgress';
+import { BatchProgress } from '@/components/meetings/BatchProgress';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -675,6 +677,10 @@ const Sidebar: React.FC = () => {
           )}
         </div>
 
+        <div className={cn('shrink-0 max-h-[45vh] overflow-y-auto px-3 py-2 space-y-2', !expanded && 'hidden')}>
+          <ImportQueueProgress />
+          <BatchProgress />
+        </div>
         {/* Footer */}
         {/* h-14 matches the meeting page's playback bar, so their top borders line up. */}
         <div className={cn('mx-3 mt-auto flex h-14 shrink-0 flex-col justify-center border-t transition-colors', expanded ? 'border-af-border' : 'border-transparent')}>

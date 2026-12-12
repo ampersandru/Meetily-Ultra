@@ -7,6 +7,8 @@
  *
  * `/meetings?person=<id>` opens it filtered to one contact.
  */
+import { MeetingDateRange } from '@/components/meetings/MeetingDateRange';
+import {DEFAULT_MEETINGS_VIEW,MEETINGS_VIEW_KEY,readMeetingsView,withinMeetingRange,compareMeetings,SORT_LABELS,type MeetingSort,type MeetingLimit} from '@/lib/meetings-view';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { invoke } from '@tauri-apps/api/core';
@@ -62,10 +64,6 @@ import { onWorkspaceChange } from '@/lib/workspace-api';
 import { normalizeSummary, shortTopicLabel } from '@/lib/summary-buckets';
 import type { PersonProfile } from '@/types';
 
-type Sort = 'newest' | 'oldest' | 'longest';
-type Range = 'any' | 'week' | 'month' | 'year';
-
-const RANGE_DAYS: Record<Range, number | null> = { any: null, week: 7, month: 31, year: 366 };
 const ALL_GROUPS = '__all__';
 const NO_GROUP = '__none__';
 
@@ -96,13 +94,15 @@ export default function MeetingsPage() {
   const { groups, groupById, people } = useWorkspace();
   const { openImportDialog } = useImportDialog();
 
-  const [query, setQuery] = useState('');
-  const [groupFilter, setGroupFilter] = useState<string>(ALL_GROUPS);
-  const [personFilter, setPersonFilter] = useState<string | null>(null);
-  // Meetings where the chosen contact is a named speaker; null while loading.
+  const [view,setView]=useState({...DEFAULT_MEETINGS_VIEW});
+  const [preferencesLoaded,setPreferencesLoaded]=useState(false);
+  const [now,setNow]=useState(()=>Date.now());
+  const {query,groupFilter,personFilter,range,sort,limit}=view;
+  const setQuery=(query:string)=>setView(v=>({...v,query}));
+  const setGroupFilter=(groupFilter:string)=>setView(v=>({...v,groupFilter}));
+  const setPersonFilter=(personFilter:string|null)=>setView(v=>({...v,personFilter}));
+  const setSort=(sort:MeetingSort)=>setView(v=>({...v,sort}));
   const [personMeetings, setPersonMeetings] = useState<Set<string> | null>(null);
-  const [range, setRange] = useState<Range>('any');
-  const [sort, setSort] = useState<Sort>('newest');
   const [batchOpen, setBatchOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -113,9 +113,19 @@ export default function MeetingsPage() {
   const [moveOpen, setMoveOpen] = useState(false);
 
   useEffect(() => {
-    const requested = new URLSearchParams(window.location.search).get('person');
-    if (requested) setPersonFilter(requested);
-  }, []);
+    let saved={...DEFAULT_MEETINGS_VIEW};
+    try {saved=readMeetingsView(localStorage.getItem(MEETINGS_VIEW_KEY));}catch{}
+    const requested=new URLSearchParams(window.location.search).get('person');
+    if(requested && requested.length<=200)saved.personFilter=requested;
+    setView(saved);setPreferencesLoaded(true);
+  },[]);
+  useEffect(()=>{
+    if(preferencesLoaded)try{localStorage.setItem(MEETINGS_VIEW_KEY,JSON.stringify(view));}catch{}
+  },[view,preferencesLoaded]);
+  useEffect(()=>{
+    const refresh=()=>setNow(Date.now());const timer=setInterval(refresh,60000);
+    window.addEventListener('focus',refresh);return()=>{clearInterval(timer);window.removeEventListener('focus',refresh);};
+  },[]);
 
   const choosePerson = (personId: string | null) => {
     setPersonFilter(personId);
@@ -165,16 +175,11 @@ export default function MeetingsPage() {
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    const days = RANGE_DAYS[range];
-    const cutoff = days ? Date.now() - days * 86_400_000 : null;
     const list = meetings.filter((meeting) => {
       if (personFilter && personMeetings && !personMeetings.has(meeting.id)) return false;
       if (groupFilter === NO_GROUP && meeting.group_id) return false;
       if (groupFilter !== ALL_GROUPS && groupFilter !== NO_GROUP && meeting.group_id !== groupFilter) return false;
-      if (cutoff !== null) {
-        const date = parseDate(meeting.created_at);
-        if (!date || date.getTime() < cutoff) return false;
-      }
+      if (!withinMeetingRange(meeting.created_at,view,now)) return false;
       if (needle) {
         const title = displayTitle(meeting.title, meeting.created_at).toLowerCase();
         const group = groupById(meeting.group_id)?.name.toLowerCase() ?? '';
@@ -182,26 +187,23 @@ export default function MeetingsPage() {
       }
       return true;
     });
-    return list.sort((a, b) => {
-      if (sort === 'longest') return (b.duration_seconds ?? 0) - (a.duration_seconds ?? 0);
-      const order = (a.created_at ?? '').localeCompare(b.created_at ?? '');
-      return sort === 'oldest' ? order : -order;
-    });
-  }, [meetings, query, groupFilter, personFilter, personMeetings, range, sort, groupById]);
+    return list.sort((a,b)=>compareMeetings(a,b,sort));
+  }, [meetings, query, groupFilter, personFilter, personMeetings, view, sort, groupById,now,todayKey]);
+  const visible=useMemo(()=>limit==='all'?filtered:filtered.slice(0,limit),[filtered,limit]);
 
   const sections = useMemo(() => {
-    if (sort === 'longest') return [{ title: 'Longest first', meetings: filtered }];
+    if (sort !== 'newest' && sort !== 'oldest') return [{ title: SORT_LABELS[sort], meetings: visible }];
     const now = new Date();
     const map = new Map<string, CurrentMeeting[]>();
-    for (const meeting of filtered) {
+    for (const meeting of visible) {
       const date = parseDate(meeting.created_at);
       const title = date ? dateSection(date, now) : 'Undated';
       map.set(title, [...(map.get(title) ?? []), meeting]);
     }
     return [...map.entries()].map(([title, items]) => ({ title, meetings: items }));
-  }, [filtered, sort, todayKey]);
+  }, [visible, sort, todayKey]);
 
-  const orderedIds = useMemo(() => filtered.map((meeting) => meeting.id), [filtered]);
+  const orderedIds = useMemo(() => visible.map((meeting) => meeting.id), [visible]);
   const toggleExpanded = useCallback((ids: string[]) => {
     setExpanded((current) => {
       const next = new Set(current);
@@ -211,7 +213,7 @@ export default function MeetingsPage() {
     });
   }, []);
   const selecting = selected.size > 0;
-  const filtersActive = query.trim() !== '' || groupFilter !== ALL_GROUPS || personFilter !== null || range !== 'any';
+  const filtersActive = query.trim() !== '' || groupFilter !== ALL_GROUPS || personFilter !== null || range !== 'month' || sort !== 'newest' || limit !== 25;
 
   // Keep only selections that still exist in the library.
   useEffect(() => {
@@ -263,10 +265,8 @@ export default function MeetingsPage() {
   };
 
   const clearFilters = () => {
-    setQuery('');
-    setGroupFilter(ALL_GROUPS);
-    choosePerson(null);
-    setRange('any');
+    setView({...DEFAULT_MEETINGS_VIEW});
+    window.history.replaceState(window.history.state,'',window.location.pathname);
   };
 
   const exportList = (ids: string[]) =>
@@ -275,7 +275,6 @@ export default function MeetingsPage() {
       .map((meeting) => ({ ...meeting, groupName: groupById(meeting.group_id)?.name ?? null }));
 
   const summaryLine = [
-    `${meetings.length} meeting${meetings.length === 1 ? '' : 's'}`,
     totalDuration(meetings),
     groups.length > 0 ? `${groups.length} group${groups.length === 1 ? '' : 's'}` : null,
   ]
@@ -287,7 +286,7 @@ export default function MeetingsPage() {
       <div className="mx-auto w-full max-w-5xl px-8 pb-32 pt-10 animate-af-rise">
         <PageHeader
           title="All meetings"
-          description={summaryLine}
+          description={<span className="inline-flex flex-wrap items-center gap-2"><span>{meetings.length} meeting{meetings.length===1?'':'s'}</span>{summaryLine && <span>· {summaryLine}</span>}</span>}
           actions={
             <Button variant="secondary" size="sm" onClick={() => openImportDialog()}>
               <FileAudio />
@@ -305,6 +304,7 @@ export default function MeetingsPage() {
               placeholder="Filter by title or group"
               className="pl-9"
               aria-label="Filter meetings"
+              maxLength={500}
             />
           </div>
           <Select value={groupFilter} onValueChange={setGroupFilter}>
@@ -335,27 +335,15 @@ export default function MeetingsPage() {
             triggerClassName="w-44 text-af-text"
             aria-label="Contact"
           />
-          <Select value={range} onValueChange={(value) => setRange(value as Range)}>
-            <SelectTrigger className="w-36" aria-label="Date range">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="any">Any time</SelectItem>
-              <SelectItem value="week">Past week</SelectItem>
-              <SelectItem value="month">Past month</SelectItem>
-              <SelectItem value="year">Past year</SelectItem>
-            </SelectContent>
-          </Select>
-          <Select value={sort} onValueChange={(value) => setSort(value as Sort)}>
-            <SelectTrigger className="w-36" aria-label="Sort">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="newest">Newest first</SelectItem>
-              <SelectItem value="oldest">Oldest first</SelectItem>
-              <SelectItem value="longest">Longest first</SelectItem>
-            </SelectContent>
-          </Select>
+          <MeetingDateRange view={view} onChange={(range,from,to)=>setView(v=>({...v,range,from,to}))}/>
+
+        </div>
+
+        <div className="mt-5 flex flex-wrap items-center gap-3 px-3 pb-1 text-[11px] font-medium text-af-text-4">
+          {visible.length>0 && <Checkbox checked={orderedIds.length>0 && orderedIds.every(id=>selected.has(id))?true:orderedIds.some(id=>selected.has(id))?'indeterminate':false} onCheckedChange={checked=>setSelected(checked===true?new Set(orderedIds):new Set())} aria-label="Select all shown"/>}
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2"><span>{visible.length} of {filtered.length} matching meetings shown</span><Select value={String(limit)} onValueChange={value=>setView(v=>({...v,limit:(value==='all'?'all':Number(value)) as MeetingLimit}))}><SelectTrigger className="h-7 w-28 text-xs" aria-label="Meetings to display"><SelectValue/></SelectTrigger><SelectContent>{(['25','50','100','all'] as const).map(value=><SelectItem key={value} value={value}>Show {value==='all'?'All':value}</SelectItem>)}</SelectContent></Select></div>
+          <div className="ml-auto flex items-center gap-2"><button type="button" onClick={clearFilters} disabled={!filtersActive} className="rounded px-1.5 py-0.5 hover:bg-af-hover disabled:opacity-40">Clear filters</button>
+          <Select value={sort} onValueChange={value=>setSort(value as MeetingSort)}><SelectTrigger className="h-8 w-36 text-xs" aria-label="Sort meetings"><SelectValue/></SelectTrigger><SelectContent>{Object.entries(SORT_LABELS).map(([value,label])=><SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select></div>
         </div>
 
         <div className="mt-5">
@@ -392,21 +380,6 @@ export default function MeetingsPage() {
             />
           ) : (
             <>
-              <div className="flex items-center gap-3 px-3 pb-1 text-[11px] font-medium text-af-text-4">
-                <Checkbox
-                  checked={selected.size > 0 && orderedIds.every((id) => selected.has(id)) ? true : selected.size > 0 ? 'indeterminate' : false}
-                  onCheckedChange={(checked) => setSelected(checked === true ? new Set(orderedIds) : new Set())}
-                  aria-label="Select all shown"
-                />
-                <span className="flex-1">
-                  {filtersActive ? `${filtered.length} of ${meetings.length} shown` : `${filtered.length} meetings`}
-                </span>
-                {filtersActive && (
-                  <button type="button" onClick={clearFilters} className="rounded px-1.5 py-0.5 transition-colors hover:bg-af-hover hover:text-af-text-2">
-                    Clear filters
-                  </button>
-                )}
-              </div>
               {sections.map((section, sectionIndex) => (
                 <section key={section.title} className="mt-3 first:mt-1">
                   <div className="flex items-center gap-1 px-3 pb-1">

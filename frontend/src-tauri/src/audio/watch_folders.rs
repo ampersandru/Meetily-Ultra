@@ -16,6 +16,15 @@ const WATCH_EXTENSIONS: [&str; 11] = [
 pub struct WatchFolderConfig {
     pub enabled: bool,
     pub folders: Vec<String>,
+    #[serde(default = "default_auto_transcribe")]
+    pub auto_transcribe: bool,
+    #[serde(default = "default_options")]
+    pub options: crate::import_queue::Options,
+}
+
+fn default_auto_transcribe() -> bool { true }
+fn default_options() -> crate::import_queue::Options {
+    crate::import_queue::Options { diarize: true, ..Default::default() }
 }
 
 impl Default for WatchFolderConfig {
@@ -23,6 +32,8 @@ impl Default for WatchFolderConfig {
         Self {
             enabled: false,
             folders: Vec::new(),
+            auto_transcribe: true,
+            options: default_options(),
         }
     }
 }
@@ -93,11 +104,13 @@ pub fn init_watch_folder_worker<R: Runtime>(app: AppHandle<R>) {
             tokio::time::sleep(Duration::from_secs(5)).await;
 
             let config = load_config();
-            if !config.enabled || config.folders.is_empty() {
+            if !config.enabled || !config.auto_transcribe || config.folders.is_empty() {
                 file_sizes.clear();
                 continue;
             }
 
+            // Do not consume watched files while an explicit import queue owns the engine.
+            if crate::import_queue::is_running() || crate::audio::import::is_import_in_progress() {continue;}
             let mut processed = load_processed();
             let mut newly_processed = false;
 
@@ -168,8 +181,7 @@ pub fn init_watch_folder_worker<R: Runtime>(app: AppHandle<R>) {
                             file_sizes.remove(&path);
 
                             info!("📂 Watch folder found new file: {:?}", path);
-                            processed.insert(canonical_key.clone());
-                            newly_processed = true;
+
 
                             let _ = app.emit(
                                 "watch-folder-importing",
@@ -180,32 +192,18 @@ pub fn init_watch_folder_worker<R: Runtime>(app: AppHandle<R>) {
                                 }),
                             );
 
-                            let app_clone = app.clone();
-                            let file_path_str = canonical_key.clone();
-                            let title = path
-                                .file_stem()
-                                .and_then(|s| s.to_str())
-                                .unwrap_or("Imported Recording")
-                                .to_string();
-
-                            tauri::async_runtime::spawn(async move {
-                                let res = crate::audio::import::start_import(
-                                    app_clone,
-                                    file_path_str,
-                                    title,
-                                    None,
-                                    None,
-                                    None,
-                                    Some(true),
-                                    None,
-                                    None,
-                                )
-                                .await;
-
-                                if let Err(e) = res {
-                                    error!("Watch folder import failed: {}", e);
+                            // Admission persists processing options and one durable queue owns
+                            // inference. Mark scanned paths only after successful admission.
+                            match crate::import_queue::start_import_queue(
+                                app.clone(), vec![canonical_key.clone()], config.options.clone(), false,
+                            ).await {
+                                Ok(()) => {
+                                    processed.insert(canonical_key.clone());
+                                    newly_processed = true;
                                 }
-                            });
+                                Err(error) => error!("Watch folder queue admission failed: {error}"),
+                            }
+
                         }
                     }
                 }
@@ -231,6 +229,8 @@ pub async fn api_get_watch_folders() -> Result<WatchFolderConfig, String> {
 pub async fn api_set_watch_folders(
     enabled: bool,
     folders: Vec<String>,
+    auto_transcribe: Option<bool>,
+    options: Option<crate::import_queue::Options>,
 ) -> Result<WatchFolderConfig, String> {
     let clean_folders: Vec<String> = folders
         .into_iter()
@@ -238,9 +238,11 @@ pub async fn api_set_watch_folders(
         .filter(|f| !f.is_empty())
         .collect();
 
+    let old = load_config();
     let config = WatchFolderConfig {
-        enabled,
-        folders: clean_folders,
+        enabled, folders: clean_folders,
+        auto_transcribe: auto_transcribe.unwrap_or(old.auto_transcribe),
+        options: options.unwrap_or(old.options),
     };
     save_config(&config).map_err(|e| e.to_string())?;
     Ok(config)
@@ -280,4 +282,26 @@ pub async fn api_pick_watch_folder<R: Runtime>(
     })
     .await
     .map_err(|error| format!("Watch folder dialog failed: {error}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn older_watch_configs_keep_transcription_and_speaker_detection() {
+        let c: WatchFolderConfig = serde_json::from_str(r#"{"enabled":true,"folders":["a"]}"#).unwrap();
+        assert!(c.auto_transcribe && c.options.diarize);
+    }
+    #[test]
+    fn watch_options_roundtrip_the_selected_model_and_post_processing() {
+        let mut c = WatchFolderConfig::default();
+        c.auto_transcribe = false;
+        c.options.provider = Some("cohere".into());
+        c.options.model = Some("nano-Q8_0".into());
+        c.options.summary = true; c.options.reindex = true; c.options.use_file_date = true;
+        let restored: WatchFolderConfig = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert!(!restored.auto_transcribe);
+        assert_eq!(restored.options.model.as_deref(), Some("nano-Q8_0"));
+        assert!(restored.options.summary && restored.options.reindex && restored.options.use_file_date);
+    }
 }

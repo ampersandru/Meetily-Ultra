@@ -68,6 +68,9 @@ pub mod paths;
 pub mod state;
 pub mod summary;
 mod meeting_batch;
+mod transcript_editor;
+mod meeting_tools;
+mod import_queue;
 pub mod tray;
 pub mod utils;
 pub mod whisper_engine;
@@ -837,7 +840,28 @@ pub fn run() {
             database::repositories::person::api_global_search,
             meeting_batch::start_meeting_batch,
             meeting_batch::get_meeting_batch_status,
+            meeting_batch::clear_completed_batch_entries,
+            transcript_editor::get_transcript_document,
+            transcript_editor::edit_transcript,
+            transcript_editor::get_transcript_annotations,
+            transcript_editor::add_inline_annotation,
+            transcript_editor::remove_inline_bookmark,
+            transcript_editor::save_live_annotations,
+            meeting_tools::search_meeting_transcript,
+            meeting_tools::get_meeting_index_details,
+            meeting_tools::align_edited_segment,
+            import_queue::select_import_folder,
+            import_queue::expand_import_paths,
+            import_queue::select_import_files,
+            import_queue::start_import_queue,
+            import_queue::get_import_queue,
+            import_queue::clear_completed_imports,
+            import_queue::cancel_import_queue,
             embeddings::commands::get_embedding_settings,
+            embeddings::commands::get_embedding_assets,
+            embeddings::commands::uninstall_embedding_asset,
+            embeddings::images::get_image_embedding_status,
+            embeddings::images::enable_image_embeddings,
             embeddings::commands::save_embedding_settings,
             embeddings::commands::test_remote_embedding_server,
             embeddings::commands::get_local_embedding_model_status,

@@ -9,6 +9,7 @@
  * the meeting at that moment.
  */
 
+import { SearchImagePreview } from './SearchImagePreview';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { invoke } from '@tauri-apps/api/core';
@@ -76,6 +77,8 @@ const RESULT_GROUPS: Array<{ kind: ResultKind; heading: string }> = [
   { kind: 'action', heading: 'Action items' },
   { kind: 'transcript', heading: 'Said in a meeting' },
   { kind: 'summary', heading: 'In a summary' },
+  { kind: 'notes', heading: 'Notes' },
+  { kind: 'image', heading: 'Images' },
 ];
 
 const matches = (command: Command, query: string) => {
@@ -106,6 +109,7 @@ export default function GlobalSearchDialog() {
   const [theme, setTheme] = useAppTheme();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [sourceKinds, setSourceKinds] = useState<string[]>(RESULT_GROUPS.map(group=>group.kind));
   const [searchMode, setSearchMode] = useState<SearchMode>('hybrid');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
@@ -159,6 +163,7 @@ export default function GlobalSearchDialog() {
           query: trimmed,
           limit: 40,
           mode: searchMode,
+          sourceKinds,
         });
         if (requestId === requestIdRef.current) setResults(next ?? []);
       } catch (searchError) {
@@ -171,7 +176,7 @@ export default function GlobalSearchDialog() {
       }
     }, 220);
     return () => window.clearTimeout(timer);
-  }, [open, query, searchMode]);
+  }, [open, query, searchMode, sourceKinds]);
 
   const close = () => {
     requestIdRef.current += 1;
@@ -263,7 +268,7 @@ export default function GlobalSearchDialog() {
   const shownDestinations = trimmed ? destinations.filter((command) => matches(command, trimmed)) : destinations;
   const shownThemes = trimmed ? themeCommands.filter((command) => matches(command, trimmed)) : [];
   const shownGroupCommands = trimmed && !isRecording ? groupCommands.filter((command) => matches(command, trimmed)).slice(0, 3) : [];
-  const recent = trimmed ? [] : meetings.slice(0, 5);
+  const recent = trimmed || !sourceKinds.includes('meeting') ? [] : meetings.slice(0, 5);
 
   const select = (result: SearchResult) => {
     switch (result.kind) {
@@ -275,6 +280,10 @@ export default function GlobalSearchDialog() {
         return result.meetingId
           ? go(meetingLink(result.meetingId, { transcriptId: result.transcriptId ?? result.id, time: result.audioStartTime }))
           : undefined;
+      case 'image':
+        return result.meetingId ? go(meetingLink(result.meetingId,{time:result.audioStartTime})+`&image=${encodeURIComponent(result.id)}`) : undefined;
+      case 'notes':
+        return result.meetingId ? go(meetingLink(result.meetingId)+'&section=notes') : undefined;
       case 'action':
         return result.meetingId ? go(meetingLink(result.meetingId, { time: result.audioStartTime })) : undefined;
       default: {
@@ -316,8 +325,9 @@ export default function GlobalSearchDialog() {
         </CommandItem>
       );
     }
+    if(result.kind==='image' && result.meetingId) return <CommandItem key={`image-${result.id}`} value={`image-${result.id}`} onSelect={()=>select(result)} className="items-start py-2"><SearchImagePreview meetingId={result.meetingId} imageId={result.id}/><span className="min-w-0 flex-1"><span className="text-sm">{result.title}</span><span className="block text-xs text-af-text-3">Screenshot{result.audioStartTime==null?'':` · ${stamp(result.audioStartTime)}`}</span></span></CommandItem>;
     const icon =
-      result.kind === 'transcript' ? <MessageSquareText /> : result.kind === 'summary' ? <FileText /> : result.kind === 'action' ? <CircleCheck /> : <CalendarDays />;
+      result.kind === 'transcript' ? <MessageSquareText /> : (result.kind === 'summary' || result.kind === 'notes') ? <FileText /> : result.kind === 'action' ? <CircleCheck /> : <CalendarDays />;
     const meta = [
       result.kind === 'transcript' || result.kind === 'action' ? result.speaker : null,
       result.audioStartTime != null && (result.kind === 'transcript' || result.kind === 'action') ? stamp(result.audioStartTime) : null,
@@ -404,6 +414,11 @@ export default function GlobalSearchDialog() {
         </div>
       </div>
 
+      <div aria-label="Search sources" className="flex flex-wrap gap-x-3 gap-y-2 border-b border-af-border px-4 py-2 text-xs">
+        {RESULT_GROUPS.map(({kind,heading})=><label key={kind} className="flex items-center gap-1"><input type="checkbox" checked={sourceKinds.includes(kind)} onChange={e=>setSourceKinds(old=>e.target.checked?[...old,kind]:old.filter(k=>k!==kind))}/>{{meeting:'Meetings',action:'Action Items',transcript:'Transcript',summary:'Summary',person:'People',group:'Groups',image:'Images',notes:'Notes'}[kind]??heading}</label>)}
+        {searchMode==='keyword' && sourceKinds.includes('image') && <p className="w-full text-af-text-3">Image matches use Hybrid or Semantic search.</p>}
+      </div>
+
       <CommandList className="max-h-[min(64vh,540px)] px-1.5 py-1.5">
         {nothingFound && (
           <div className="px-6 py-12 text-center">
@@ -422,7 +437,7 @@ export default function GlobalSearchDialog() {
         {shownGroupCommands.length > 0 && <CommandGroup heading="Record">{shownGroupCommands.map(commandItem)}</CommandGroup>}
 
         {RESULT_GROUPS.map(({ kind, heading }) => {
-          const items = results.filter((result) => result.kind === kind);
+          const items = results.filter((result) => result.kind === kind && sourceKinds.includes(kind));
           return items.length > 0 ? (
             <CommandGroup key={kind} heading={heading}>
               {items.map(resultItem)}

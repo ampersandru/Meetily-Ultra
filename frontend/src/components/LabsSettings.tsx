@@ -1,4 +1,5 @@
 'use client';
+import { WatchFolderProcessingOptions } from '@/components/WatchFolderProcessingOptions';
 
 /**
  * Settings > Labs: experimental features, each off until it is turned on.
@@ -150,7 +151,7 @@ function WatchFoldersCard() {
   const handleToggle = async (checked: boolean) => {
     setBusy(true);
     try {
-      const updated = await setWatchFolders(checked, config.folders);
+      const updated = await setWatchFolders(checked, config.folders, config.autoTranscribe, config.options);
       setConfig(updated);
       toast.success(checked ? 'Watch folders monitoring enabled' : 'Watch folders disabled');
     } catch (e: any) {
@@ -210,6 +211,7 @@ function WatchFoldersCard() {
 
       {config.enabled && (
         <div className="mt-4 sm:pl-[52px] space-y-3">
+          <WatchFolderProcessingOptions config={config} onSaved={setConfig} />
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-af-text-3">Monitored Folders</span>
             <Button

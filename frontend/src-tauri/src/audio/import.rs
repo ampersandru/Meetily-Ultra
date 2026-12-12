@@ -26,6 +26,8 @@ use super::recording_preferences::get_default_recordings_folder;
 
 /// Global flag to track if import is in progress
 static IMPORT_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+// Queue events must not trigger the single-file dialog navigation/cancellation.
+static QUEUED_IMPORT: AtomicBool = AtomicBool::new(false);
 
 /// Global flag to signal cancellation
 static IMPORT_CANCELLED: AtomicBool = AtomicBool::new(false);
@@ -49,6 +51,7 @@ impl ImportGuard {
 
 impl Drop for ImportGuard {
     fn drop(&mut self) {
+        QUEUED_IMPORT.store(false, Ordering::SeqCst);
         IMPORT_IN_PROGRESS.store(false, Ordering::SeqCst);
     }
 }
@@ -264,8 +267,67 @@ pub async fn start_import<R: Runtime>(
     diarization_engine: Option<String>,
     num_speakers: Option<usize>,
 ) -> Result<ImportResult> {
+    if crate::import_queue::is_running() {
+        return Err(anyhow!("A batch file import owns the import engine"));
+    }
+    start_import_internal(
+        app,
+        source_path,
+        title,
+        language,
+        model,
+        provider,
+        diarize,
+        diarization_engine,
+        num_speakers,
+        false,
+        None,
+    )
+    .await
+}
+pub async fn start_queued_import<R: Runtime>(
+    app: AppHandle<R>,
+    source_path: String,
+    title: String,
+    language: Option<String>,
+    model: Option<String>,
+    provider: Option<String>,
+    diarize: Option<bool>,
+    diarization_engine: Option<String>,
+    num_speakers: Option<usize>,
+    recording_date:Option<DateTime<Utc>>,
+) -> Result<ImportResult> {
+    start_import_internal(
+        app,
+        source_path,
+        title,
+        language,
+        model,
+        provider,
+        diarize,
+        diarization_engine,
+        num_speakers,
+        true,
+        recording_date,
+    )
+    .await
+}
+async fn start_import_internal<R: Runtime>(
+    app: AppHandle<R>,
+    source_path: String,
+    title: String,
+    language: Option<String>,
+    model: Option<String>,
+    provider: Option<String>,
+    diarize: Option<bool>,
+    diarization_engine: Option<String>,
+    num_speakers: Option<usize>,
+    queued: bool,
+    recording_date:Option<DateTime<Utc>>,
+) -> Result<ImportResult> {
     // Acquire guard - ensures flag is cleared even on panic/early return
     let _guard = ImportGuard::acquire().map_err(|e| anyhow!(e))?;
+    QUEUED_IMPORT.store(queued, Ordering::SeqCst);
 
     // Reset cancellation flag
     IMPORT_CANCELLED.store(false, Ordering::SeqCst);
@@ -282,6 +344,7 @@ pub async fn start_import<R: Runtime>(
         diarize,
         diarization_engine,
         num_speakers,
+        recording_date,
     )
     .await;
     drop(batch_lease);
@@ -295,7 +358,11 @@ pub async fn start_import<R: Runtime>(
     match &result {
         Ok(res) => {
             let _ = app.emit(
-                "import-complete",
+                if QUEUED_IMPORT.load(Ordering::SeqCst) {
+                    "queue-import-complete"
+                } else {
+                    "import-complete"
+                },
                 serde_json::json!({
                     "meeting_id": res.meeting_id,
                     "title": res.title,
@@ -306,7 +373,11 @@ pub async fn start_import<R: Runtime>(
         }
         Err(e) => {
             let _ = app.emit(
-                "import-error",
+                if QUEUED_IMPORT.load(Ordering::SeqCst) {
+                    "queue-import-error"
+                } else {
+                    "import-error"
+                },
                 ImportError {
                     error: e.to_string(),
                 },
@@ -328,6 +399,7 @@ async fn run_import<R: Runtime>(
     diarize: Option<bool>,
     diarization_engine: Option<String>,
     num_speakers: Option<usize>,
+    recording_date:Option<DateTime<Utc>>,
 ) -> Result<ImportResult> {
     let source = PathBuf::from(&source_path);
     let title_is_manual = is_import_title_manual(&title, &source);
@@ -394,7 +466,8 @@ async fn run_import<R: Runtime>(
 
     // If source is a video container (mp4, webm, mov, mkv), store once as video.<ext>.
     // Otherwise store as audio.<ext>. Never duplicate the same file into both.
-    let is_video = ["mp4", "webm", "mov", "mkv"].contains(&ext_lower.as_str());
+    let probe = source_path.clone();
+    let is_video = ["mp4", "webm", "mov", "mkv"].contains(&ext_lower.as_str()) && tokio::task::spawn_blocking(move || super::media_probe::has_picture(std::path::Path::new(&probe))).await.unwrap_or(false);
     let dest_filename = if is_video {
         format!("video.{}", ext_lower)
     } else {
@@ -537,7 +610,11 @@ async fn run_import<R: Runtime>(
 
         // Emit warning to frontend
         let _ = app.emit(
-            "import-warning",
+            if QUEUED_IMPORT.load(Ordering::SeqCst) {
+                "queue-import-warning"
+            } else {
+                "import-warning"
+            },
             ImportWarning {
                 warning: "No speech detected in audio file".to_string(),
                 details: Some(
@@ -720,7 +797,7 @@ async fn run_import<R: Runtime>(
     emit_progress(&app, "saving", 85, "Creating meeting...");
 
     // Create transcript segments
-    let recording_started_at = Utc::now();
+    let recording_started_at = recording_date.unwrap_or_else(Utc::now);
     let segments = create_transcript_segments_with_words(&all_transcripts, recording_started_at)?;
 
     // Save to database
@@ -759,22 +836,8 @@ async fn run_import<R: Runtime>(
 
     // Optional post-import speaker diarization
     let should_diarize = diarize.unwrap_or(true);
-    let engine_to_use = match diarization_engine.as_deref() {
-        Some("nemotron") if crate::diarization::nemotron_models_available() => "nemotron".to_string(),
-        Some("pyannote") if crate::diarization::pyannote_models_available() => "pyannote".to_string(),
-        _ => {
-            let active = crate::diarization::get_active_engine();
-            if crate::diarization::models_available_for_engine(&active) {
-                active
-            } else if crate::diarization::pyannote_models_available() {
-                "pyannote".to_string()
-            } else if crate::diarization::nemotron_models_available() {
-                "nemotron".to_string()
-            } else {
-                active
-            }
-        }
-    };
+    // Respect the selected engine even when unavailable; do not substitute one.
+    let engine_to_use = diarization_engine.unwrap_or_else(crate::diarization::get_active_engine);
 
     if should_diarize && crate::diarization::models_available_for_engine(&engine_to_use) {
         let display_engine = if engine_to_use.eq_ignore_ascii_case("nemotron") {
@@ -825,7 +888,11 @@ async fn run_import<R: Runtime>(
 /// Emit progress event
 fn emit_progress<R: Runtime>(app: &AppHandle<R>, stage: &str, progress: u32, message: &str) {
     let _ = app.emit(
-        "import-progress",
+        if QUEUED_IMPORT.load(Ordering::SeqCst) {
+            "queue-import-progress"
+        } else {
+            "import-progress"
+        },
         ImportProgress {
             stage: stage.to_string(),
             progress_percentage: progress,
@@ -907,7 +974,7 @@ fn is_import_title_manual(title: &str, source: &Path) -> bool {
     source
         .file_name()
         .and_then(|name| name.to_str())
-        .map(|filename| title.trim() != filename)
+        .map(|filename| title.trim()!=filename && Some(title.trim())!=source.file_stem().and_then(|s|s.to_str()))
         .unwrap_or(true)
 }
 
@@ -1165,6 +1232,9 @@ pub async fn start_import_audio_command<R: Runtime>(
     diarization_engine: Option<String>,
     num_speakers: Option<usize>,
 ) -> Result<ImportStarted, String> {
+    if crate::import_queue::is_running() {
+        return Err("The batch import queue owns the import engine".into());
+    }
     // Check if import is already in progress (guard will be acquired in start_import)
     if IMPORT_IN_PROGRESS.load(Ordering::SeqCst) {
         return Err("Import already in progress".to_string());
@@ -1198,6 +1268,9 @@ pub async fn start_import_audio_command<R: Runtime>(
 /// Cancel ongoing import
 #[tauri::command]
 pub async fn cancel_import_command() -> Result<(), String> {
+    if QUEUED_IMPORT.load(Ordering::SeqCst) {
+        return Err("Use Stop after current file in the import queue".into());
+    }
     if !is_import_in_progress() {
         return Err("No import in progress".to_string());
     }
@@ -1234,6 +1307,7 @@ mod tests {
     fn imported_filename_is_automatic_until_edited() {
         let source = Path::new("recording.mp4");
         assert!(!is_import_title_manual("recording.mp4", source));
+        assert!(!is_import_title_manual("recording", source));
         assert!(is_import_title_manual("Customer Interview", source));
     }
 
