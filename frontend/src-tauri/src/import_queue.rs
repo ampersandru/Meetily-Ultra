@@ -127,9 +127,9 @@ pub async fn select_import_folder<R: Runtime>(app: AppHandle<R>) -> Result<Vec<S
     let paths = tokio::task::spawn_blocking(move || {
         app.dialog()
             .file()
-            .blocking_pick_folder()
-            .map(|p| vec![p.to_string()])
+            .blocking_pick_folders()
             .unwrap_or_default()
+            .into_iter().map(|p| p.to_string()).collect()
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -178,12 +178,16 @@ pub async fn start_import_queue<R: Runtime>(
     let state = app.state::<AppState>();
     let pool = state.db_manager.pool();
     if options.provider.is_none() && !paths.is_empty() {
-        let c = SettingsRepository::get_transcript_config(pool)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or("Choose a transcription model")?;
-        options.provider = Some(c.provider);
-        options.model = Some(c.model);
+        if let Some((provider, model)) = SettingsRepository::get_post_call_transcript_config(pool)
+            .await.map_err(|e| e.to_string())?.filter(|(provider,_)| provider != "live") {
+            options.provider = Some(provider);
+            options.model = Some(model);
+        } else {
+            let c = SettingsRepository::get_transcript_config(pool)
+                .await.map_err(|e| e.to_string())?.ok_or("Choose a transcription model")?;
+            options.provider = Some(c.provider);
+            options.model = Some(c.model);
+        }
     }
     if options.diarization_engine.is_none() {
         options.diarization_engine = Some(crate::diarization::get_active_engine())

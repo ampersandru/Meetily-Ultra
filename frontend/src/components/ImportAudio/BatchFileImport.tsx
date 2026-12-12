@@ -82,7 +82,7 @@ export function BatchFileImport({
             )
           }
         >
-          Select folder
+          Select folders
         </Button>
         <Button
           size="sm"

@@ -1,4 +1,5 @@
 "use client";
+import { EditorPlaybackText } from "./EditorPlaybackText";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
@@ -322,7 +323,7 @@ export function TranscriptEditor({
                 </div>
               </>
             ) : (
-              <p className="whitespace-pre-wrap break-words">{l.transcript}</p>
+              <EditorPlaybackText line={l} onSeek={onSeek} />
             )}
             {
               <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">

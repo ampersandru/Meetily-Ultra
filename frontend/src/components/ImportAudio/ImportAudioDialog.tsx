@@ -1,3 +1,4 @@
+import { importModelDefault } from "@/lib/import-model-default";
 import { BatchFileImport } from './BatchFileImport';
 import { COHERE_LANGUAGES } from '@/lib/cohere';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
@@ -91,6 +92,7 @@ export function ImportAudioDialog({
   const { selectedLanguage, transcriptModelConfig } = useConfig();
 
   const [title, setTitle] = useState('');
+  const [defaultModelReady, setDefaultModelReady] = useState(false);
   const [selectedLang, setSelectedLang] = useState(selectedLanguage || 'auto');
   const [showAdvanced, setShowAdvanced] = useState(true);
   const [titleModifiedByUser, setTitleModifiedByUser] = useState(false);
@@ -223,8 +225,10 @@ export function ImportAudioDialog({
         });
       }
 
-      // Fetch available models using centralized hook
-      fetchModels();
+      setDefaultModelReady(false);
+      void importModelDefault(transcriptModelConfig).then(config => fetchModels(config))
+        .then(() => setDefaultModelReady(true))
+        .catch(error => toast.error('Could not load the post-call model', {description:String(error)}));
     }
   }, [open, preselectedFile, selectedLanguage, transcriptModelConfig, reset, resetSelection, validateFile, fetchModels]);
 
@@ -432,7 +436,7 @@ export function ImportAudioDialog({
         )}
 
         <div className="space-y-4 py-2">
-          {!isAnyProcessing && !hasAnyError && tab === 'file' && <BatchFileImport preselectedPaths={stagedPaths} options={{language:isParakeetModel||selectedLang==='auto'?null:selectedLang,model:selectedModel?.name??null,provider:selectedModel?.provider??null,diarize:enableDiarization,diarizationEngine:selectedDiarizationEngine,numSpeakers:numSpeakers.trim()?Number(numSpeakers):null}} disabled={loadingModels || !selectedModel} onQueued={()=>onOpenChange(false)}>
+          {!isAnyProcessing && !hasAnyError && tab === 'file' && <BatchFileImport preselectedPaths={stagedPaths} options={{language:isParakeetModel||selectedLang==='auto'?null:selectedLang,model:selectedModel?.name??null,provider:selectedModel?.provider??null,diarize:enableDiarization,diarizationEngine:selectedDiarizationEngine,numSpeakers:numSpeakers.trim()?Number(numSpeakers):null}} disabled={!defaultModelReady || loadingModels || !selectedModel} onQueued={()=>onOpenChange(false)}>
               {/* Import options apply to staged files even before a single-file selection. */}
               {(
                 <div className="border rounded-lg">

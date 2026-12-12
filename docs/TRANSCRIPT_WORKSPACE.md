@@ -131,3 +131,14 @@ A read-only inspection of the latest three local queued imports found speaker
 labels on 94/94, 116/116 and 114/115 canonical rows. This confirms labels persisted,
 not speaker accuracy or successful named-voice recognition. No private transcript,
 database, audio or diagnostic artifacts are included in source control.
+
+## Playback and import defaults follow-up
+Before a segment enters its textarea, the editor renders canonical words as
+playback buttons, using existing recording-relative millisecond word times converted
+to seconds. Text/timing mismatches or missing timings explicitly seek the segment
+start; no word times are fabricated. Selecting text does not trigger playback.
+The import folder picker now accepts multiple folders and passes all roots through
+the existing recursive bounded scan/deduplication. Imports load the saved post-call
+provider/model before enabling submission; only the explicit legacy 'live' setting
+inherits the live model. Native queue defaults, including watched imports, resolve
+that same post-call setting when no model was supplied.
