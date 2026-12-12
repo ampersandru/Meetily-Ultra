@@ -206,3 +206,27 @@ Images retain their own attachment UUID and recording time rather than collapsin
 into a meeting/transcript result. Thumbnails are served only through the existing
 native meeting-image scope; selecting one opens that attachment in its meeting.
 Images match vectors in Hybrid/Semantic modes, not filename keyword matching.
+
+## All meetings view preferences
+The Meetings page persists title/group search, group/contact filters, date preset
+or absolute local-time range, sort and display limit under ultra-meetings-view-v1.
+Client hydration completes before preference writes, so navigation cannot overwrite
+saved choices with SSR defaults. Invalid stored values fall back to Past Month,
+Newest First and Show 25; Clear filters restores all those defaults and removes
+the person deep-link parameter. Batch selection and dialog state are not persisted.
+
+Quick ranges are Past Day (24 hours), Past Week (7 days), Past Month (one calendar
+month), Past Year (one calendar year) and Any Time. Relative ranges are capped at
+now and refresh each minute/on focus. The popover accepts local From/To datetimes
+and offers separate calendar popouts; invalid/reversed ranges cannot apply. The
+ending second is included in full. Calendar-month/year arithmetic clamps leap days
+and month ends. Any Time also includes undated rows.
+
+Filtering and all six sort modes precede Show 25/50/100/All slicing. Non-date sort
+modes remain one ordered section rather than being regrouped by recording date.
+Select-all/shift selection use only the displayed IDs. The toolbar count distinguishes
+visible rows from total matches; the page heading retains the complete library count.
+Sort sits to the right of Clear filters even when there are no matches. No meeting
+records, saved dates or native search/indexing settings are changed.
+
+Coverage: meetings-view.test.ts checks preference validation, calendar bounds and all sort orders. meeting-date-range.test.tsx checks rejected ranges, explicit apply, presets and the inclusive ending day. No native schema changes.

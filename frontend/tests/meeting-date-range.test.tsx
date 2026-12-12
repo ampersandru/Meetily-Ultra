@@ -1,0 +1,31 @@
+import React from 'react';
+import {act,create} from 'react-test-renderer';
+import {test,expect,mock} from 'bun:test';
+const Shell=({children}:any)=><div>{children}</div>;
+mock.module('@/components/ui/popover',()=>({Popover:Shell,PopoverTrigger:Shell,PopoverContent:Shell}));
+mock.module('@/components/ui/button',()=>({Button:({children,...props}:any)=><button {...props}>{children}</button>}));
+const {MeetingDateRange}=await import('../src/components/meetings/MeetingDateRange');
+test('custom range validates before applying; presets clear endpoints; calendar includes ending day',async()=>{
+ const changes:any[]=[];let root:any;
+ await act(async()=>{root=create(<MeetingDateRange view={{range:'month',from:'',to:''}} onChange={(...args)=>changes.push(args)}/>);});
+ const button=(text:string)=>root.root.findAllByType('button').find((n:any)=>n.children.includes(text));
+ const input=(label:string)=>root.root.findByProps({'aria-label':label});
+ await act(async()=>button('Apply time range').props.onClick());
+ expect(changes).toEqual([]);
+ expect(root.root.findByProps({role:'alert'}).children.join('')).toContain('valid dates');
+ await act(async()=>{
+  input('From date and time').props.onChange({target:{value:'2026-12-12T10:00:00'}});
+  input('To date and time').props.onChange({target:{value:'2026-12-11T10:00:00'}});
+ });
+ await act(async()=>button('Apply time range').props.onClick());
+ expect(changes).toEqual([]);
+ await act(async()=>input('To date and time').props.onChange({target:{value:'2026-12-13T11:00:00'}}));
+ await act(async()=>button('Apply time range').props.onClick());
+ expect(changes[0]).toEqual(['custom','2026-12-12T10:00:00','2026-12-13T11:00:00']);
+ await act(async()=>button('Past Week').props.onClick());
+ expect(changes[1]).toEqual(['week','','']);
+ const calendars=root.root.findAllByProps({'aria-label':'Calendar date selection'});
+ await act(async()=>calendars[1].findByProps({'aria-label':'December 14, 2026'}).props.onClick());
+ expect(input('To date and time').props.value).toBe('2026-12-14T23:59:59');
+ await act(async()=>root.unmount());
+});
