@@ -12,7 +12,7 @@ pub const FILE: &str = "mmproj-Q8_0.gguf";
 const REV: &str = "031f0d4b35536f69ab3509d4893c923264fcf253";
 const HASH: &str = "90e7b0238009e2954f856f2081dcf7f35af026b64c765e98f4777053e1754460";
 const SIZE: u64 = 554821120;
-static DOWNLOAD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static DOWNLOAD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub fn projector_path() -> std::path::PathBuf {
     default_local_embedding_dir().join(FILE)
 }

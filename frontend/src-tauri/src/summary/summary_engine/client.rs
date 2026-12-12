@@ -474,3 +474,15 @@ pub async fn loaded_model_path() -> Option<PathBuf> {
     let manager = SIDECAR_MANAGER.lock().await.clone()?;
     manager.loaded_model_path().await
 }
+
+/// Serialize removal with every generation/embedding request. Shut down an
+/// affected mapped model synchronously before Windows removes its file.
+pub async fn remove_embedding_asset_files(paths:Vec<PathBuf>)->Result<()> {
+    let _guard=INFERENCE_LOCK.lock().await;
+    let manager=SIDECAR_MANAGER.lock().await.clone();
+    if let Some(manager)=manager {
+        if loaded_model_path().await.is_some_and(|loaded|paths.contains(&loaded)) {manager.shutdown().await?;}
+    }
+    for path in paths {match tokio::fs::remove_file(path).await {Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e.into())}}
+    Ok(())
+}

@@ -1,5 +1,6 @@
 'use client';
 
+import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState, type ClipboardEvent, type ReactNode } from 'react';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { Camera, ImagePlus, Trash2 } from 'lucide-react';
@@ -22,11 +23,15 @@ export function MeetingImages({ meetingId, live = false, currentTime = 0, onSeek
   onSeek?: (seconds: number) => void;
   children: ReactNode;
 }) {
+  const requestedImage = useSearchParams().get('image');
   const [images, setImages] = useState<MeetingImage[]>([]);
   const [isMac, setIsMac] = useState(false);
   useEffect(() => setIsMac(/Macintosh|Mac OS X/.test(navigator.userAgent)), []);
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<MeetingImage | null>(null);
+  useEffect(() => {
+    if (!live && requestedImage) {const image=images.find(i=>i.id===requestedImage);if(image)setSelected(image);}
+  },[requestedImage,images,live]);
   const refresh = useCallback(async () => {
     try {
       setImages(await invoke<MeetingImage[]>('list_meeting_images', { meetingId, live }));

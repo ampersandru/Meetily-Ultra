@@ -78,16 +78,7 @@ export function ImageIndexSettings({
           }}
         />
       </div>
-      <p className="text-xs text-af-text-3">
-        {busy
-          ? `Preparing image embeddings${percent == null ? "…" : ` · ${percent}%`}`
-          : settings.provider === "remote"
-            ? "The server must pass an image embedding test with its vision projector loaded. No local projector download is needed."
-            : installed
-              ? "Image projector downloaded."
-              : "Enabling downloads the 555 MB Q8 image projector and the 310 MB local text model if needed."}{" "}
-        Keep the app open during download.
-      </p>
+      {busy && <p role="status" className="text-xs text-af-text-3">Preparing image embeddings{percent==null?'…':` · ${percent}%`}</p>}
       <p className="text-xs text-af-text-3">
         Reindex existing meetings after enabling. This finds visually related
         screenshots; it does not add OCR or image descriptions to Ask AI.

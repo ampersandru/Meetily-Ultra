@@ -85,16 +85,16 @@ test('one provider panel and download control, with no Disabled choice', async (
     root.root
       .findAllByType('button')
       .filter((n) =>
-        label(n.props.children).includes('Download embeddinggemma2'),
+        label(n.props.children).includes('Download model'),
       ),
-  ).toHaveLength(0);
+  ).toHaveLength(1);
   await act(async () => button('Local (CUDA / Metal)').props.onClick());
-  expect(button('Download embeddinggemma2')).toBeDefined();
+  expect(button('Download model')).toBeDefined();
   expect(
     root.root
       .findAllByType('button')
       .filter((n) =>
-        label(n.props.children).includes('Download embeddinggemma2'),
+        label(n.props.children).includes('Download model'),
       ),
   ).toHaveLength(1);
   expect(

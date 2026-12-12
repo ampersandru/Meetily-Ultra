@@ -1,5 +1,6 @@
 'use client';
 
+import { EmbeddingModelAssets } from './EmbeddingModelAssets';
 import { useCallback, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
@@ -246,35 +247,7 @@ export function EmbeddingSettings({
                 available, falling back to CPU.
               </p>
             </div>
-            {localStatus?.installed ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-af-success/15 px-2.5 py-1 text-xs font-medium text-af-success">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                Installed ({(localStatus.sizeBytes / (1024 * 1024)).toFixed(
-                  0,
-                )}{' '}
-                MB)
-              </span>
-            ) : (
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={handleDownloadLocal}
-                disabled={downloading}
-              >
-                {downloading ? (
-                  <>
-                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                    Downloading
-                    {downloadPct !== null ? ` ${downloadPct}%` : '...'}
-                  </>
-                ) : (
-                  <>
-                    <Download className="mr-1.5 h-3.5 w-3.5" />
-                    Download embeddinggemma2
-                  </>
-                )}
-              </Button>
-            )}
+
           </div>
           <div>
             <label className="block text-[12px] font-medium text-af-text-2 mb-1">
@@ -296,6 +269,7 @@ export function EmbeddingSettings({
               className="w-full rounded-lg border border-af-border bg-af-panel-2 px-3 py-1.5 text-[13px] text-af-text"
             />
           </div>
+          <EmbeddingModelAssets settings={settings} onChanged={loadAll} />
         </div>
       )}
 
@@ -466,6 +440,7 @@ export function EmbeddingSettings({
           </Button>
         </div>
       </div>
+      {settings.provider === 'remote' && <EmbeddingModelAssets settings={settings} onChanged={loadAll} />}
     </section>
   );
 }

@@ -102,8 +102,21 @@ pub async fn get_transcript_document(
 ) -> Result<Document, String> {
     load(state.db_manager.pool(), &meeting_id).await
 }
+// BEGIN IMMEDIATE acquires the writer before snapshot reads. A deferred read
+// transaction cannot upgrade after an import commits (SQLITE_BUSY_SNAPSHOT),
+// even with busy_timeout. Short busy retries always start a fresh transaction.
+async fn begin_write(pool:&SqlitePool)->Result<sqlx::Transaction<'_,sqlx::Sqlite>,String> {
+    for attempt in 0..3 {
+        match pool.begin_with("BEGIN IMMEDIATE").await {
+            Ok(tx)=>return Ok(tx),
+            Err(sqlx::Error::Database(error)) if matches!(error.code().as_deref(),Some("5"|"6"|"517")) && attempt<2 => tokio::time::sleep(std::time::Duration::from_millis(30*(attempt+1))).await,
+            Err(error)=>return Err(error.to_string()),
+        }
+    }
+    Err("Database is busy; try again shortly".into())
+}
 pub(crate) async fn load(pool: &SqlitePool, id: &str) -> Result<Document, String> {
-    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    let mut tx = begin_write(pool).await?;
     let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM meetings WHERE id=?)")
         .bind(id)
         .fetch_one(&mut *tx)
@@ -474,14 +487,10 @@ pub async fn edit_transcript(
     expected: String,
     edit: Edit,
 ) -> Result<Document, String> {
-    let _index_guard = crate::embeddings::indexer::INDEX_LOCK
-        .try_lock()
-        .map_err(|_| "Wait for search indexing to finish before editing")?;
-    let _guard = crate::diarization::try_operation_guard()
-        .map_err(|_| "Wait for transcription or speaker processing to finish")?;
-    if crate::audio::recording_commands::is_recording().await {
-        return Err("Stop recording before editing".into());
-    }
+    let annotation_only=matches!(edit.kind.as_str(),"annotate"|"unannotate"|"annotation_note");
+    let _index_guard=if annotation_only {None}else{Some(crate::embeddings::indexer::INDEX_LOCK.try_lock().map_err(|_|"Wait for search indexing to finish before editing")?)};
+    let _guard=if annotation_only {None}else{Some(crate::diarization::try_operation_guard().map_err(|_|"Wait for transcription or speaker processing to finish")?)};
+    if !annotation_only && crate::audio::recording_commands::is_recording().await {return Err("Stop recording before editing".into());}
     mutate(
         state.db_manager.pool(),
         &meeting_id,
@@ -499,7 +508,7 @@ pub(crate) async fn mutate(
     expected: &str,
     edit: Edit,
 ) -> Result<(), String> {
-    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    let mut tx = begin_write(pool).await?;
     // Acquire SQLite's writer before reading: two WebViews cannot commit the same revision.
     let result = sqlx::query(
         "UPDATE transcript_editor_state SET revision=revision+1 WHERE meeting_id=? AND revision=?",
@@ -870,7 +879,7 @@ async fn transfer_live_marks(
     meeting_id: &str,
     marks: Vec<LiveMark>,
 ) -> Result<Vec<String>, String> {
-    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    let mut tx = begin_write(pool).await?;
     let rows: Vec<(String, String, Option<f64>)> =
         sqlx::query_as("SELECT id,transcript,audio_start_time FROM transcripts WHERE meeting_id=?")
             .bind(&meeting_id)
@@ -1035,5 +1044,29 @@ mod remap_tests {
         assert_eq!(marks[0].quote, "same");
         remap_highlights(&mut marks, "row", "Hi 😀 same", "Hi 😀 changed");
         assert!(marks.is_empty());
+    }
+}
+
+#[tauri::command]
+pub async fn remove_inline_bookmark(state:State<'_,AppState>,meeting_id:String,transcript_id:String)->Result<(),String> {
+    let doc=load(state.db_manager.pool(),&meeting_id).await?;
+    let Some(mark)=doc.annotations.iter().find(|a|a.kind=="bookmark" && a.transcript_id==transcript_id) else{return Ok(())};
+    let edit:Edit=serde_json::from_value(serde_json::json!({"kind":"unannotate","id":mark.id})).map_err(|e|e.to_string())?;
+    mutate(state.db_manager.pool(),&meeting_id,doc.revision,&doc.basis,edit).await
+}
+
+#[cfg(test)] mod writer_contention_tests {
+    use super::*;
+    #[tokio::test]
+    async fn immediate_writer_waits_for_import_without_snapshot_upgrade_failure() {
+        use sqlx::sqlite::{SqliteConnectOptions,SqliteJournalMode,SqlitePoolOptions};
+        let dir=tempfile::tempdir().unwrap();
+        let pool=SqlitePoolOptions::new().max_connections(3).connect_with(SqliteConnectOptions::new().filename(dir.path().join("test.sqlite")).create_if_missing(true).journal_mode(SqliteJournalMode::Wal).busy_timeout(std::time::Duration::from_secs(2))).await.unwrap();
+        sqlx::query("CREATE TABLE busy_test(value INTEGER)").execute(&pool).await.unwrap();
+        let mut import=begin_write(&pool).await.unwrap();
+        sqlx::query("INSERT INTO busy_test VALUES(1)").execute(&mut *import).await.unwrap();
+        let other=pool.clone();let writer=tokio::spawn(async move {let mut tx=begin_write(&other).await.unwrap();let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM busy_test").fetch_one(&mut *tx).await.unwrap();tx.commit().await.unwrap();count});
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;import.commit().await.unwrap();
+        assert_eq!(tokio::time::timeout(std::time::Duration::from_secs(3),writer).await.unwrap().unwrap(),1);
     }
 }

@@ -55,6 +55,7 @@ export function InlineTranscriptTools({
         id: crypto.randomUUID(),
         transcriptId: id,
         kind,
+        remove: kind === "bookmark" && bookmarked,
         quote:
           kind === "highlight" && selection
             ? text.slice(selection.start, selection.end)
@@ -122,10 +123,10 @@ export function InlineTranscriptTools({
       {onAnnotate && (
         <button
           type="button"
-          aria-label="Bookmark segment"
-          title={bookmarked?'Bookmarked; manage in the Bookmarks tab':'Bookmark this segment'}
+          aria-label={bookmarked?"Remove bookmark":"Bookmark segment"}
+          title={bookmarked?'Remove bookmark':'Bookmark this segment'}
           className="absolute right-1 top-1 rounded p-1 text-af-text-4 hover:bg-af-hover hover:text-af-accent"
-          disabled={busy||bookmarked}
+          disabled={busy}
           onClick={() => void save("bookmark")}
         >
           <Bookmark size={14} fill={bookmarked?'currentColor':'none'} />

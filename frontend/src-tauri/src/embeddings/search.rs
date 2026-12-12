@@ -16,6 +16,8 @@ pub struct SemanticSearchHit {
     pub speaker_label: Option<String>,
     pub snippet: String,
     pub score: f32,
+    #[serde(default)] pub source_id: Option<String>,
+    #[serde(default)] pub audio_start_time: Option<f64>,
 }
 
 fn dot_product(a: &[f32], b: &[f32]) -> f32 {
@@ -39,6 +41,10 @@ pub async fn semantic_search_scoped(
     group_ids: Option<&[String]>,
     include_ungrouped: bool,
 ) -> Result<Vec<SemanticSearchHit>> {
+    semantic_search_filtered(pool,settings,query,limit,group_ids,include_ungrouped,None).await
+}
+pub async fn semantic_search_filtered(pool:&SqlitePool,settings:&EmbeddingSettings,query:&str,limit:usize,group_ids:Option<&[String]>,include_ungrouped:bool,source_types:Option<&[String]>)->Result<Vec<SemanticSearchHit>> {
+    if source_types.is_some_and(|types|types.is_empty()){return Ok(vec![]);}
     if !settings.semantic_search_enabled {
         return Ok(Vec::new());
     }
@@ -61,13 +67,15 @@ pub async fn semantic_search_scoped(
 
     let rows = sqlx::query(
         "SELECT c.meeting_id, m.title AS meeting_title, c.source_type, c.speaker_label,
-                c.content, c.vector
+                c.content, c.vector, c.source_id, c.start_ms
          FROM embedding_chunks c
          JOIN meetings m ON m.id = c.meeting_id
-         WHERE c.model_id = ? AND (c.source_type!='image' OR ?) AND (? OR m.group_id IN (SELECT value FROM json_each(?)) OR (? AND m.group_id IS NULL))",
+         WHERE c.model_id = ? AND (c.source_type!='image' OR ?) AND (? OR c.source_type IN (SELECT value FROM json_each(?))) AND (? OR m.group_id IN (SELECT value FROM json_each(?)) OR (? AND m.group_id IS NULL))",
     )
     .bind(&model_id)
     .bind(settings.image_embeddings_enabled)
+    .bind(source_types.is_none())
+    .bind(serde_json::to_string(&source_types.unwrap_or_default())?)
     .bind(group_ids.is_none())
     .bind(serde_json::to_string(&group_ids.unwrap_or_default())?)
     .bind(include_ungrouped)
@@ -98,6 +106,8 @@ pub async fn semantic_search_scoped(
                 .unwrap_or_else(|_| "transcript".into()),
             speaker_label: row.try_get("speaker_label").ok().flatten(),
             snippet,
+            source_id:row.try_get("source_id").ok().flatten(),
+            audio_start_time:row.try_get::<Option<i64>,_>("start_ms").ok().flatten().map(|t|t as f64/1000.0),
             score,
         });
     }
@@ -112,7 +122,7 @@ pub async fn semantic_search_scoped(
     let mut seen: HashMap<(String, String), bool> = HashMap::new();
     let mut deduped = Vec::new();
     for hit in scored {
-        let key = (hit.meeting_id.clone(), hit.source_type.clone());
+        let key = (if hit.source_type=="image" {hit.source_id.clone().unwrap_or_else(||hit.snippet.clone())} else {hit.meeting_id.clone()}, hit.source_type.clone());
         if seen.insert(key, true).is_none() {
             deduped.push(hit);
             if deduped.len() >= limit {

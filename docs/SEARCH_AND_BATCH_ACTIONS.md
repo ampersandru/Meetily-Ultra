@@ -187,3 +187,22 @@ The configured remote server returned distinct 768-dimensional vectors for those
 synthetic images and rejected malformed input. No private screenshots or meeting
 text were sent in this qualification. This is a narrow transport/GPU/retrieval check,
 not a document/OCR accuracy benchmark or complete interactive UI qualification.
+
+## Search source filters and model management
+The image-indexing switch sits directly below Semantic Search. App-managed backbone
+and mmproj information and download/uninstall controls sit under the local GGUF
+path (and remain available when Remote is selected). Uninstall serializes projector
+and backbone downloads, indexing and inference; it stops a helper mapping the
+removed model before removing fixed app-managed files/partials. Custom GGUF paths,
+meeting attachments and saved indexes are retained. Removing a required local
+backbone disables local semantic/image search; removing mmproj disables only local
+image search. Remote configuration remains enabled when local assets are removed.
+Local AI's embedding card separately reports projector installation and image opt-in.
+
+General search includes Meetings, Action Items, Transcript, Summary, Notes, People,
+Groups and Images filters, all initially selected. Native lexical filtering precedes
+the final limit, and semantic source filtering happens in SQL before ranking.
+Images retain their own attachment UUID and recording time rather than collapsing
+into a meeting/transcript result. Thumbnails are served only through the existing
+native meeting-image scope; selecting one opens that attachment in its meeting.
+Images match vectors in Hybrid/Semantic modes, not filename keyword matching.

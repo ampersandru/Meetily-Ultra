@@ -172,6 +172,9 @@ impl PeopleRepository {
         query: &str,
         limit: Option<i64>,
     ) -> Result<Vec<GlobalSearchResult>, sqlx::Error> {
+        Self::global_search_filtered(pool,query,limit,None).await
+    }
+    pub async fn global_search_filtered(pool:&SqlitePool,query:&str,limit:Option<i64>,kinds:Option<&[String]>)->Result<Vec<GlobalSearchResult>,sqlx::Error> {
         let query = query.trim();
         if query.is_empty() {
             return Ok(Vec::new());
@@ -409,6 +412,13 @@ impl PeopleRepository {
             });
         }
 
+        if kinds.is_none_or(|k|k.iter().any(|s|s=="notes")) {
+            let notes:Vec<(String,String,String,String)>=sqlx::query_as("SELECT m.id,m.title,m.created_at,n.notes_markdown FROM meeting_notes n JOIN meetings m ON m.id=n.meeting_id WHERE lower(n.notes_markdown) LIKE ? ESCAPE '\\' ORDER BY m.created_at DESC LIMIT ?").bind(&like_query).bind(limit).fetch_all(pool).await?;
+            for (meeting_id,title,created_at,text) in notes {
+                ranked.push(RankedResult{score:25,sort_time:created_at.clone(),result:GlobalSearchResult{kind:"notes".into(),id:format!("notes-{meeting_id}"),meeting_id:Some(meeting_id),person_id:None,transcript_id:None,title,snippet:snippet_around(&text,query,220),timestamp:Some(created_at),speaker:None,audio_start_time:None,meeting_count:None,group_id:None,color:None}});
+            }
+        }
+        if let Some(kinds)=kinds {ranked.retain(|r|kinds.contains(&r.result.kind));}
         ranked.sort_by(|a, b| {
             a.score
                 .cmp(&b.score)
@@ -1092,139 +1102,37 @@ impl PeopleRepository {
     }
 }
 
+fn semantic_result(hit:crate::embeddings::search::SemanticSearchHit)->Option<GlobalSearchResult> {
+    let kind=match hit.source_type.as_str(){"image"=>"image","notes"=>"notes","summary"=>"summary","transcript"=>"transcript",_=>return None};
+    let id=if kind=="image"{hit.source_id?}else{format!("sem:{}:{}",kind,hit.meeting_id)};
+    Some(GlobalSearchResult{kind:kind.into(),id,meeting_id:Some(hit.meeting_id),person_id:None,transcript_id:None,title:hit.meeting_title,snippet:hit.snippet,timestamp:None,speaker:hit.speaker_label,audio_start_time:hit.audio_start_time,meeting_count:None,group_id:None,color:None})
+}
+fn result_key(item:&GlobalSearchResult)->String {
+    format!("{}:{}",item.kind,if item.kind=="image"{item.id.as_str()}else{item.meeting_id.as_deref().unwrap_or(&item.id)})
+}
 #[tauri::command]
-pub async fn api_global_search(
-    state: tauri::State<'_, AppState>,
-    query: String,
-    limit: Option<i64>,
-    mode: Option<String>,
-) -> Result<Vec<GlobalSearchResult>, String> {
-    let pool = state.db_manager.pool();
-    let max_results = limit.unwrap_or(30).clamp(1, 100) as usize;
-    let emb_settings = crate::embeddings::config::load_settings(pool)
-        .await
-        .unwrap_or_default();
-
-    let requested_mode = mode
-        .as_deref()
-        .map(str::trim)
-        .filter(|m| !m.is_empty())
-        .unwrap_or_else(|| {
-            if emb_settings.default_search_mode.trim().is_empty() {
-                "hybrid"
-            } else {
-                emb_settings.default_search_mode.as_str()
-            }
-        });
-
-    let semantic_available =
-        emb_settings.semantic_search_enabled && emb_settings.active_model_id().is_some();
-
-    if requested_mode == "keyword" || !semantic_available || query.trim().is_empty() {
-        return PeopleRepository::global_search(pool, &query, limit)
-            .await
-            .map_err(|error| format!("Global search failed: {}", error));
+pub async fn api_global_search(state:tauri::State<'_,AppState>,query:String,limit:Option<i64>,mode:Option<String>,source_kinds:Option<Vec<String>>)->Result<Vec<GlobalSearchResult>,String> {
+    let allowed=["meeting","action","transcript","summary","person","group","image","notes"];
+    if source_kinds.as_ref().is_some_and(|k|k.iter().any(|kind|!allowed.contains(&kind.as_str()))) {return Err("Unknown search source type".into());}
+    if source_kinds.as_ref().is_some_and(|k|k.is_empty()){return Ok(vec![]);}
+    let pool=state.db_manager.pool();let max_results=limit.unwrap_or(40).clamp(1,100) as usize;
+    let settings=crate::embeddings::config::load_settings(pool).await.map_err(|e|e.to_string())?;
+    let mode=mode.as_deref().unwrap_or(&settings.default_search_mode);
+    let lexical=if mode!="semantic" || !settings.semantic_search_enabled {
+        PeopleRepository::global_search_filtered(pool,&query,Some(max_results as i64),source_kinds.as_deref()).await.map_err(|e|e.to_string())?
+    }else{vec![]};
+    if mode=="keyword" || !settings.semantic_search_enabled || query.trim().is_empty(){return Ok(lexical);}
+    let types=source_kinds.as_ref().map(|k|k.iter().filter(|s|["transcript","summary","notes","image"].contains(&s.as_str())).cloned().collect::<Vec<_>>());
+    let semantic=crate::embeddings::search::semantic_search_filtered(pool,&settings,&query,max_results,None,true,types.as_deref()).await;
+    let semantic=match semantic {Ok(hits)=>hits.into_iter().filter_map(semantic_result).collect::<Vec<_>>(),Err(e) if mode=="semantic"=>return Err(e.to_string()),Err(_)=>return Ok(lexical)};
+    if mode=="semantic"{return Ok(semantic);}
+    let mut scores:HashMap<String,f32>=HashMap::new();let mut items=HashMap::new();
+    for list in [lexical,semantic] {
+        for (rank,item) in list.into_iter().enumerate(){let key=result_key(&item);*scores.entry(key.clone()).or_insert(0.0)+=1.0/(60.0+rank as f32+1.0);items.entry(key).or_insert(item);}
     }
-
-    if requested_mode == "semantic" {
-        let semantic = crate::embeddings::search::semantic_search(
-            pool,
-            &emb_settings,
-            &query,
-            max_results,
-        )
-        .await
-        .map_err(|e| format!("Semantic search failed: {}", e))?;
-
-        return Ok(semantic
-            .into_iter()
-            .map(|hit| {
-                let kind = match hit.source_type.as_str() {
-                    "summary" | "notes" => "summary".to_string(),
-                    _ => "transcript".to_string(),
-                };
-                GlobalSearchResult {
-                    kind,
-                    id: format!("sem:{}:{}", hit.source_type, hit.meeting_id),
-                    meeting_id: Some(hit.meeting_id),
-                    person_id: None,
-                    transcript_id: None,
-                    title: hit.meeting_title,
-                    snippet: hit.snippet,
-                    timestamp: None,
-                    speaker: hit.speaker_label,
-                    audio_start_time: None,
-                    meeting_count: None,
-                    group_id: None,
-                    color: None,
-                }
-            })
-            .collect());
-    }
-
-    // Default: "hybrid" — Reciprocal Rank Fusion (RRF, k = 60)
-    let lexical = PeopleRepository::global_search(pool, &query, limit)
-        .await
-        .map_err(|error| format!("Global search failed: {}", error))?;
-
-    let semantic = match crate::embeddings::search::semantic_search(
-        pool,
-        &emb_settings,
-        &query,
-        max_results,
-    )
-    .await
-    {
-        Ok(hits) if !hits.is_empty() => hits,
-        _ => return Ok(lexical),
-    };
-
-    // Hybrid Reciprocal Rank Fusion (RRF, k = 60)
-    const RRF_K: f32 = 60.0;
-    let mut scores: std::collections::HashMap<String, f32> = std::collections::HashMap::new();
-    let mut items: std::collections::HashMap<String, GlobalSearchResult> =
-        std::collections::HashMap::new();
-
-    for (rank, item) in lexical.into_iter().enumerate() {
-        let key = format!(
-            "{}:{}",
-            item.kind,
-            item.meeting_id.as_deref().unwrap_or(&item.id)
-        );
-        *scores.entry(key.clone()).or_insert(0.0) += 1.0 / (RRF_K + rank as f32 + 1.0);
-        items.entry(key).or_insert(item);
-    }
-
-    for (rank, hit) in semantic.into_iter().enumerate() {
-        let kind = match hit.source_type.as_str() {
-            "summary" | "notes" => "summary".to_string(),
-            _ => "transcript".to_string(),
-        };
-        let key = format!("{}:{}", kind, hit.meeting_id);
-        *scores.entry(key.clone()).or_insert(0.0) += 1.0 / (RRF_K + rank as f32 + 1.0);
-        items.entry(key).or_insert_with(|| GlobalSearchResult {
-            kind,
-            id: format!("sem:{}:{}", hit.source_type, hit.meeting_id),
-            meeting_id: Some(hit.meeting_id),
-            person_id: None,
-            transcript_id: None,
-            title: hit.meeting_title,
-            snippet: hit.snippet,
-            timestamp: None,
-            speaker: hit.speaker_label,
-            audio_start_time: None,
-            meeting_count: None,
-            group_id: None,
-            color: None,
-        });
-    }
-
-    let mut ranked: Vec<(f32, GlobalSearchResult)> = items
-        .into_iter()
-        .map(|(k, v)| (*scores.get(&k).unwrap_or(&0.0), v))
-        .collect();
-    ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    Ok(ranked.into_iter().take(max_results).map(|(_, v)| v).collect())
+    let mut ranked=items.into_iter().map(|(key,item)|(*scores.get(&key).unwrap_or(&0.0),item)).collect::<Vec<_>>();
+    ranked.sort_by(|a,b|b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal).then_with(||a.1.id.cmp(&b.1.id)));
+    Ok(ranked.into_iter().take(max_results).map(|(_,item)|item).collect())
 }
 
 #[tauri::command]
@@ -2458,4 +2366,25 @@ mod tests {
         .await;
         assert!(duplicate.is_err());
     }
+}
+
+#[cfg(test)] mod search_source_tests {
+ use super::*;
+ #[test] fn vector_images_keep_individual_identity_and_notes_stay_notes() {
+  let hit=|id:&str,kind:&str|crate::embeddings::search::SemanticSearchHit{meeting_id:"meeting".into(),meeting_title:"Title".into(),source_type:kind.into(),speaker_label:None,snippet:"Attached screenshot".into(),score:0.8,source_id:Some(id.into()),audio_start_time:Some(12.5)};
+  let first=semantic_result(hit("a","image")).unwrap();let second=semantic_result(hit("b","image")).unwrap();
+  assert_eq!(first.kind,"image");assert_eq!(first.id,"a");assert_eq!(first.audio_start_time,Some(12.5));assert_ne!(result_key(&first),result_key(&second));
+  assert_eq!(semantic_result(hit("n","notes")).unwrap().kind,"notes");
+ }
+}
+
+#[cfg(test)] mod source_filter_limits {
+ use super::*;
+ #[tokio::test]
+ async fn notes_filter_runs_before_limit_and_does_not_merge_notes_with_summary() {
+  let pool=SqlitePool::connect("sqlite::memory:").await.unwrap();
+  sqlx::raw_sql("CREATE TABLE people(id TEXT,display_name TEXT,notes TEXT,normalized_name TEXT,updated_at TEXT);CREATE TABLE person_speakers(person_id TEXT,meeting_id TEXT);CREATE TABLE meetings(id TEXT,title TEXT,created_at TEXT,group_id TEXT);CREATE TABLE transcripts(id TEXT,meeting_id TEXT,transcript TEXT,timestamp TEXT,speaker TEXT,audio_start_time REAL);CREATE TABLE summary_processes(meeting_id TEXT,result TEXT);CREATE TABLE groups(id TEXT,name TEXT,color TEXT,normalized_name TEXT);CREATE TABLE action_items(id TEXT,meeting_id TEXT,text TEXT,owner_label TEXT,audio_time REAL,done INTEGER);CREATE TABLE meeting_notes(meeting_id TEXT,notes_markdown TEXT);INSERT INTO meetings VALUES('a','budget','2026',NULL);INSERT INTO people VALUES('p','Budget','', 'budget','2026');INSERT INTO meeting_notes VALUES('a','budget notes');").execute(&pool).await.unwrap();
+  let rows=PeopleRepository::global_search_filtered(&pool,"budget",Some(1),Some(&["notes".into()])).await.unwrap();
+  assert_eq!(rows.len(),1);assert_eq!(rows[0].kind,"notes");assert!(rows[0].snippet.contains("budget notes"));
+ }
 }

@@ -104,7 +104,6 @@ export function SearchSettings() {
 
   return (
     <div className="space-y-5">
-      <ImageIndexSettings settings={settings} onChanged={loadAll} />
       {/* Enable/disable semantic search + default search mode */}
       <section className="rounded-2xl border border-af-border bg-af-panel-2/40 p-5 space-y-4">
         <div className="flex items-center justify-between gap-4">
@@ -207,6 +206,8 @@ export function SearchSettings() {
           />
         </div>
       </section>
+
+      <ImageIndexSettings settings={settings} onChanged={loadAll} />
 
       <EmbeddingSettings settings={settings} setSettings={setSettings} />
 

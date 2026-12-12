@@ -12,6 +12,7 @@ export interface Annotation {
   id: string;
   transcriptId: string;
   kind: "bookmark" | "highlight";
+  remove?: boolean;
   quote: string;
   label: string;
   color: "yellow" | "green" | "pink";
@@ -113,7 +114,8 @@ export function announceTranscriptChange(
   );
 }
 export async function addAnnotation(meetingId: string, annotation: Annotation) {
-  await invoke("add_inline_annotation", { meetingId, annotation });
+  if(annotation.remove && annotation.kind==="bookmark") await invoke("remove_inline_bookmark",{meetingId,transcriptId:annotation.transcriptId});
+  else await invoke("add_inline_annotation", { meetingId, annotation });
   window.dispatchEvent(
     new CustomEvent(ANNOTATIONS_CHANGED, { detail: { meetingId } }),
   );

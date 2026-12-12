@@ -151,3 +151,15 @@ as audio playback while omitting video_path. Probes run off the async runtime,
 cache at most 256 path/size/mtime results, and kill timed-out processes after 15s.
 Synthetic audio-only and real-frame MP4 fixtures cover the distinction; this does
 not classify a deliberately black/static video track as audio-only.
+
+## Annotation concurrency and toggle removal
+Annotation add/remove/note operations do not take transcription, diarization or
+indexing operation guards because they do not change transcript text or inference
+inputs. Text edits, history restoration and structural changes retain those guards.
+A filled bookmark icon toggles removal in live and saved transcripts. Saved removal
+is undoable and uses existing canonical revision/content checks.
+Editor load/mutate/live-transfer use BEGIN IMMEDIATE before any snapshot read,
+avoiding SQLite's failed deferred-read-to-writer upgrade during an import commit.
+Busy acquisition retries start fresh, bounded transactions. A file-backed WAL
+regression holds an import writer and checks that the next editor writer waits and
+then reads the committed state; it does not overwrite a concurrent transcript.

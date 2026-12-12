@@ -23,6 +23,10 @@ export function addLiveAnnotation(
   time: number,
   text: string,
 ) {
+  if(annotation.kind==='bookmark' && annotation.remove) {
+    for(const mark of readLiveAnnotations().filter(m=>m.annotation.kind==='bookmark' && m.annotation.transcriptId===annotation.transcriptId))removeLiveAnnotation(mark.annotation.id);
+    return;
+  }
   const marks = readLiveAnnotations();
   if(annotation.kind==='bookmark'&&marks.some(m=>m.annotation.kind==='bookmark'&&m.annotation.transcriptId===annotation.transcriptId))return;
   if (marks.length >= 2000)

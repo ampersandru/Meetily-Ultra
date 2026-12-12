@@ -168,3 +168,11 @@ test("inline bookmark icon targets a canonical segment", async () => {
   });
   expect(saved.id).toBeTruthy();
 });
+
+test("filled bookmark icon removes the existing bookmark without disabling the button", async () => {
+ let mark:any;
+ await act(async()=>{root=create(<InlineTranscriptTools id="a" text="Hello" bookmarked onAnnotate={async m=>{mark=m;}}><p>Hello</p></InlineTranscriptTools>);});
+ const button=root.root.findByProps({'aria-label':'Remove bookmark'});
+ expect(button.props.disabled).toBe(false);
+ await act(async()=>button.props.onClick());expect(mark.kind).toBe('bookmark');expect(mark.remove).toBe(true);expect(mark.transcriptId).toBe('a');
+});
