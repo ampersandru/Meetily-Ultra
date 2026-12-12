@@ -26,11 +26,15 @@ function Calendar({
   from,
   to,
   onSelect,
+  boundary,
+  step,
 }: {
   value: string;
   from: string;
   to: string;
   onSelect: (date: Date) => void;
+  boundary: string | null;
+  step: "from" | "to";
 }) {
   const selected = parseLocalDateTime(value) ?? new Date();
   const [month, setMonth] = useState(
@@ -43,6 +47,7 @@ function Calendar({
     b = parseLocalDateTime(to);
   return (
     <div aria-label="Calendar date selection" className="w-64 space-y-2">
+      <p role="status" className="text-sm font-medium">Select {step === "from" ? "From" : "To"} date</p>
       <div className="flex items-center justify-between">
         <button
           type="button"
@@ -80,6 +85,8 @@ function Calendar({
           (_, i) =>
             new Date(month.getFullYear(), month.getMonth(), 1 - offset + i),
         ).map((date) => {
+          const anchor = boundary ? parseLocalDateTime(boundary) : null;
+          const disabled = !!anchor && (step === "to" ? key(date) < key(anchor) : key(date) > key(anchor));
           const inRange = a && b && key(date) >= key(a) && key(date) <= key(b);
           return (
             <button
@@ -90,8 +97,9 @@ function Calendar({
                 month: "long",
                 day: "numeric",
               })}
+              disabled={disabled}
               aria-pressed={key(date) === key(selected)}
-              className={`h-8 rounded hover:ring-1 hover:ring-af-accent ${key(date) === key(selected) ? "bg-af-accent text-white" : inRange ? "bg-af-accent/20" : ""} ${date.getMonth() !== month.getMonth() ? "opacity-40" : ""}`}
+              className={`h-8 rounded disabled:opacity-25 disabled:pointer-events-none hover:ring-1 hover:ring-af-accent ${key(date) === key(selected) ? "bg-af-accent text-white" : inRange ? "bg-af-accent/20" : ""} ${date.getMonth() !== month.getMonth() ? "opacity-40" : ""}`}
               onClick={() => onSelect(date)}
             >
               {date.getDate()}
@@ -113,6 +121,9 @@ export function MeetingDateRange({
     [from, setFrom] = useState(""),
     [to, setTo] = useState(""),
     [error, setError] = useState("");
+  const [calendarField, setCalendarField] = useState<"from" | "to" | null>(null);
+  const [calendarStep, setCalendarStep] = useState<"from" | "to">("from");
+  const [anchorDate, setAnchorDate] = useState<string | null>(null);
   const seed = (next: boolean) => {
     if (next) {
       const bounds = meetingBounds(view, Date.now());
@@ -128,6 +139,7 @@ export function MeetingDateRange({
       );
       setError("");
     }
+    setCalendarField(null);
     setOpen(next);
   };
   return (
@@ -183,9 +195,12 @@ export function MeetingDateRange({
                       (field === "from" ? setFrom : setTo)(e.target.value);
                       setError("");
                     }}
-                    className="w-full min-w-0 rounded border border-af-border bg-af-bg p-2 text-xs"
+                    className="meeting-range-datetime w-full min-w-0 rounded border border-af-border bg-af-bg p-2 text-xs"
                   />
-                  <Popover>
+                  <Popover open={calendarField === field} onOpenChange={(next) => {
+                    setCalendarField(next ? field : null);
+                    if (next) { setCalendarStep(field); setAnchorDate(null); }
+                  }}>
                     <PopoverTrigger asChild>
                       <Button
                         variant="outline"
@@ -205,17 +220,18 @@ export function MeetingDateRange({
                         value={field === "from" ? from : to}
                         from={from}
                         to={to}
+                        boundary={anchorDate}
+                        step={calendarStep}
                         onSelect={(date) => {
-                          date.setHours(
-                            field === "from" ? 0 : 23,
-                            field === "from" ? 0 : 59,
-                            field === "from" ? 0 : 59,
-                            0,
-                          );
-                          (field === "from" ? setFrom : setTo)(
-                            localDateTime(date),
-                          );
+                          date.setHours(calendarStep === "from" ? 0 : 23, calendarStep === "from" ? 0 : 59, calendarStep === "from" ? 0 : 59, 0);
+                          const value = localDateTime(date);
+                          (calendarStep === "from" ? setFrom : setTo)(value);
                           setError("");
+                          // Keep the same popout/month open while choosing the other endpoint.
+                          if (anchorDate === null) {
+                            setAnchorDate(value);
+                            setCalendarStep(calendarStep === "from" ? "to" : "from");
+                          } else setCalendarField(null);
                         }}
                       />
                     </PopoverContent>

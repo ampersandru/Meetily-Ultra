@@ -286,7 +286,7 @@ export default function MeetingsPage() {
       <div className="mx-auto w-full max-w-5xl px-8 pb-32 pt-10 animate-af-rise">
         <PageHeader
           title="All meetings"
-          description={<span className="inline-flex flex-wrap items-center gap-2"><span>{meetings.length} meeting{meetings.length===1?'':'s'}</span><Select value={String(limit)} onValueChange={value=>setView(v=>({...v,limit:(value==='all'?'all':Number(value)) as MeetingLimit}))}><SelectTrigger className="h-7 w-28 text-xs" aria-label="Meetings to display"><SelectValue/></SelectTrigger><SelectContent>{(['25','50','100','all'] as const).map(value=><SelectItem key={value} value={value}>Show {value==='all'?'All':value}</SelectItem>)}</SelectContent></Select>{summaryLine && <span>· {summaryLine}</span>}</span>}
+          description={<span className="inline-flex flex-wrap items-center gap-2"><span>{meetings.length} meeting{meetings.length===1?'':'s'}</span>{summaryLine && <span>· {summaryLine}</span>}</span>}
           actions={
             <Button variant="secondary" size="sm" onClick={() => openImportDialog()}>
               <FileAudio />
@@ -341,7 +341,7 @@ export default function MeetingsPage() {
 
         <div className="mt-5 flex flex-wrap items-center gap-3 px-3 pb-1 text-[11px] font-medium text-af-text-4">
           {visible.length>0 && <Checkbox checked={orderedIds.length>0 && orderedIds.every(id=>selected.has(id))?true:orderedIds.some(id=>selected.has(id))?'indeterminate':false} onCheckedChange={checked=>setSelected(checked===true?new Set(orderedIds):new Set())} aria-label="Select all shown"/>}
-          <span className="min-w-0 flex-1">{visible.length} of {filtered.length} matching meetings shown</span>
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2"><span>{visible.length} of {filtered.length} matching meetings shown</span><Select value={String(limit)} onValueChange={value=>setView(v=>({...v,limit:(value==='all'?'all':Number(value)) as MeetingLimit}))}><SelectTrigger className="h-7 w-28 text-xs" aria-label="Meetings to display"><SelectValue/></SelectTrigger><SelectContent>{(['25','50','100','all'] as const).map(value=><SelectItem key={value} value={value}>Show {value==='all'?'All':value}</SelectItem>)}</SelectContent></Select></div>
           <div className="ml-auto flex items-center gap-2"><button type="button" onClick={clearFilters} disabled={!filtersActive} className="rounded px-1.5 py-0.5 hover:bg-af-hover disabled:opacity-40">Clear filters</button>
           <Select value={sort} onValueChange={value=>setSort(value as MeetingSort)}><SelectTrigger className="h-8 w-36 text-xs" aria-label="Sort meetings"><SelectValue/></SelectTrigger><SelectContent>{Object.entries(SORT_LABELS).map(([value,label])=><SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select></div>
         </div>

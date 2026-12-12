@@ -926,3 +926,6 @@ html.minibar-window body {
 .af-notes-editor [data-content-type='table'] th { background: var(--af-panel-2); font-weight: 600; }
 .af-notes-editor [data-content-type='quote'] blockquote { border-left-color: var(--af-border-strong); color: var(--af-text-3); }
 .af-notes-editor .bn-block-content[data-content-type='codeBlock'] { background: var(--af-panel-2); color: var(--af-text); border: 1px solid var(--af-border); }
+
+/* Use the range calendar button instead of a second native picker affordance. */
+.meeting-range-datetime::-webkit-calendar-picker-indicator { display: none; }

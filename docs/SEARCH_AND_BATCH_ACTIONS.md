@@ -230,3 +230,10 @@ Sort sits to the right of Clear filters even when there are no matches. No meeti
 records, saved dates or native search/indexing settings are changed.
 
 Coverage: meetings-view.test.ts checks preference validation, calendar bounds and all sort orders. meeting-date-range.test.tsx checks rejected ranges, explicit apply, presets and the inclusive ending day. No native schema changes.
+
+Calendar buttons use a two-click range selection: From then To, or To then From
+when opened from the ending field. The second click cannot reverse the range;
+selecting both endpoints closes the calendar without applying the filter. Native
+datetime picker icons are hidden to avoid duplicate calendar affordances. The
+display-limit dropdown sits beside the visible/matching count. UI regressions
+cover both selection directions, disabled endpoints and explicit apply.
