@@ -16,6 +16,7 @@ pub struct Options {
     pub num_speakers: Option<usize>,
     pub summary: bool,
     pub reindex: bool,
+    pub index_video_frames: bool,
     pub use_file_date: bool,
 }
 #[derive(Serialize, sqlx::FromRow)]
@@ -313,6 +314,7 @@ pub async fn start_import_queue<R: Runtime>(
                         .map_err(|e| e.to_string())?;
                     imported.meeting_id
                 };
+                crate::media_index::set_meeting_video(pool,&meeting,options.index_video_frames).await.map_err(|e|e.to_string())?;
                 // Checkpoint ASR before speaker inference. A failed selected engine is
                 // retryable on this meeting, never a silent success or duplicate import.
                 if options.diarize {
@@ -324,7 +326,11 @@ pub async fn start_import_queue<R: Runtime>(
                         return Err("Transcription saved; speaker detection assigned no transcript rows. Check the audio and selected speaker model, then retry.".into());
                     }
                 }
-                if options.summary || options.reindex {
+                if options.index_video_frames {
+                    let visual=crate::media_index::load(pool).await.map_err(|e|e.to_string())?;
+                    if !visual.video_enabled {return Err("Transcription saved; enable video frame indexing in Indexing settings, then retry indexing".into());}
+                }
+                if options.summary || options.reindex || options.index_video_frames {
                     let _ = app.emit(
                         "queue-import-progress",
                         serde_json::json!({"message":"Running summary / indexing post-processing"}),
@@ -336,7 +342,7 @@ pub async fn start_import_queue<R: Runtime>(
                             transcribe: false,
                             speakers: false,
                             summary: options.summary,
-                            reindex: options.reindex,
+                            reindex: options.reindex || options.index_video_frames,
                         },
                     )
                     .await?;

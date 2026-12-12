@@ -86,7 +86,7 @@ pub async fn call_tool(pool: &SqlitePool, name: &str, args: &Value) -> Result<Va
             let emb_settings = crate::embeddings::config::load_settings(pool)
                 .await
                 .unwrap_or_default();
-            let semantic = if emb_settings.active_model_id().is_some() {
+            let mut semantic = if emb_settings.active_model_id().is_some() {
                 crate::embeddings::search::semantic_search(pool, &emb_settings, query, limit)
                     .await
                     .unwrap_or_default()
@@ -94,6 +94,7 @@ pub async fn call_tool(pool: &SqlitePool, name: &str, args: &Value) -> Result<Va
                 Vec::new()
             };
 
+            semantic.extend(crate::media_index::keyword_hits(pool,query,limit,None,true,None).await.map_err(|e|e.to_string())?);
             let payload = json!({
                 "query": query,
                 "semantic_results": semantic,

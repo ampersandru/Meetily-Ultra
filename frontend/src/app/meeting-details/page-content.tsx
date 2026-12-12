@@ -105,6 +105,7 @@ export default function PageContent({
   onLoadMore,
   focusTranscriptId,
   focusTime,
+  autoPlayFocus,
 }: {
   meeting: any;
   summaryData: Summary | null;
@@ -123,6 +124,7 @@ export default function PageContent({
   onLoadMore?: () => void;
   focusTranscriptId?: string | null;
   focusTime?: number | null;
+  autoPlayFocus?: boolean;
 }) {
   const { setCurrentMeeting } = useSidebar();
   const { modelConfig, setModelConfig } = useConfig();
@@ -470,12 +472,14 @@ export default function PageContent({
     onLoadMore();
   }, [focusTranscriptId, focusTime, transcriptSegments, hasMore, isLoadingMore, onLoadMore]);
 
-  const focusedAudio = useRef(false);
+  const focusedAudio = useRef<string | null>(null);
+  const focusAudioKey = `${meeting.id}:${focusTime}:${Boolean(autoPlayFocus)}`;
   useEffect(() => {
-    if (focusedAudio.current || focusTime == null || audio.status !== 'ready') return;
-    focusedAudio.current = true;
-    audio.seek(focusTime);
-  }, [focusTime, audio]);
+    if (focusTime == null) {focusedAudio.current=null;return;}
+    if (focusedAudio.current===focusAudioKey || audio.status !== 'ready') return;
+    focusedAudio.current = focusAudioKey;
+    audio.seek(focusTime,autoPlayFocus);
+  }, [focusTime, audio, autoPlayFocus, focusAudioKey]);
 
   const refreshAfterSpeakerChange = useCallback(
     async (rename?: { from: string; to: string; removedName: boolean }) => {

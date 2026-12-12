@@ -1,0 +1,99 @@
+# Video frame indexing, OCR and Ultra updates
+
+## Visual indexing
+
+`media_index.rs` owns native settings, sampled-frame extraction, OCR downloads and
+frame previews. Migration 20261212010000 stores settings, per-import video opt-outs,
+provider-specific indexing receipts and frame artifact references. Defaults: video
+and OCR off; 3-second sampling; near-duplicate suppression on; Auto GPU decoding
+with CPU fallback. Frame extraction uses the existing bundled FFmpeg on Windows and
+macOS, not the transcription decoder or an audio embedding path. Windows D3D11VA
+and macOS VideoToolbox acceleration depend on codec/driver support; embedding
+inference retains its independent selected local/remote backend. VectorDash's
+8x8 RGB/color-difference method informs duplicate suppression. Its Windows-native
+Media Foundation decoder is not copied into Ultra.
+
+An index worker holds INDEX_LOCK through extraction/inference/replacement. FFmpeg
+runs as a bounded child (60-second deadline per probe/sample, killed on timeout),
+with `-an -sn -dn`, an explicit visual stream and a 1024-pixel width cap. Sampling
+seeks to each interval, but stores the decoded frame's reported presentation time,
+normalized to playback start, rather than assigning guessed interval timestamps.
+Maximum 20,000 sampled frames / 1 GB retained frame bytes per video; long videos require a larger interval.
+Near-identical frames are omitted, so this is sampled scene retrieval, not every
+frame recall. CPU fallback is explicit and can be disabled.
+
+Frames stage in an owned temporary generation under the meeting's `.search-frames`.
+Failed extraction/inference/transaction drops that generation and retains the old
+index. After the transaction swaps vectors/frame references, it retains the new
+generation and deletes only unreferenced generated directories within the verified
+meeting cache. Image/video vectors and OCR text use the selected EmbeddingGemma 2
+space. Local frames need the downloaded image projector; remote activation requires
+the existing actual-image capability test. No video audio vectors are created.
+
+The optional ocrs/RTen CPU engine reuses a native cached engine. Downloads are two
+pinned, size/SHA-256 checked models (~12 MB), activated separately by the user.
+Models target English/Latin text; OCR errors are labeled in evidence. Models and
+license notices come from baras-app/ocr-models revision
+2854720fdf7218273b85010d49302765476e16fc (Robert Knight's unmodified CC BY-SA 4.0
+models). The original S3 host returned 403 during qualification. Uninstall removes
+only managed OCR models, disables OCR, and waits for indexing/download ownership.
+FFmpeg is shared packaged recording/import infrastructure, so its uninstall control
+explains why it cannot be removed independently; no extra FFmpeg download is needed.
+
+## Retrieval and imports
+
+`embedding_chunks` stores `video`, `video_ocr` and `image_ocr` with source UUIDs and
+millisecond timestamps; canonical transcript/audio is unchanged. General search
+adds Video (initially selected), thumbnails and fractional-time autoplay links.
+OCR supports keyword as well as vector retrieval; filters/group scope apply before
+results are returned. Workspace Ask AI and MCP use these shared records. Raw visual
+matches are identified as visual similarity evidence, not invented captions; Ask AI
+can use OCR text but has no new vision-language captioning model. Sources preserve
+frame times for navigation. Existing context/result limits still apply; retrieval
+does not send every indexed image or video to the chat model.
+
+File/folder imports persist `indexVideoFrames` with their queued options. YouTube
+adds summary/title/action items, indexing, frame indexing and upload-date options;
+upload date is interpreted as local midnight because YouTube supplies a date only.
+Post-processing is native, so closing a dialog does not own completion. Video opt-in
+requires enabling its backend in Indexing settings first. Reindexing after option
+changes uses receipts, so videos with no retained frames and images with no OCR
+text do not loop forever in missing-only recovery. Settings keep the existing
+`search` route ID for deep-link compatibility but display **Indexing**.
+
+## Progress and updates
+
+`activity.rs` owns a process-wide bounded history, polled above Sidebar Settings.
+Indexing, video sampling, OCR/update downloads, post-call transcription, speaker
+identification, YouTube import and summaries expose native worker lifetimes alongside
+existing import/batch queues. Clearing finished rows never cancels work. This history
+is session-only; file import queue recovery remains durable in its existing table.
+
+`ultra_updates.rs` checks only ampersandru/Meetily-Ultra GitHub releases. About exposes
+Release/Beta channels, release notes/history, startup checks, idle auto-install and
+manual check/download/install. Defaults are opt-in. The native owner streams downloads,
+verifies GitHub's SHA-256/size, stores a native receipt and rechecks it before launch.
+It selects the exact macOS architecture or current Windows CPU/CUDA variant; missing
+CUDA assets do not downgrade to CPU. No inherited updater feed or signing secret is
+used. Recording/background processing blocks install. Windows launches the verified
+NSIS installer then exits; macOS opens the verified DMG for manual drag-to-install.
+Startup/idle checks run natively, independent of the About WebView. Installers remain
+unsigned/ad-hoc signed; digest verification is integrity, not code signing.
+
+## Verification
+
+Targeted tests cover RGB deduplication, FFmpeg decoded frame timestamps and scene
+selection on a generated silent two-scene MP4, OCR group/source/time retrieval,
+update version/channel/digest/backend gates, Video navigation and settings persistence.
+The ignored OCR fixture test requires explicit pinned models and a generated image.
+No private meeting fixtures, databases or models belong in Git. See the PR for
+executed checks and platform-specific qualification limits.
+
+Executed on Windows: 72 isolated frontend test files, standalone TypeScript and
+production Next export passed. CPU native suite: 484 passed, 15 opt-in ignored.
+The OCR opt-in test additionally ran and recognized the generated Invoice VX-5103
+fixture using both checksum-verified downloaded models. The silent two-scene MP4
+regression exercised actual FFmpeg CPU decoding and fractional presentation times.
+Final native compilation checks use the locked dependency graph. GPU video decoding,
+macOS runtime behavior and update installer launch were not physically qualified;
+no installer was built, installed or published for this PR.

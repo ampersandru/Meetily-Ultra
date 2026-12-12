@@ -393,6 +393,7 @@ pub async fn parakeet_download_model<R: Runtime>(
     app_handle: AppHandle<R>,
     model_name: String,
 ) -> Result<(), String> {
+    crate::activity::track("Downloading Parakeet",async {
     let engine = {
         let guard = PARAKEET_ENGINE.lock().unwrap();
         guard.as_ref().cloned()
@@ -489,6 +490,8 @@ pub async fn parakeet_download_model<R: Runtime>(
     } else {
         Err("Parakeet engine not initialized".to_string())
     }
+
+    }).await
 }
 
 #[command]

@@ -21,3 +21,7 @@ Source: https://github.com/handy-computer/transcribe.cpp
 The helper resource folder includes the upstream LICENSE and THIRD-PARTY-LICENSES.md.
 Cohere Transcribe 2 and Nano weights are Apache-2.0, distributed separately as
 handy-computer GGUF downloads. See docs/COHERE_TRANSCRIPTION.md for provenance.
+
+## Optional OCR
+
+OCR models by Robert Knight (robertknight/ocrs-models), downloaded unmodified under CC BY-SA 4.0 from the pinned baras-app/ocr-models mirror. Full license and attribution ship in frontend/src-tauri/resources/ocr and accompany downloaded models. The ocrs/RTen engine is MIT OR Apache-2.0. Frame deduplication design follows ampersandru/VectorDash (MIT).

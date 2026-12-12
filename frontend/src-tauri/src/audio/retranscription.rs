@@ -294,6 +294,7 @@ async fn run_retranscription<R: Runtime>(
     provider: Option<String>,
     vocabulary: Option<String>,
 ) -> Result<RetranscriptionResult> {
+    crate::activity::track(format!("Post-call transcription: {meeting_id}"), async {
     let folder_path = PathBuf::from(&meeting_folder_path);
     let audio_path = find_audio_file(&folder_path)?;
     let sources = find_retranscription_sources(&folder_path, &audio_path);
@@ -880,6 +881,8 @@ async fn run_retranscription<R: Runtime>(
         duration_seconds,
         language,
     })
+
+    }).await
 }
 
 /// Emit progress event

@@ -1,5 +1,6 @@
 "use client"
 
+import { UltraUpdateSettings } from "./UltraUpdateSettings"
 import { useEffect, useState } from "react"
 import Image from "next/image"
 import { invoke } from "@tauri-apps/api/core"
@@ -51,6 +52,7 @@ export function AboutSettings() {
         </p>
       </div>
 
+      <UltraUpdateSettings />
       {/* Highlights */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="rounded-2xl border border-af-border bg-af-panel-2/40 p-4">

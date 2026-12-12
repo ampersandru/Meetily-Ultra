@@ -1,0 +1,1 @@
+OCR text detection and recognition models by Robert Knight (robertknight/ocrs-models), unmodified, CC BY-SA 4.0. Download mirror: baras-app/ocr-models at 2854720fdf7218273b85010d49302765476e16fc. See accompanying license. ocrs engine: MIT OR Apache-2.0. Video frame deduplication design adapted from VectorDash (ampersandru), MIT.

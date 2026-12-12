@@ -285,6 +285,10 @@ pub async fn start_import<R: Runtime>(
     )
     .await
 }
+pub async fn start_import_dated<R: Runtime>(app:AppHandle<R>,source_path:String,title:String,language:Option<String>,model:Option<String>,provider:Option<String>,diarize:Option<bool>,diarization_engine:Option<String>,num_speakers:Option<usize>,date:Option<DateTime<Utc>>)->Result<ImportResult>{
+ if crate::import_queue::is_running(){return Err(anyhow!("A batch import owns the engine"));}
+ start_import_internal(app,source_path,title,language,model,provider,diarize,diarization_engine,num_speakers,false,date).await
+}
 pub async fn start_queued_import<R: Runtime>(
     app: AppHandle<R>,
     source_path: String,

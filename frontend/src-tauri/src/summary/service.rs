@@ -338,6 +338,7 @@ impl SummaryService {
         template_id: String,
         summary_language: Option<String>,
     ) {
+        let _activity=crate::activity::start(format!("AI summary: {meeting_id}"));
         let _run_guard = SummaryRunGuard {
             meeting_id: meeting_id.clone(),
             registration: registration.clone(),
@@ -705,6 +706,7 @@ impl SummaryService {
                     }
                     emit_progress("cancelled", "Summary generation cancelled", None);
                 } else {
+                    _activity.fail(&e);
                     Self::update_process_failed(&pool, &meeting_id, &e).await;
                     emit_progress("error", &e, None);
                 }

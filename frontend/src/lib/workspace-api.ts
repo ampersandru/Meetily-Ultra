@@ -277,11 +277,13 @@ export const transcribeYouTubeUrl = (
   diarize?: boolean | null,
   diarizationEngine?: string | null,
   numSpeakers?: number | null,
+  processing?: {summary:boolean;reindex:boolean;indexVideoFrames:boolean;useFileDate:boolean},
 ) =>
   invoke<{ meeting_id: string; title: string; segments_count: number; duration_seconds: number }>(
     'transcribe_youtube_url_command',
     {
       url,
+      processing: processing ?? null,
       title: title || null,
       language: language || null,
       model: model || null,

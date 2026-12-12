@@ -36,7 +36,7 @@ const SECTIONS: Array<{ id: SectionId; label: string; hint: string; description:
   { id: 'transcription', label: 'Transcription', hint: 'Speech models, speakers', description: 'The speech models that write the transcript, and telling voices apart.', icon: AudioLines },
   { id: 'voices', label: 'Voice Profiles', hint: 'Optional beta voice matching', description: 'Opt-in beta voice suggestions and saved samples. Matches do not verify identity.', icon: Fingerprint },
   { id: 'summaries', label: 'Summaries', hint: 'Model, language', description: 'Which AI model writes summaries and answers Ask AI, and in what language.', icon: Sparkles },
-  { id: 'search', label: 'Search', hint: 'Semantic, reindex', description: 'Configure semantic search, default search method, local or remote EmbeddingGemma 2, and full reindexing.', icon: Search },
+  { id: 'search', label: 'Indexing', hint: 'Text, images, video, OCR', description: 'Configure text, image, video frame and OCR indexing with local or remote EmbeddingGemma 2, and choose your search method.', icon: Search },
   { id: 'detection', label: 'Meeting detection', hint: 'Prompt to record', description: 'Get a prompt to record when a call starts in another app.', icon: Radar },
   { id: 'local', label: 'Local AI', hint: 'Runtime status, MCP', description: 'On-device engines for transcription, summaries, embeddings, and the local MCP server.', icon: Cpu },
   { id: 'labs', label: 'Labs', hint: 'Experimental features', description: 'Experimental features. Each stays off until you turn it on, and may change in later versions.', icon: FlaskConical },

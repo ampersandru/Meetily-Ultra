@@ -3,7 +3,7 @@ use log::{debug, info};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use tauri::{AppHandle, Emitter, Runtime};
+use tauri::{AppHandle, Emitter, Runtime, Manager};
 use which::which;
 
 #[cfg(not(windows))]
@@ -21,6 +21,7 @@ pub struct YouTubeVideoInfo {
     pub duration_seconds: f64,
     pub thumbnail: Option<String>,
     pub description: Option<String>,
+    pub upload_date: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -184,6 +185,7 @@ pub async fn fetch_youtube_info<R: Runtime>(
         duration_seconds,
         thumbnail,
         description,
+        upload_date: val.get("upload_date").and_then(|v|v.as_str()).map(str::to_string),
     })
 }
 
@@ -305,7 +307,9 @@ pub async fn transcribe_youtube_url_command<R: Runtime>(
     diarize: Option<bool>,
     diarization_engine: Option<String>,
     num_speakers: Option<usize>,
+    processing: Option<crate::import_queue::Options>,
 ) -> Result<crate::audio::import::ImportResult, String> {
+    crate::activity::track(format!("YouTube import: {url}"), async {
     let app_clone = app.clone();
     let url_clone = url.clone();
 
@@ -314,16 +318,15 @@ pub async fn transcribe_youtube_url_command<R: Runtime>(
         return Err("Another import is already in progress".to_string());
     }
 
-    // 1. Fetch info for title if not provided
-    let video_title = match title {
-        Some(t) if !t.trim().is_empty() => t.trim().to_string(),
-        _ => {
-            let info = fetch_youtube_info(&app, &url_clone)
-                .await
-                .map_err(|e| format!("Could not fetch video info: {}", e))?;
-            info.title
-        }
-    };
+    let activity=crate::activity::start("YouTube import");
+    let options=processing.unwrap_or_default();
+    let info=fetch_youtube_info(&app,&url_clone).await.map_err(|e|e.to_string())?;
+    let video_title=title.filter(|t|!t.trim().is_empty()).unwrap_or(info.title);
+    let date=if options.use_file_date {
+      let raw=info.upload_date.as_deref().ok_or("YouTube did not provide an upload date")?;
+      Some(chrono::NaiveDate::parse_from_str(raw,"%Y%m%d").map_err(|e|e.to_string())?.and_hms_opt(0,0,0).unwrap().and_local_timezone(chrono::Local).earliest().ok_or("Upload date has no valid local midnight")?.with_timezone(&chrono::Utc))
+    }else{None};
+    activity.stage("Downloading video");
 
     // 2. Download video to temporary folder
     let temp_dir = tempfile::tempdir().map_err(|e| format!("Failed to create temp dir: {}", e))?;
@@ -332,8 +335,8 @@ pub async fn transcribe_youtube_url_command<R: Runtime>(
         .map_err(|e| format!("Download error: {}", e))?;
 
     // 3. Delegate to start_import
-    let result = crate::audio::import::start_import(
-        app_clone,
+    let result = crate::audio::import::start_import_dated(
+        app_clone.clone(),
         video_file.to_string_lossy().to_string(),
         video_title,
         language,
@@ -342,9 +345,19 @@ pub async fn transcribe_youtube_url_command<R: Runtime>(
         diarize,
         diarization_engine,
         num_speakers,
+        date,
     )
     .await
     .map_err(|e| format!("Import failed: {}", e))?;
 
+    let pool=app.state::<crate::state::AppState>().db_manager.pool().clone();
+    crate::media_index::set_meeting_video(&pool,&result.meeting_id,options.index_video_frames).await.map_err(|e|e.to_string())?;
+    if options.index_video_frames && !crate::media_index::load(&pool).await.map_err(|e|e.to_string())?.video_enabled {return Err("Transcription saved; enable video indexing in Indexing settings and reindex the meeting".into());}
+    if options.summary || options.reindex || options.index_video_frames {
+      activity.stage("Summary / indexing");
+      crate::meeting_batch::run_meeting(&app_clone,&result.meeting_id,&crate::meeting_batch::BatchOptions{transcribe:false,speakers:false,summary:options.summary,reindex:options.reindex||options.index_video_frames}).await?;
+    }
     Ok(result)
+
+    }).await
 }

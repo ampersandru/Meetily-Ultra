@@ -69,7 +69,7 @@ test("selections accumulate across folders; queue starts only on Import with cho
     "start_import_queue",
     {
       paths: ["first.wav", "second.wav", "nested/third.mp4"],
-      options: { ...options, summary: true, reindex: true, useFileDate: true },
+      options: { ...options, summary: true, reindex: true, indexVideoFrames: true, useFileDate: true },
       retry: false,
     },
   ]);

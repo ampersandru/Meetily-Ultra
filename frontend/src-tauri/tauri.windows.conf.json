@@ -4,6 +4,7 @@
             "cohere-helper/*",
             "templates/*.json",
             "resources/diarization/*",
+            "resources/ocr/*",
             "runtime-deps/*",
             "installer-variants/*",
             "binaries/onnxruntime/*"

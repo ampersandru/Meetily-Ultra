@@ -1103,26 +1103,27 @@ impl PeopleRepository {
 }
 
 fn semantic_result(hit:crate::embeddings::search::SemanticSearchHit)->Option<GlobalSearchResult> {
-    let kind=match hit.source_type.as_str(){"image"=>"image","notes"=>"notes","summary"=>"summary","transcript"=>"transcript",_=>return None};
-    let id=if kind=="image"{hit.source_id?}else{format!("sem:{}:{}",kind,hit.meeting_id)};
+    let kind=match hit.source_type.as_str(){"image"|"image_ocr"=>"image","video"|"video_ocr"=>"video","notes"=>"notes","summary"=>"summary","transcript"=>"transcript",_=>return None};
+    let id=if kind=="image"||kind=="video"{hit.source_id?}else{format!("sem:{}:{}",kind,hit.meeting_id)};
     Some(GlobalSearchResult{kind:kind.into(),id,meeting_id:Some(hit.meeting_id),person_id:None,transcript_id:None,title:hit.meeting_title,snippet:hit.snippet,timestamp:None,speaker:hit.speaker_label,audio_start_time:hit.audio_start_time,meeting_count:None,group_id:None,color:None})
 }
 fn result_key(item:&GlobalSearchResult)->String {
-    format!("{}:{}",item.kind,if item.kind=="image"{item.id.as_str()}else{item.meeting_id.as_deref().unwrap_or(&item.id)})
+    format!("{}:{}",item.kind,if item.kind=="image"||item.kind=="video"{item.id.as_str()}else{item.meeting_id.as_deref().unwrap_or(&item.id)})
 }
 #[tauri::command]
 pub async fn api_global_search(state:tauri::State<'_,AppState>,query:String,limit:Option<i64>,mode:Option<String>,source_kinds:Option<Vec<String>>)->Result<Vec<GlobalSearchResult>,String> {
-    let allowed=["meeting","action","transcript","summary","person","group","image","notes"];
+    let allowed=["meeting","action","transcript","summary","person","group","image","notes","video"];
     if source_kinds.as_ref().is_some_and(|k|k.iter().any(|kind|!allowed.contains(&kind.as_str()))) {return Err("Unknown search source type".into());}
     if source_kinds.as_ref().is_some_and(|k|k.is_empty()){return Ok(vec![]);}
     let pool=state.db_manager.pool();let max_results=limit.unwrap_or(40).clamp(1,100) as usize;
     let settings=crate::embeddings::config::load_settings(pool).await.map_err(|e|e.to_string())?;
     let mode=mode.as_deref().unwrap_or(&settings.default_search_mode);
-    let lexical=if mode!="semantic" || !settings.semantic_search_enabled {
+    let mut lexical=if mode!="semantic" || !settings.semantic_search_enabled {
         PeopleRepository::global_search_filtered(pool,&query,Some(max_results as i64),source_kinds.as_deref()).await.map_err(|e|e.to_string())?
     }else{vec![]};
+    if mode!="semantic" {lexical.extend(crate::media_index::keyword_hits(pool,&query,max_results,None,true,source_kinds.as_deref()).await.map_err(|e|e.to_string())?.into_iter().filter_map(semantic_result));lexical.truncate(max_results);}
     if mode=="keyword" || !settings.semantic_search_enabled || query.trim().is_empty(){return Ok(lexical);}
-    let types=source_kinds.as_ref().map(|k|k.iter().filter(|s|["transcript","summary","notes","image"].contains(&s.as_str())).cloned().collect::<Vec<_>>());
+    let types=source_kinds.as_ref().map(|k|k.iter().filter(|s|["transcript","summary","notes","image","video"].contains(&s.as_str())).cloned().collect::<Vec<_>>());
     let semantic=crate::embeddings::search::semantic_search_filtered(pool,&settings,&query,max_results,None,true,types.as_deref()).await;
     let semantic=match semantic {Ok(hits)=>hits.into_iter().filter_map(semantic_result).collect::<Vec<_>>(),Err(e) if mode=="semantic"=>return Err(e.to_string()),Err(_)=>return Ok(lexical)};
     if mode=="semantic"{return Ok(semantic);}

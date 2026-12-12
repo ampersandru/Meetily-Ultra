@@ -65,15 +65,18 @@ pub async fn semantic_search_filtered(pool:&SqlitePool,settings:&EmbeddingSettin
         return Ok(Vec::new());
     }
 
+    let visual=crate::media_index::load(pool).await?;
     let rows = sqlx::query(
         "SELECT c.meeting_id, m.title AS meeting_title, c.source_type, c.speaker_label,
                 c.content, c.vector, c.source_id, c.start_ms
          FROM embedding_chunks c
          JOIN meetings m ON m.id = c.meeting_id
-         WHERE c.model_id = ? AND (c.source_type!='image' OR ?) AND (? OR c.source_type IN (SELECT value FROM json_each(?))) AND (? OR m.group_id IN (SELECT value FROM json_each(?)) OR (? AND m.group_id IS NULL))",
+         WHERE c.model_id = ? AND (c.source_type!='image' OR ?) AND (c.source_type NOT IN ('video','video_ocr') OR ?) AND (c.source_type NOT IN ('image_ocr','video_ocr') OR ?) AND (? OR CASE c.source_type WHEN 'image_ocr' THEN 'image' WHEN 'video_ocr' THEN 'video' ELSE c.source_type END IN (SELECT value FROM json_each(?))) AND (? OR m.group_id IN (SELECT value FROM json_each(?)) OR (? AND m.group_id IS NULL))",
     )
     .bind(&model_id)
     .bind(settings.image_embeddings_enabled)
+    .bind(visual.video_enabled)
+    .bind(visual.ocr_enabled)
     .bind(source_types.is_none())
     .bind(serde_json::to_string(&source_types.unwrap_or_default())?)
     .bind(group_ids.is_none())
@@ -122,7 +125,7 @@ pub async fn semantic_search_filtered(pool:&SqlitePool,settings:&EmbeddingSettin
     let mut seen: HashMap<(String, String), bool> = HashMap::new();
     let mut deduped = Vec::new();
     for hit in scored {
-        let key = (if hit.source_type=="image" {hit.source_id.clone().unwrap_or_else(||hit.snippet.clone())} else {hit.meeting_id.clone()}, hit.source_type.clone());
+        let key = (if ["image","image_ocr","video","video_ocr"].contains(&hit.source_type.as_str()) {hit.source_id.clone().unwrap_or_else(||hit.snippet.clone())} else {hit.meeting_id.clone()}, match hit.source_type.as_str(){"image_ocr"=>"image".into(),"video_ocr"=>"video".into(),_=>hit.source_type.clone()});
         if seen.insert(key, true).is_none() {
             deduped.push(hit);
             if deduped.len() >= limit {

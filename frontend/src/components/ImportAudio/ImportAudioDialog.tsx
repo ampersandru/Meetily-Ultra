@@ -97,6 +97,7 @@ export function ImportAudioDialog({
   const [showAdvanced, setShowAdvanced] = useState(true);
   const [titleModifiedByUser, setTitleModifiedByUser] = useState(false);
   const [tab, setTab] = useState<'file' | 'youtube'>('file');
+  const [youtubeProcessing,setYoutubeProcessing]=useState({summary:false,reindex:false,indexVideoFrames:false,useFileDate:false});
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [youtubeInfo, setYoutubeInfo] = useState<YoutubeVideoInfo | null>(null);
   const [isFetchingInfo, setIsFetchingInfo] = useState(false);
@@ -268,6 +269,7 @@ export function ImportAudioDialog({
         enableDiarization,
         selectedDiarizationEngine,
         Number.isFinite(parsedSpeakers as number) ? parsedSpeakers : null,
+        youtubeProcessing,
       );
       handleImportComplete(result);
     } catch (err: any) {
@@ -659,6 +661,12 @@ export function ImportAudioDialog({
                 </div>
               )}
 
+              <div className="space-y-2 text-xs">{([
+                ['summary','Generate AI summary, title and action items'],
+                ['reindex','Index after transcription / summary'],
+                ['indexVideoFrames','Index video frames for videos (enable in Indexing settings first)'],
+                ['useFileDate','Use video upload date as meeting date'],
+              ] as const).map(([key,label])=><label key={key} className="flex items-center gap-2"><input type="checkbox" checked={youtubeProcessing[key]} onChange={e=>setYoutubeProcessing({...youtubeProcessing,[key]:e.target.checked})}/>{label}</label>)}</div>
               {/* Model selector for YouTube */}
               {availableModels.length > 0 && (
                 <div className="space-y-1.5 pt-1">

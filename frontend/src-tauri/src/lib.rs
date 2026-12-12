@@ -45,6 +45,9 @@ pub mod crash_report;
 pub mod database;
 pub mod diarization;
 pub mod embeddings;
+pub mod media_index;
+pub mod activity;
+pub mod ultra_updates;
 pub mod mcp;
 mod optional_models;
 pub mod notifications;
@@ -604,6 +607,8 @@ pub fn run() {
             })
             .expect("Failed to initialize database");
 
+            ultra_updates::start(_app.handle().clone());
+
             // Start Local AI MCP server on boot if enabled
             {
                 let handle = _app.handle().clone();
@@ -665,6 +670,10 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            media_index::get_visual_index_settings, media_index::save_visual_index_settings,
+            media_index::download_ocr_models, media_index::visual_tool_status, media_index::uninstall_visual_tool,
+            media_index::get_video_frame_preview, activity::get_background_activity, activity::clear_background_activity,
+            ultra_updates::check_ultra_updates, ultra_updates::download_ultra_update, ultra_updates::install_ultra_update,
             start_recording,
             stop_recording,
             is_recording,

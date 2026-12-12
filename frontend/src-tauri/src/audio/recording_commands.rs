@@ -65,6 +65,11 @@ pub fn is_recording_active() -> bool {
     IS_RECORDING.load(Ordering::SeqCst)
 }
 
+/// Updates must also wait for native Stop to drain and persist the recording.
+pub fn is_capture_busy() -> bool {
+    IS_RECORDING.load(Ordering::SeqCst) || IS_STOPPING.load(Ordering::SeqCst)
+}
+
 /// Rechecked by the minibar lifecycle after acquiring its own serialization
 /// lock. The minimize callback may have observed recording=true before native
 /// shutdown claimed IS_STOPPING.

@@ -247,6 +247,7 @@ pub async fn cohere_download_model<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     name: String,
 ) -> Result<(), String> {
+    crate::activity::track("Downloading Cohere",async {
     let m = model(&name)?;
     let _lock = DOWNLOAD
         .try_lock()
@@ -317,6 +318,8 @@ pub async fn cohere_download_model<R: tauri::Runtime>(
         }
     }
     result
+
+    }).await
 }
 
 struct Session {

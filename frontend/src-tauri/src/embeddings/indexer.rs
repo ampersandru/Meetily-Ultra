@@ -73,18 +73,19 @@ pub async fn get_index_stats(
         .await
         .unwrap_or(0);
 
+    let visual=crate::media_index::load(pool).await.map_err(|e|sqlx::Error::Protocol(e.to_string()))?;
     let active_model_id = settings.active_model_id();
     let (indexed_meetings, total_chunks) = if let Some(ref model_id) = active_model_id {
         let im: i64 = sqlx::query_scalar(
-            "SELECT COUNT(DISTINCT meeting_id) FROM embedding_chunks WHERE model_id = ? AND (source_type!='image' OR ?)",
+            "SELECT COUNT(DISTINCT meeting_id) FROM embedding_chunks WHERE model_id = ? AND (source_type!='image' OR ?) AND (source_type NOT IN ('video','video_ocr') OR ?) AND (source_type NOT IN ('image_ocr','video_ocr') OR ?)",
         )
-        .bind(model_id).bind(settings.image_embeddings_enabled)
+        .bind(model_id).bind(settings.image_embeddings_enabled).bind(visual.video_enabled).bind(visual.ocr_enabled)
         .fetch_one(pool)
         .await
         .unwrap_or(0);
         let tc: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM embedding_chunks WHERE model_id = ? AND (source_type!='image' OR ?)")
-                .bind(model_id).bind(settings.image_embeddings_enabled)
+            sqlx::query_scalar("SELECT COUNT(*) FROM embedding_chunks WHERE model_id = ? AND (source_type!='image' OR ?) AND (source_type NOT IN ('video','video_ocr') OR ?) AND (source_type NOT IN ('image_ocr','video_ocr') OR ?)")
+                .bind(model_id).bind(settings.image_embeddings_enabled).bind(visual.video_enabled).bind(visual.ocr_enabled)
                 .fetch_one(pool)
                 .await
                 .unwrap_or(0);
@@ -194,6 +195,7 @@ pub async fn index_meeting(
     settings: &EmbeddingSettings,
     meeting_id: &str,
 ) -> Result<usize> {
+    crate::activity::track(format!("Indexing: {meeting_id}"), async {
     let _index_guard = INDEX_LOCK.lock().await;
     let model_id = settings
         .active_model_id()
@@ -295,7 +297,10 @@ pub async fn index_meeting(
     let pending = bounded_pending_chunks(pending);
 
     let images = if settings.image_embeddings_enabled { super::images::vectors(pool,settings,meeting_id).await? } else { Vec::new() };
-    if pending.is_empty() && images.is_empty() {
+    let visual_fingerprint=crate::media_index::fingerprint(pool,meeting_id).await?;
+    let visual_batch = crate::media_index::visual_chunks(pool,settings,meeting_id).await?;
+    let visual=&visual_batch.chunks;
+    if pending.is_empty() && images.is_empty() && visual.is_empty() {
         delete_meeting_embeddings(pool, meeting_id).await?;
         return Ok(0);
     }
@@ -328,6 +333,7 @@ pub async fn index_meeting(
     if detected_dims>0 && images.iter().any(|image|image.vector.len()!=detected_dims) {
         return Err(anyhow!("Image and text embedding dimensions differ; previous index retained"));
     }
+    if detected_dims>0 && visual.iter().any(|v|v.vector.len()!=detected_dims || v.vector.iter().any(|x|!x.is_finite())) {return Err(anyhow!("Visual/text embedding dimensions differ; previous index retained"));}
     // Persist atomically
     let mut tx = pool.begin().await?;
     sqlx::query("DELETE FROM embedding_chunks WHERE meeting_id = ?")
@@ -362,14 +368,24 @@ pub async fn index_meeting(
             .bind(&model_id).bind(image.vector.len() as i64).bind(encode_vector(&image.vector))
             .execute(&mut *tx).await?;
     }
+    sqlx::query("DELETE FROM indexed_video_frames WHERE meeting_id=?").bind(meeting_id).execute(&mut *tx).await?;
+    for (index,chunk) in visual.iter().enumerate() {
+      sqlx::query("INSERT INTO embedding_chunks(id,meeting_id,source_type,source_id,chunk_index,start_ms,content,model_id,dimensions,vector) VALUES(?,?,?,?,?,?,?,?,?,?)")
+       .bind(Uuid::new_v4().to_string()).bind(meeting_id).bind(chunk.kind).bind(&chunk.id).bind(index as i64).bind((chunk.time*1000.).round() as i64).bind(&chunk.content).bind(&model_id).bind(chunk.vector.len() as i64).bind(encode_vector(&chunk.vector)).execute(&mut *tx).await?;
+      if let Some(path)=&chunk.relative_path {sqlx::query("INSERT INTO indexed_video_frames(id,meeting_id,relative_path,start_ms) VALUES(?,?,?,?)").bind(&chunk.id).bind(meeting_id).bind(path).bind((chunk.time*1000.).round() as i64).execute(&mut *tx).await?;}
+    }
+    sqlx::query("INSERT INTO visual_index_receipts(meeting_id,model_id,fingerprint) VALUES(?,?,?) ON CONFLICT(meeting_id,model_id) DO UPDATE SET fingerprint=excluded.fingerprint").bind(meeting_id).bind(&model_id).bind(&visual_fingerprint).execute(&mut *tx).await?;
     tx.commit().await?;
+    if let Some(directory)=visual_batch.directory{let _=directory.keep();}
+    // Remove only generated, unreferenced frame directories after the DB swap.
+    let _=crate::media_index::cleanup_frame_cache(pool,meeting_id).await;
 
     // Update only detected metadata: a long-running backfill must not overwrite newer provider/toggle changes.
     // Update cached dimensions/max_context if newly discovered
     if detected_dims > 0 && (settings.dimensions != detected_dims as i64) {
         let mut updated = super::config::load_settings(pool).await?;
         if updated.active_model_id() != settings.active_model_id() {
-            return Ok(pending.len()+images.len());
+            return Ok(pending.len()+images.len()+visual.len());
         }
         updated.dimensions = detected_dims as i64;
         if detected_ctx > 0 {
@@ -378,7 +394,9 @@ pub async fn index_meeting(
         let _ = save_settings(pool, &updated).await;
     }
 
-    Ok(pending.len()+images.len())
+    Ok(pending.len()+images.len()+visual.len())
+
+    }).await
 }
 
 pub async fn backfill_all_meetings(
@@ -416,7 +434,11 @@ pub async fn backfill_all_meetings(
                 sqlx::query_scalar::<_,i64>("SELECT COUNT(*) FROM meeting_images i JOIN meetings m ON m.folder_path=i.folder_path WHERE m.id=? AND NOT EXISTS(SELECT 1 FROM embedding_chunks c WHERE c.meeting_id=m.id AND c.source_type='image' AND c.source_id=i.id AND c.model_id=?)")
                     .bind(&meeting_id).bind(&model_id).fetch_one(pool).await?
             }else{0};
-            if existing > 0 && missing_images==0 {
+            let expected=crate::media_index::fingerprint(pool,&meeting_id).await?;
+            let saved:Option<String>=sqlx::query_scalar("SELECT fingerprint FROM visual_index_receipts WHERE meeting_id=? AND model_id=?").bind(&meeting_id).bind(&model_id).fetch_optional(pool).await?;
+            let visual_settings=crate::media_index::load(pool).await?;
+            let legacy_text_only=saved.is_none()&&!visual_settings.video_enabled&&!visual_settings.ocr_enabled;
+            if existing > 0 && missing_images==0 && (legacy_text_only||saved.as_deref()==Some(expected.as_str())) {
                 skipped_meetings += 1;
                 continue;
             }
@@ -509,6 +531,7 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
+        sqlx::raw_sql(include_str!("../../migrations/20261212010000_visual_index.sql")).execute(&pool).await.unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -563,6 +586,7 @@ mod tests {
         let result = backfill_all_meetings(&pool, &settings, false)
             .await
             .unwrap();
+        assert_eq!(result.failed_meetings,0,"{result:?}");
         assert_eq!(result.indexed_meetings, 1);
         assert_eq!(result.skipped_meetings, 1);
         assert_eq!(result.failed_meetings, 0);

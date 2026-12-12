@@ -237,3 +237,7 @@ selecting both endpoints closes the calendar without applying the filter. Native
 datetime picker icons are hidden to avoid duplicate calendar affordances. The
 display-limit dropdown sits beside the visible/matching count. UI regressions
 cover both selection directions, disabled endpoints and explicit apply.
+
+## Video and OCR follow-up
+See [VISUAL_INDEXING_AND_UPDATES.md](VISUAL_INDEXING_AND_UPDATES.md) for video/OCR
+source types, frame caching, receipts, retrieval and Indexing settings ownership.
