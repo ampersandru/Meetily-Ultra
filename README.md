@@ -8,17 +8,19 @@ Meetily Ultra records microphone and computer audio, transcribes meetings, label
 
 ## What's new over the ActuallyFree base
 
-These additions include the original PR38 work and Ultra’s local Cohere transcription, meeting search, and workspace AI features. The comparison uses ActuallyFree base `9d19667`; later upstream releases may overlap.
+These additions include the original PR38 work and Ultra’s local Cohere transcription, meeting search, workspace AI, transcript editing and batch import features. The comparison uses ActuallyFree base `9d19667`; later upstream releases may overlap.
 
 | Area | What Ultra adds |
 | --- | --- |
 | Cohere Transcribe 2 | Experimental local Nano/full models for live chunks, post-call transcription and imports, with selectable quantizations and truthful backend status. |
 | Cohere Labs | Optional short/long context, two-window batches, independent word timing, reversible word/speaker display, and exact-text Whisper alignment. All experiments start off. |
-| Meeting search | Keyword, semantic and hybrid search with local or remote EmbeddingGemma 2, opt-in indexing after processing, missing-only recovery and meeting index status. |
+| Meeting search | Keyword, semantic and hybrid search with local or remote EmbeddingGemma 2. Filter meetings, action items, transcripts, summaries, notes, people, groups and images. Inspect meeting index statistics, reindex missing meetings or index automatically after processing. |
+| Image search | Optionally index screenshots with a local model/projector or a remote server verified for image embeddings. Results include vector-ranked thumbnails; Settings provides model/projector download, uninstall and runtime status. |
+| Meetings library | Remember search, group/contact filters, date ranges, sort and display limit. Quick ranges span Past Day to Any Time; calendars select both endpoints in either order. Six sort orders and Show 25/50/100/All sit beside the results count. Defaults: Past Month, Newest First, Show 25; Clear filters resets them. |
 | Workspace Ask AI | Group-scoped meeting chat, new conversations, inline numbered sources with meeting-title hover and transcript-location links, and collapsed source lists. All groups and Ungrouped start selected. |
 | Transcript editor | Edit segments, optionally realign edited words, and use the right-side Search tab for find/replace, undo/redo and original restore. |
-| Bookmarks and highlights | Bookmark segments and highlight exact text during calls or playback; review saved passages and notes in the right panel. |
-| Batch file import | Stage files/folders before Import, append while running, and choose transcription, speaker/summary/index options and file dates. |
+| Bookmarks and highlights | Bookmark segments and highlight selected text in multiple colors during calls or playback. A dedicated right-panel tab lists saved passages, with Bookmark/Highlight filters and one-click removal. |
+| Batch file import | Select or drop multiple files/folders into one queue, using the post-call model by default. Choose model, speaker detection, AI summary/title/action items, indexing and file dates; append files while imports run. Watched folders share processing options. |
 | Batch actions | Transcribe, re-identify speakers, regenerate summaries/action items, and reindex selected meetings, with a persistent expandable progress queue. Manual/edited/completed action items are retained. |
 | Local integrations | Optional authenticated, read-only local MCP server for meeting search and retrieval. |
 | Live captions | Near-live Parakeet previews, independent microphone/computer captions, and more resilient recording and transcript updates. |
@@ -30,13 +32,13 @@ These additions include the original PR38 work and Ultra’s local Cohere transc
 | Translation | Post-call transcript translation, including English, with bilingual, translated-only and original-only views. |
 | More sources | YouTube transcription with synchronized video, audio/video imports, and experimental watched folders. |
 | Transcript controls | Clean Transcript and waveform scrubbing default on; optional display-line duration; left-aligned names and independent speaker dots. |
-| Meeting tools | Rich meeting previews, notes, action items, and a choice to retain recordings or delete their folders when removing meetings. |
+| Meeting tools | Rich previews, notes and action items; collapsible import/batch progress above Settings with Clear completed controls. Audio-only MP4 imports hide the video player. Keep recordings or delete their folders when removing meetings. |
 
 Some features remain under **Labs**. Voice matching and AI name suggestions are uncertain; review them before saving an identity. Speaker detection does not separate overlapping voices into independent audio tracks.
 
 ## Download and install
 
-Get installers from [Meetily Ultra releases](https://github.com/ampersandru/Meetily-Ultra/releases).
+Get installers from [Meetily Ultra releases](https://github.com/ampersandru/Meetily-Ultra/releases). The v0.4.1 builds have been queued; installers appear after successful verification, with the general CUDA installer attached separately.
 
 | Platform | File | Requirements |
 | --- | --- | --- |
