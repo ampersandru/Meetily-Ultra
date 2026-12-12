@@ -31,7 +31,7 @@ test("persistent popup displays active operation and expands queued meetings", a
       "Budget — indexing for search",
     );
     expect(view!.root.findAllByType("li").length).toBe(0);
-    await act(async () => view!.root.findByType("button").props.onClick());
+    await act(async () => view!.root.findAllByType("button").find(b=>b.props["aria-expanded"]!==undefined)!.props.onClick());
     expect(view!.root.findAllByType("li").length).toBe(2);
     expect(JSON.stringify(view!.toJSON())).toContain("Planning");
     expect(JSON.stringify(view!.toJSON())).toContain("Reindex");

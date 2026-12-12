@@ -42,7 +42,8 @@ enum Request {
         texts: Vec<String>,
         context_size: Option<u32>,
         model_path: Option<String>,
-    },
+    },    EmbedImages { images: Vec<String>, projector_path: String, model_path: String },
+
 }
 
 #[derive(Debug, Deserialize)]
@@ -365,6 +366,23 @@ pub async fn embed_texts_with_path(
         }
         Response::Error { message } => Err(anyhow!("llama-helper error: {}", message)),
         Response::Response { .. } => Err(anyhow!("Unexpected generation response for embed request")),
+    }
+}
+
+/// Image inference shares the text/generation owner and recording gate. Paths are
+/// resolved by the native meeting-image indexer, never accepted from a WebView.
+pub async fn embed_images_with_path(model_path: &PathBuf, projector: &std::path::Path, images:Vec<String>) -> Result<LocalEmbeddingOutput> {
+    let _guard=INFERENCE_LOCK.lock().await;
+    if crate::audio::recording_commands::is_recording().await {return Err(anyhow!("Image indexing is paused during recording"));}
+    let manager=get_sidecar_manager().await?;
+    crate::audio::common::prepare_for_llm().await;
+    manager.ensure_running(model_path.clone()).await?;
+    let request=Request::EmbedImages{images,projector_path:projector.to_string_lossy().into_owned(),model_path:model_path.to_string_lossy().into_owned()};
+    let json=manager.send_request(serde_json::to_string(&request)?,Duration::from_secs(models::GENERATION_TIMEOUT_SECS)).await?;
+    match serde_json::from_str::<Response>(&json)? {
+        Response::Embeddings{embeddings,dimensions,max_context,error:None}=>Ok(LocalEmbeddingOutput{embeddings,dimensions,max_context}),
+        Response::Embeddings{error:Some(e),..}=>Err(anyhow!(e)),
+        _=>Err(anyhow!("Unexpected image embedding response")),
     }
 }
 

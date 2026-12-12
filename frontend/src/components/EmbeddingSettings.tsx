@@ -154,7 +154,7 @@ export function EmbeddingSettings({
         remoteModel: res.selectedModel || settings.remoteModel,
         dimensions: res.dimensions,
         maxContext: res.maxContext,
-        imageEmbeddingsEnabled: res.imageEmbeddingsEnabled,
+        imageEmbeddingsEnabled: settings.imageEmbeddingsEnabled,
       };
       setSettings(updated);
       toast.success(res.message);

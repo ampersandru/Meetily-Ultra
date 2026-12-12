@@ -3488,8 +3488,10 @@ name = "llama-helper"
 version = "0.2.12"
 dependencies = [
  "anyhow",
+ "cc",
  "encoding_rs",
  "llama-cpp-2",
+ "llama-cpp-sys-2",
  "serde",
  "serde_json",
 ]
@@ -3600,6 +3602,7 @@ version = "0.4.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64 0.22.1",
  "bytemuck",
  "bytes",
  "chrono",

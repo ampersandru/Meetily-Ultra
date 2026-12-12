@@ -150,6 +150,15 @@ pub async fn get_import_queue(state: State<'_, AppState>) -> Result<Vec<Entry>, 
     Ok(rows)
 }
 #[tauri::command]
+pub async fn clear_completed_imports(state: State<'_, AppState>) -> Result<(), String> {
+    let _admission = ADMISSION.lock().await;
+    clear_completed_rows(state.db_manager.pool()).await.map_err(|e|e.to_string())
+}
+async fn clear_completed_rows(pool:&sqlx::SqlitePool)->Result<(),sqlx::Error> {
+    sqlx::query("DELETE FROM file_import_queue WHERE status='completed'").execute(pool).await?;
+    Ok(())
+}
+#[tauri::command]
 pub async fn cancel_import_queue(state: State<'_, AppState>) -> Result<(), String> {
     let _admission = ADMISSION.lock().await;
     owner().lock().unwrap().stop = true;
@@ -423,4 +432,13 @@ mod tests {
         assert_eq!(files.len(), 2);
         assert!(files.iter().all(|p| !p.ends_with("txt")));
     }
+    #[tokio::test]
+    async fn clearing_completed_preserves_active_pending_and_failed_imports() {
+        let pool=sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::raw_sql("CREATE TABLE file_import_queue(status TEXT);INSERT INTO file_import_queue VALUES('completed'),('running'),('queued'),('failed');").execute(&pool).await.unwrap();
+        clear_completed_rows(&pool).await.unwrap();
+        let statuses:Vec<String>=sqlx::query_scalar("SELECT status FROM file_import_queue ORDER BY status").fetch_all(&pool).await.unwrap();
+        assert_eq!(statuses,vec!["failed","queued","running"]);
+    }
+
 }

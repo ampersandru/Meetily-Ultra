@@ -4,8 +4,8 @@ import './globals.css'
 import './icon-motion.css'
 import '@fontsource-variable/inter/wght.css'
 import dynamic from 'next/dynamic'
-import { ImportQueueProgress } from '@/components/ImportAudio/ImportQueueProgress';
-import { BatchProgress } from '@/components/meetings/BatchProgress';
+
+
 import { SidebarProvider } from '@/components/Sidebar/SidebarProvider'
 import AnalyticsProvider from '@/components/AnalyticsProvider'
 import { Toaster, toast } from 'sonner'
@@ -538,8 +538,8 @@ export default function RootLayout({
                                     <Sidebar />
                                     <MainContent>{children}</MainContent>
                                     <VoiceProfileNotifications />
-                                    <BatchProgress />
-                                    <ImportQueueProgress />
+
+
                                     <RecordingPill />
                                     <GroupEditorHost />
                                     <RecordingNotice onAcknowledged={acknowledgeRecordingNotice} />

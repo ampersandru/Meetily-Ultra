@@ -1,3 +1,4 @@
+mod image_embeddings;
 use std::io::{self, BufRead, Write};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -42,6 +43,7 @@ enum Request {
         context_size: Option<u32>,
         model_path: Option<String>,
     },
+    EmbedImages { images: Vec<String>, projector_path: String, model_path: String },
     Ping,
     Shutdown,
 }
@@ -645,6 +647,16 @@ impl ModelState {
         Ok(output)
     }
 
+    fn embed_images(&mut self, images: Vec<String>, projector: String, model:PathBuf) -> Result<(Vec<Vec<f32>>,usize,u32)> {
+        self.update_activity();
+        // Vision inference owns a transient model/projector for this bounded batch.
+        // Drop the prior text model first; the request loop serializes all access.
+        self.model=None;self.model_path=None;
+        let layers=get_default_gpu_layers(&model,8192);
+        let result=image_embeddings::embed(&model,&projector,&images,layers);
+        self.update_activity();result
+    }
+
     fn embed(
         &mut self,
         texts: Vec<String>,
@@ -873,6 +885,13 @@ fn main() -> Result<()> {
                                     error: Some(format!("Embedding failed: {}", e)),
                                 })?;
                             }
+                        }
+                    }
+                    Ok(Request::EmbedImages{images,projector_path,model_path}) => {
+                        let out=state.embed_images(images,projector_path,PathBuf::from(model_path));
+                        match out {
+                            Ok((embeddings,dimensions,max_context))=>send_response(&Response::Embeddings{embeddings,dimensions,max_context,error:None})?,
+                            Err(e)=>send_response(&Response::Embeddings{embeddings:vec![],dimensions:0,max_context:0,error:Some(format!("Image embedding failed: {e}"))})?,
                         }
                     }
                     Ok(Request::Ping) => {

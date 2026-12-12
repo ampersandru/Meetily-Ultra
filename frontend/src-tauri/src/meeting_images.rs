@@ -139,6 +139,7 @@ pub async fn delete_meeting_image(
     live: bool,
     image_id: String,
 ) -> Result<(), String> {
+    let _index_guard=crate::embeddings::indexer::INDEX_LOCK.lock().await;
     let folder = if live {
         crate::audio::recording_commands::active_meeting_folder()
             .ok_or_else(|| "No recording is active".to_string())?
@@ -161,6 +162,8 @@ pub async fn delete_meeting_image(
     if file.exists() {
         tokio::fs::remove_file(&file).await.map_err(|error| error.to_string())?;
     }
+    sqlx::query("DELETE FROM embedding_chunks WHERE source_type='image' AND source_id=?")
+        .bind(&image_id).execute(state.db_manager.pool()).await.map_err(|e|e.to_string())?;
     sqlx::query("DELETE FROM meeting_images WHERE id = ? AND folder_path = ?")
         .bind(&image_id)
         .bind(folder.to_string_lossy().as_ref())

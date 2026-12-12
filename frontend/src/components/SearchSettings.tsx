@@ -1,5 +1,6 @@
 'use client';
 
+import { ImageIndexSettings } from './ImageIndexSettings';
 import { useCallback, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
@@ -103,6 +104,7 @@ export function SearchSettings() {
 
   return (
     <div className="space-y-5">
+      <ImageIndexSettings settings={settings} onChanged={loadAll} />
       {/* Enable/disable semantic search + default search mode */}
       <section className="rounded-2xl border border-af-border bg-af-panel-2/40 p-5 space-y-4">
         <div className="flex items-center justify-between gap-4">

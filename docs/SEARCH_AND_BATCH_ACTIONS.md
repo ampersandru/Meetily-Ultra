@@ -66,7 +66,7 @@ runs. Sources link to meeting details. Answers cite numbered evidence and are
 instructed to treat records as untrusted data and disclose missing evidence.
 Retrieval is bounded (up to 20,000 keyword source rows and 16 final excerpts), so
 it is not an exhaustive analysis of every meeting or a guarantee of LLM accuracy.
-Only text records are indexed; image/audio multimodal embeddings are not enabled.
+Text records are indexed by default. Attached-image indexing is opt-in as described below; audio embeddings are not enabled.
 
 ## Verification
 
@@ -89,7 +89,7 @@ Local inference caps embedding context at 8K even when GGUF training metadata ad
 The helper sizes each local embedding context to the actual token batch, bounded by the requested limit and 8K. Short chunks therefore do not reserve an entire advertised training context.
 
 ## Batch visibility and meeting index status
-The main layout mounts BatchProgress independently of the selection dialog. It polls
+The sidebar mounts BatchProgress and ImportQueueProgress above Settings, independently of the selection dialog. It polls
 the native queue once per second, shows the current stage, and expands to show all
 queued/completed/failed meetings. Closing or navigating does not cancel native work;
 app shutdown still interrupts it. Reindex is a fourth optional batch stage, after
@@ -134,3 +134,56 @@ Older-source regression qualification: 456 combined CPU native tests passed (14 
 Meeting-local Search, index detail/reindex popups and file-import post-processing
 are owned by [TRANSCRIPT_WORKSPACE.md](TRANSCRIPT_WORKSPACE.md). Retrieval scopes to
 one meeting before ranking; live search remains explicitly keyword-only.
+
+## Attached-image embeddings and sidebar status
+Search settings has an explicit Index attached images switch. Local activation
+natively downloads the compatible Q8 projector (554,821,120 bytes), pinned to
+Unsloth revision 031f0d4b35536f69ab3509d4893c923264fcf253 and SHA256
+90e7b0238009e2954f856f2081dcf7f35af026b64c765e98f4777053e1754460. The existing
+local embedding-model download is reused. Only successful completion enables the
+flag; incomplete/checksum-invalid downloads never activate it. Migration resets
+the earlier server-capability flag because it was not an image-upload opt-in.
+
+Remote activation runs an actual multimodal /v1/embeddings probe: two synthetic
+64x64 PNGs must return distinct finite nonzero vectors in the text-vector dimension,
+and malformed image data must be rejected. Vision metadata alone never qualifies.
+Changing remote settings while image indexing is enabled repeats qualification.
+The wire format follows llama.cpp's documented content/image_url embedding input:
+https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md#post-v1embeddings-openai-compatible-embeddings-api
+Enabling Remote explicitly permits sending attached meeting images to that server;
+a remote projector is managed on the server, with no local mmproj download needed.
+
+The indexer resolves only UUID-named PNG/JPEG attachments inside the meeting images
+folder, up to 500 images, 8 MB each. Local helper decoding additionally caps images
+at 32 megapixels / 8192 tokens and uses MTMD with EmbeddingGemma 2. Remote images
+are sent one at a time; local requests contain up to eight. Image/text vectors share
+the selected model ID and dimensions. A failure retains the prior index atomically.
+Image chunks carry source_id and recording-relative start_ms; the index-details
+popup lists actual image counts. Missing-only backfill also picks up unindexed
+attachments. Disabling excludes stored image vectors from search; full reindex
+removes them. Deleting an attachment serializes with indexing and removes its
+vectors. This is visual similarity retrieval, not OCR or image captioning: text-only
+Ask AI receives an attachment/time descriptor, not a claim about unread image facts.
+
+Both status boxes default collapsed, expand independently and remain mounted across
+routes. Clear completed removes only successful queue entries, never meetings,
+recordings, active jobs, pending jobs or failures. Sidebar rail mode hides the boxes
+until expanded. Model/audio inference ownership and queue cancellation are unchanged.
+
+Local vision inference assembles text-marker embedding rows and image patches into
+one noncausal decode batch before mean pooling. Decoding MTMD chunks separately
+would discard image context in a bidirectional encoder. A small pinned C++ bridge
+exposes llama-ext.h's token-row lookup without compiler-specific symbol names.
+Native model/projector/context/batch/bitmap ownership is RAII scoped to each bounded
+request; the previous text model is dropped first. PNG/JPEG dimensions are checked
+before bitmap allocation. The helper shares the existing serial inference owner
+and refuses indexing during recording.
+
+Qualification: 66 isolated frontend files, production frontend and 476 CPU native
+tests passed (14 optional tests ignored). The new helper was run on the physical
+RTX 5080 with two synthetic 64x64 red/blue PNGs: it produced distinct normalized
+768-dimensional vectors and ranked each color query's matching image higher.
+The configured remote server returned distinct 768-dimensional vectors for those
+synthetic images and rejected malformed input. No private screenshots or meeting
+text were sent in this qualification. This is a narrow transport/GPU/retrieval check,
+not a document/OCR accuracy benchmark or complete interactive UI qualification.

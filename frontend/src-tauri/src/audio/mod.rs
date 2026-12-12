@@ -133,3 +133,5 @@ pub use decoder::{decode_audio_file, DecodedAudio};
 // Export audio constants
 pub use constants::AUDIO_EXTENSIONS;
 
+
+pub mod media_probe;

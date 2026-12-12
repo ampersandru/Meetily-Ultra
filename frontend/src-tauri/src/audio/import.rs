@@ -466,7 +466,8 @@ async fn run_import<R: Runtime>(
 
     // If source is a video container (mp4, webm, mov, mkv), store once as video.<ext>.
     // Otherwise store as audio.<ext>. Never duplicate the same file into both.
-    let is_video = ["mp4", "webm", "mov", "mkv"].contains(&ext_lower.as_str());
+    let probe = source_path.clone();
+    let is_video = ["mp4", "webm", "mov", "mkv"].contains(&ext_lower.as_str()) && tokio::task::spawn_blocking(move || super::media_probe::has_picture(std::path::Path::new(&probe))).await.unwrap_or(false);
     let dest_filename = if is_video {
         format!("video.{}", ext_lower)
     } else {

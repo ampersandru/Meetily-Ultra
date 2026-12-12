@@ -14,6 +14,8 @@ import { useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import {
   AlertTriangle,
+  Bookmark,
+  Search,
   ChevronDown,
   FileText,
   Languages,
@@ -124,12 +126,12 @@ export function MeetingDocument(props: MeetingDocumentProps) {
             <NotebookPen className="!size-3.5" />
             Notes
           </TabsTrigger>
-          <TabsTrigger value="bookmarks" className="text-xs">Bookmarks</TabsTrigger>
+          <TabsTrigger value="bookmarks" className="text-xs gap-1.5"><Bookmark className="h-3.5 w-3.5" />Bookmarks</TabsTrigger>
           <TabsTrigger value="ask" className="text-xs">
             <Sparkles className="!size-3.5" />
             Ask AI
           </TabsTrigger>
-        <TabsTrigger value="search" className="text-xs">Search</TabsTrigger>
+        <TabsTrigger value="search" className="text-xs gap-1.5"><Search className="h-3.5 w-3.5" />Search</TabsTrigger>
         </TabsList>
       </div>
       <TabsContent value="notes" className="mt-0 min-h-0 flex-1 data-[state=active]:flex data-[state=inactive]:hidden" forceMount>

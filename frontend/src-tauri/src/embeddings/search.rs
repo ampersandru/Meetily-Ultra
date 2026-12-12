@@ -64,9 +64,10 @@ pub async fn semantic_search_scoped(
                 c.content, c.vector
          FROM embedding_chunks c
          JOIN meetings m ON m.id = c.meeting_id
-         WHERE c.model_id = ? AND (? OR m.group_id IN (SELECT value FROM json_each(?)) OR (? AND m.group_id IS NULL))",
+         WHERE c.model_id = ? AND (c.source_type!='image' OR ?) AND (? OR m.group_id IN (SELECT value FROM json_each(?)) OR (? AND m.group_id IS NULL))",
     )
     .bind(&model_id)
+    .bind(settings.image_embeddings_enabled)
     .bind(group_ids.is_none())
     .bind(serde_json::to_string(&group_ids.unwrap_or_default())?)
     .bind(include_ungrouped)

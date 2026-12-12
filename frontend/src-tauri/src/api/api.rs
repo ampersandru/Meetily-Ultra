@@ -515,10 +515,15 @@ pub async fn api_get_meeting_audio<R: Runtime>(
         let path = dir.join(name);
         path.is_file().then(|| path.to_string_lossy().to_string())
     };
-    let video_path = existing("video.mp4")
+    let video_candidate = existing("video.mp4")
         .or_else(|| existing("video.webm"))
         .or_else(|| existing("video.mov"))
         .or_else(|| existing("video.mkv"));
+    let video_path = if let Some(candidate) = video_candidate.clone() {
+        let probe = candidate.clone();
+        tokio::task::spawn_blocking(move || crate::audio::media_probe::has_picture(std::path::Path::new(&probe)))
+            .await.unwrap_or(false).then_some(candidate)
+    } else { None };
     let playback = existing("audio.mp4").or_else(|| {
         std::fs::read_dir(&dir).ok().and_then(|entries| {
             entries.filter_map(Result::ok).map(|entry| entry.path()).find(|path| {
@@ -532,7 +537,7 @@ pub async fn api_get_meeting_audio<R: Runtime>(
             })
         })
         .map(|path| path.to_string_lossy().to_string())
-    }).or_else(|| video_path.clone());
+    }).or_else(|| video_candidate.clone());
     let audio = MeetingAudio {
         path: playback,
         video_path,

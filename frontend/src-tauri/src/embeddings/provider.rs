@@ -200,6 +200,40 @@ async fn embed_remote(
 /// Fetch available models from `{base_url}/v1/models`, inspect max_context and multimodal/image
 /// embedding capability (from `/v1/models` metadata and llama.cpp `/props` if available), and
 /// run a lightweight test embedding to confirm live dimensions.
+/// The OpenAI-compatible multimodal embedding input used by llama.cpp.
+/// Only explicit user opt-in sends meeting images to this endpoint.
+pub async fn embed_remote_images(settings:&EmbeddingSettings, images:&[Vec<u8>], expected_dimensions:Option<usize>) -> Result<EmbedBatchResult> {
+    use base64::Engine;
+    let inputs:Vec<Value>=images.iter().map(|bytes| {
+        let mime=if bytes.starts_with(b"\x89PNG"){"image/png"} else {"image/jpeg"};
+        serde_json::json!({"content":[{"type":"image_url","image_url":{"url":format!("data:{mime};base64,{}",base64::engine::general_purpose::STANDARD.encode(bytes))}}]})
+    }).collect();
+    let mut request=build_http_client()?.post(format!("{}/embeddings",normalize_base_url(&settings.remote_base_url)))
+        .json(&serde_json::json!({"model":settings.remote_model,"input":inputs,"encoding_format":"float"}));
+    if !settings.remote_api_key.trim().is_empty(){request=request.bearer_auth(settings.remote_api_key.trim());}
+    let response=request.send().await?.error_for_status().context("Server rejected image embeddings; load a compatible vision projector and test again")?;
+    let json:Value=response.json().await?;
+    let vectors=parse_image_vectors(&json,images.len(),expected_dimensions)?;
+    let dimensions=vectors.first().map_or(0,Vec::len);
+    Ok(EmbedBatchResult{embeddings:vectors,dimensions,max_context:settings.max_context.max(256) as u32})
+}
+fn parse_image_vectors(json:&Value,count:usize,expected:Option<usize>)->Result<Vec<Vec<f32>>> {
+    let rows=json["data"].as_array().context("Missing image embeddings data")?;
+    anyhow::ensure!(rows.len()==count && count>0,"Image embedding count mismatch");
+    let mut result=vec![None;count];let mut dimensions=expected;
+    for row in rows {
+        let index=row["index"].as_u64().context("Image embedding index missing")? as usize;
+        anyhow::ensure!(index<count && result[index].is_none(),"Invalid or duplicate image embedding index");
+        let raw:Vec<f32>=row["embedding"].as_array().context("Image vector missing")?.iter()
+            .map(|v|v.as_f64().map(|n|n as f32).context("Invalid image vector value")).collect::<Result<_>>()?;
+        anyhow::ensure!(!raw.is_empty() && raw.iter().all(|v|v.is_finite()),"Invalid image vector");
+        let size=*dimensions.get_or_insert(raw.len());anyhow::ensure!(size==raw.len(),"Image and text embedding dimensions differ");
+        let norm=raw.iter().map(|v|v*v).sum::<f32>().sqrt();anyhow::ensure!(norm.is_finite() && norm>1e-12,"Empty image vector");
+        result[index]=Some(raw.iter().map(|v|v/norm).collect());
+    }
+    result.into_iter().map(|v|v.context("Missing image vector")).collect()
+}
+
 pub async fn probe_remote_server(
     base_url: &str,
     api_key: &str,
@@ -303,6 +337,20 @@ pub async fn probe_remote_server(
     )
     .await?;
 
+    // A vision flag is insufficient: two different synthetic images must return
+    // finite, distinct vectors in the same space as this server's text vectors.
+    let probe_settings=EmbeddingSettings{provider:"remote".into(),remote_base_url:base_url.into(),remote_api_key:api_key.into(),remote_model:selected_model.clone(),..Default::default()};
+    use base64::Engine;
+    let samples=["iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAe0lEQVR4nO3PQQkAMAzAwIqof3nTMRF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNLAe8TJwAS0P4PEiFzZpAAAAAElFTkSuQmCC", "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAe0lEQVR4nO3PQQkAMAzAwIqof3nTMRF7HINABFxm93zdcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNLAe8TJwAet64PFV1n1XAAAAAElFTkSuQmCC"].iter().map(|s|base64::engine::general_purpose::STANDARD.decode(s).unwrap()).collect::<Vec<_>>();
+    detected_image_embeddings=match embed_remote_images(&probe_settings,&samples,Some(test_out.dimensions)).await {
+        Ok(out)=> {
+            let distinct=out.embeddings[0].iter().zip(&out.embeddings[1]).any(|(a,b)|(a-b).abs()>1e-5);
+            // Reject text-only servers that stringify image objects: a genuine
+            // image decoder must reject malformed bytes instead of embedding them.
+            distinct && embed_remote_images(&probe_settings,&[b"invalid image capability probe".to_vec()],Some(test_out.dimensions)).await.is_err()
+        },
+        Err(error)=>{log::info!("Remote image embedding probe unavailable: {error}");false},
+    };
     let final_max_ctx = if detected_max_context > 0 {
         detected_max_context
     } else {
@@ -365,4 +413,17 @@ fn detect_image_support_in_json(item: &Value) -> bool {
     }
     let text = item.to_string().to_lowercase();
     text.contains("mmproj") || text.contains("\"vision\":true") || text.contains("\"image\":true")
+}
+
+#[cfg(test)] mod image_tests {
+ use super::*;
+ #[test] fn image_vectors_require_valid_count_dimensions_indices_and_nonzero_values() {
+  let valid=serde_json::json!({"data":[{"index":1,"embedding":[0.0,2.0]},{"index":0,"embedding":[3.0,0.0]}]});
+  let v=parse_image_vectors(&valid,2,Some(2)).unwrap();assert_eq!(v,vec![vec![1.0,0.0],vec![0.0,1.0]]);
+  assert!(parse_image_vectors(&valid,1,Some(2)).is_err());
+  assert!(parse_image_vectors(&valid,2,Some(3)).is_err());
+  for rows in [serde_json::json!({"data":[{"index":0,"embedding":[0.0,0.0]}]}),serde_json::json!({"data":[{"index":0,"embedding":[1e300,2.0]}]}),serde_json::json!({"data":[{"index":0,"embedding":[1.0,2.0]},{"index":0,"embedding":[2.0,1.0]}]})] {
+   assert!(parse_image_vectors(&rows,rows["data"].as_array().unwrap().len(),None).is_err());
+  }
+ }
 }

@@ -74,6 +74,10 @@ pub fn get_meeting_batch_status() -> BatchStatus {
     job().lock().unwrap().clone()
 }
 #[tauri::command]
+pub fn clear_completed_batch_entries() {
+    job().lock().unwrap().entries.retain(|row|row.stage!="completed");
+}
+#[tauri::command]
 pub async fn start_meeting_batch<R: Runtime>(
     app: AppHandle<R>,
     mut meeting_ids: Vec<String>,

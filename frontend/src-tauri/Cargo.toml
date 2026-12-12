@@ -131,6 +131,7 @@ dirs = "5.0.1"
 
 # Additional dependencies for notification system
 url = "2.5.0"
+base64 = "0.22"
 
 
 # System monitoring for resource management

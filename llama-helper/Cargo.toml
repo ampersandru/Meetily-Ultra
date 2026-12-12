@@ -7,7 +7,8 @@ edition = "2021"
 anyhow = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-llama-cpp-2 = { git = "https://github.com/utilityai/llama-cpp-rs", rev = "ec2789616730dc5bfbd49432bfcffb86918bd101" }
+llama-cpp-2 = { git = "https://github.com/utilityai/llama-cpp-rs", rev = "ec2789616730dc5bfbd49432bfcffb86918bd101", features = ["mtmd"] }
+llama-cpp-sys-2 = { default-features = false, git = "https://github.com/utilityai/llama-cpp-rs", rev = "ec2789616730dc5bfbd49432bfcffb86918bd101", features = ["mtmd"] }
 encoding_rs = "0.8"
 
 [features]
@@ -21,3 +22,6 @@ vulkan = ["llama-cpp-2/vulkan"]
 codegen-units = 1
 lto = true
 opt-level = "s"  # Optimize for size for faster loading
+
+[build-dependencies]
+cc = "1.2"

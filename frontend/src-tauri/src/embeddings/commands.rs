@@ -50,6 +50,14 @@ pub async fn save_embedding_settings(
     state: State<'_, AppState>,
     settings: EmbeddingSettings,
 ) -> Result<(), String> {
+    if settings.image_embeddings_enabled {
+        if settings.provider=="remote" {
+            let probe=probe_remote_server(&settings.remote_base_url,&settings.remote_api_key,&settings.remote_model).await.map_err(|e|e.to_string())?;
+            if !probe.image_embeddings_enabled {return Err("Remote server failed the image embedding capability test".into());}
+        } else if settings.provider=="local" && (!super::images::get_image_embedding_status().await || !settings.resolved_local_model_path().is_file()) {
+            return Err("Enable image indexing in Search settings to download the required models".into());
+        }
+    }
     save_settings(state.db_manager.pool(), &settings)
         .await
         .map_err(|e| format!("Failed to save embedding settings: {}", e))

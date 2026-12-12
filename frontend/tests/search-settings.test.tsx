@@ -115,7 +115,7 @@ test('missing and full reindex use different native modes and auto-index is pers
   );
   expect(calls).toContainEqual(['backfill_embeddings', { force: true }]);
   await act(async () =>
-    root.root.findAllByProps({ role: 'switch' })[1].props.onClick(),
+    root.root.findByProps({ 'aria-label': 'Automatically index completed meetings' }).props.onCheckedChange(true),
   );
   expect(settings.autoIndexAfterProcessing).toBe(true);
 });

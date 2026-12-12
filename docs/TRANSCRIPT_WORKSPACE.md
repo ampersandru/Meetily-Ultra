@@ -142,3 +142,12 @@ the existing recursive bounded scan/deduplication. Imports load the saved post-c
 provider/model before enabling submission; only the explicit legacy 'live' setting
 inherits the live model. Native queue defaults, including watched imports, resolve
 that same post-call setting when no model was supplied.
+
+## Audio-only MP4 imports
+Media type is established with bundled FFmpeg by decoding one non-cover-art visual
+frame, not the filename extension. New audio-only MP4s are stored as audio.mp4.
+The meeting audio API probes legacy video-named files too, retaining the same file
+as audio playback while omitting video_path. Probes run off the async runtime,
+cache at most 256 path/size/mtime results, and kill timed-out processes after 15s.
+Synthetic audio-only and real-frame MP4 fixtures cover the distinction; this does
+not classify a deliberately black/static video track as audio-only.
