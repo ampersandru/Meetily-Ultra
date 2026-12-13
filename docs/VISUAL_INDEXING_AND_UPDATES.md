@@ -142,3 +142,16 @@ boundary without increasing thread stack sizes or changing activity cancellation
 A native type-size regression checks the actual YouTube IPC future against a 64 KiB
 budget without constructing an app, downloading media, or invoking models. A passing
 size check does not qualify an end-to-end network/model import.
+
+## Activity panel and remembered import choices
+
+The compact card shows the current job's progress (indeterminate until a percentage
+is available), with Clear/Expand at opposite footer edges. Clear removes finished
+rows only. Controls use accessible pause/resume and red cancel icons. Minimize is
+in the panel footer; outside clicks dismiss without cancelling work.
+File and YouTube processing preferences persist independently in WebView local
+storage, with shared remembered model/language/speaker choices. Fresh installations
+still default imports to the post-call model. No paths, URLs or titles are retained.
+Invalid/unavailable storage falls back safely. Video indexing is the last file
+processing option. Targeted tests cover dismissing without cancellation, compact
+progress, option order, remount persistence and malformed preferences.

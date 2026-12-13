@@ -17,9 +17,8 @@ mock.module("sonner", () => ({
 mock.module("@/components/ui/button", () => ({
   Button: ({ children, ...p }: any) => <button {...p}>{children}</button>,
 }));
-const { BatchFileImport } = await import(
-  "../src/components/ImportAudio/BatchFileImport"
-);
+const { BatchFileImport } =
+  await import("../src/components/ImportAudio/BatchFileImport");
 test("selections accumulate across folders; queue starts only on Import with chosen post-processing", async () => {
   let root: any,
     closed = false;
@@ -69,10 +68,42 @@ test("selections accumulate across folders; queue starts only on Import with cho
     "start_import_queue",
     {
       paths: ["first.wav", "second.wav", "nested/third.mp4"],
-      options: { ...options, summary: true, reindex: true, indexVideoFrames: true, useFileDate: true },
+      options: {
+        ...options,
+        summary: true,
+        reindex: true,
+        indexVideoFrames: true,
+        useFileDate: true,
+      },
       retry: false,
     },
   ]);
   expect(closed).toBe(true);
+  await act(async () => root.unmount());
+});
+
+test("video option is last and choices survive remount", async () => {
+  const storage = new Map<string, string>();
+  (globalThis as any).localStorage = {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  };
+  let root: any;
+  await act(async () => {
+    root = create(<BatchFileImport options={{}} onQueued={() => {}} />);
+  });
+  expect(root.root.findAllByType("label").at(-1).children.join(" ")).toContain(
+    "Index video frames",
+  );
+  await act(async () =>
+    root.root
+      .findAllByType("input")[0]
+      .props.onChange({ target: { checked: true } }),
+  );
+  await act(async () => root.unmount());
+  await act(async () => {
+    root = create(<BatchFileImport options={{}} onQueued={() => {}} />);
+  });
+  expect(root.root.findAllByType("input")[0].props.checked).toBe(true);
   await act(async () => root.unmount());
 });

@@ -34,9 +34,8 @@ mock.module("sonner", () => ({ toast: { info: () => {}, error: () => {} } }));
 mock.module("@/components/ui/button", () => ({
   Button: ({ children, ...p }: any) => <button {...p}>{children}</button>,
 }));
-const { BackgroundActivity } = await import(
-  "../src/components/BackgroundActivity"
-);
+const { BackgroundActivity } =
+  await import("../src/components/BackgroundActivity");
 test("expanded right activity panel shows progress/queue controls; minimizing does not cancel", async () => {
   let root: any;
   await act(async () => {
@@ -53,11 +52,9 @@ test("expanded right activity panel shows progress/queue controls; minimizing do
       "aria-valuenow"
     ],
   ).toBe(40);
-  const button = (text: string) =>
-    root.root
-      .findAllByType("button")
-      .find((n: any) => n.children.includes(text));
-  await act(async () => button("Pause all").props.onClick());
+  await act(async () =>
+    root.root.findAllByProps({ "aria-label": "Pause all" })[0].props.onClick(),
+  );
   expect(calls).toContainEqual([
     "control_background_activity",
     { id: null, action: "pause" },
@@ -65,6 +62,28 @@ test("expanded right activity panel shows progress/queue controls; minimizing do
   await act(async () =>
     root.root
       .findByProps({ "aria-label": "Minimize background processes" })
+      .props.onClick(),
+  );
+  expect(
+    root.root.findAllByProps({ "aria-label": "Background processes" }),
+  ).toHaveLength(0);
+  expect(
+    calls.filter(
+      ([name, args]) =>
+        name === "control_background_activity" && args.action === "cancel",
+    ),
+  ).toHaveLength(0);
+  expect(
+    root.root.findByProps({ "aria-label": "Video current progress" }).props[
+      "aria-valuenow"
+    ],
+  ).toBe(40);
+  await act(async () => {
+    events.dispatchEvent(new Event("open-background-activity"));
+  });
+  await act(async () =>
+    root.root
+      .findByProps({ "aria-label": "Hide background processes" })
       .props.onClick(),
   );
   expect(
