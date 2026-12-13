@@ -149,7 +149,7 @@ export interface TranscriptSegmentData {
   words?: WordTiming[];
 }
 
-export type GlobalSearchResultKind = 'person' | 'meeting' | 'transcript' | 'summary' | 'notes' | 'image' | 'video';
+export type GlobalSearchResultKind = 'person' | 'meeting' | 'transcript' | 'summary' | 'notes' | 'image' | 'video' | 'bookmark' | 'highlight';
 
 export interface GlobalSearchResult {
   kind: GlobalSearchResultKind;

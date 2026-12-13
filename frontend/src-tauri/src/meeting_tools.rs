@@ -11,6 +11,7 @@ pub struct SearchHit {
     pub speaker: Option<String>,
     pub time: Option<f64>,
     pub score: f32,
+    pub kind: String,
 }
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -23,11 +24,13 @@ pub async fn search_meeting_transcript(
     state: State<'_, AppState>,
     meeting_id: String,
     query: String,
+    mode: Option<String>,
 ) -> Result<SearchResults, String> {
     let pool = state.db_manager.pool();
-    let settings = crate::embeddings::config::load_settings(pool)
+    let mut settings = crate::embeddings::config::load_settings(pool)
         .await
         .map_err(|e| e.to_string())?;
+    if let Some(mode)=mode { if !["hybrid","semantic","keyword"].contains(&mode.as_str()){return Err("Unknown search mode".into());} settings.default_search_mode=mode; }
     search_for_meeting(pool, &settings, &meeting_id, &query).await
 }
 async fn search_for_meeting(
@@ -50,11 +53,13 @@ async fn search_for_meeting(
     let rows=sqlx::query("SELECT id,transcript,speaker,audio_start_time FROM transcripts WHERE meeting_id=? ORDER BY audio_start_time LIMIT 25000").bind(&meeting_id).fetch_all(pool).await.map_err(|e|e.to_string())?;
     let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let mut chunks = Vec::new();
+    let mut visual_hits=Vec::new();
     if !mode.starts_with("keyword") && settings.semantic_search_enabled {
         let model = settings
             .active_model_id()
             .ok_or("Select an embedding model")?;
-        let indexed=sqlx::query("SELECT content,vector FROM embedding_chunks WHERE meeting_id=? AND model_id=? AND source_type='transcript'").bind(&meeting_id).bind(model).fetch_all(pool).await.map_err(|e|e.to_string())?;
+        let visual=crate::media_index::load(pool).await.map_err(|e|e.to_string())?;
+        let indexed=sqlx::query("SELECT content,vector,source_type,source_id,start_ms FROM embedding_chunks WHERE meeting_id=? AND model_id=? AND (source_type='transcript' OR (source_type IN ('image','image_ocr') AND ?) OR (source_type IN ('video','video_ocr') AND ?)) AND (source_type NOT IN ('image_ocr','video_ocr') OR ?)").bind(meeting_id).bind(model).bind(settings.image_embeddings_enabled).bind(visual.video_enabled).bind(visual.ocr_enabled).fetch_all(pool).await.map_err(|e|e.to_string())?;
         if indexed.is_empty() {
             if mode == "semantic" {
                 return Err("Index this meeting with the selected embedding model first".into());
@@ -78,7 +83,12 @@ async fn search_for_meeting(
                 if v.len() == vector.len() {
                     let score: f32 = v.iter().zip(vector).map(|(a, b)| a * b).sum();
                     if score >= 0.25 {
-                        chunks.push((row.get::<String, _>("content"), score));
+                        let kind:String=row.get("source_type");
+                        if kind=="transcript" { chunks.push((row.get::<String,_>("content"),score)); }
+                        else if let Some(id)=row.get::<Option<String>,_>("source_id") {
+                            let kind=if kind.starts_with("image"){"image"}else{"video"};
+                            visual_hits.push(SearchHit{id,text:row.get("content"),speaker:None,time:row.get::<Option<i64>,_>("start_ms").map(|t|t as f64/1000.0),score,kind:kind.into()});
+                        }
                     }
                 }
             }
@@ -119,9 +129,13 @@ async fn search_for_meeting(
                 speaker: row.get("speaker"),
                 time: row.get("audio_start_time"),
                 score,
+                kind:"transcript".into(),
             });
         }
     }
+    let mut seen=std::collections::HashSet::new();
+    visual_hits.sort_by(|a,b|b.score.total_cmp(&a.score));
+    hits.extend(visual_hits.into_iter().filter(|h|seen.insert((h.kind.clone(),h.id.clone()))));
     hits.sort_by(|a, b| b.score.total_cmp(&a.score));
     hits.truncate(100);
     Ok(SearchResults { mode, hits })
@@ -244,4 +258,28 @@ mod tests {
             .unwrap_err()
             .contains("Enable semantic"));
     }
+}
+
+#[cfg(test)] mod visual_search_tests {
+ use super::*;
+ use tokio::io::{AsyncReadExt,AsyncWriteExt};
+ #[tokio::test] async fn semantic_visual_hits_scope_before_ranking_and_preserve_frame_time() {
+  let pool=sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+  sqlx::raw_sql("CREATE TABLE transcripts(id TEXT,meeting_id TEXT,transcript TEXT,speaker TEXT,audio_start_time REAL);CREATE TABLE visual_index_settings(id TEXT,config TEXT);CREATE TABLE embedding_chunks(meeting_id TEXT,model_id TEXT,content TEXT,vector BLOB,source_type TEXT,source_id TEXT,start_ms INTEGER);").execute(&pool).await.unwrap();
+  let visual=crate::media_index::Settings{video_enabled:true,..Default::default()};
+  sqlx::query("INSERT INTO visual_index_settings VALUES('default',?)").bind(serde_json::to_string(&visual).unwrap()).execute(&pool).await.unwrap();
+  for (meeting,id,kind) in [("m","frame","video"),("m","pic","image"),("private","other","video")] {
+   sqlx::query("INSERT INTO embedding_chunks VALUES(?,'remote:test','Visual match',?,?,?,12500)").bind(meeting).bind(crate::embeddings::indexer::encode_vector(&[1.0,0.0])).bind(kind).bind(id).execute(&pool).await.unwrap();
+  }
+  let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();let addr=listener.local_addr().unwrap();
+  let server=tokio::spawn(async move {
+   let (mut socket,_)=listener.accept().await.unwrap();let mut data=Vec::new();
+   loop {let mut buf=[0u8;4096];let n=socket.read(&mut buf).await.unwrap();if n==0{break;}data.extend_from_slice(&buf[..n]);if let Some(pos)=data.windows(4).position(|w|w==b"\r\n\r\n"){let header=String::from_utf8_lossy(&data[..pos]);let size=header.lines().find_map(|l|l.to_lowercase().strip_prefix("content-length:").and_then(|v|v.trim().parse::<usize>().ok())).unwrap_or(0);if data.len()>=pos+4+size{break;}}}
+   let body=r#"{"data":[{"index":0,"embedding":[1.0,0.0]}]}"#;
+   let response=format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body);socket.write_all(response.as_bytes()).await.unwrap();
+  });
+  let settings=crate::embeddings::config::EmbeddingSettings{provider:"remote".into(),remote_model:"test".into(),remote_base_url:format!("http://{addr}"),semantic_search_enabled:true,image_embeddings_enabled:true,default_search_mode:"semantic".into(),..Default::default()};
+  let result=search_for_meeting(&pool,&settings,"m","doorbell").await.unwrap();server.await.unwrap();
+  assert_eq!(result.hits.len(),2);assert!(result.hits.iter().all(|h|h.id!="other" && h.time==Some(12.5)));assert!(result.hits.iter().any(|h|h.kind=="video"));assert!(result.hits.iter().any(|h|h.kind=="image"));
+ }
 }

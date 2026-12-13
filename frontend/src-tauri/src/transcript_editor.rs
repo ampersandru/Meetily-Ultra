@@ -608,6 +608,10 @@ pub(crate) async fn mutate(
     if before == after {
         return Ok(());
     }
+    if before.annotations != after.annotations {
+        // Narrow deletion lets annotations remain editable during unrelated imports.
+        sqlx::query("DELETE FROM embedding_chunks WHERE meeting_id=? AND source_type IN ('bookmark','highlight')").bind(id).execute(&mut *tx).await.map_err(|e|e.to_string())?;
+    }
     persist(&mut tx, id, &before, &after)
         .await
         .map_err(|e| e.to_string())?;
@@ -628,7 +632,7 @@ mod tests {
     use super::*;
     async fn fixture() -> SqlitePool {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        sqlx::raw_sql("PRAGMA foreign_keys=ON; CREATE TABLE meetings(id TEXT PRIMARY KEY,updated_at TEXT,search_post_transcribed_at TEXT); CREATE TABLE transcripts(id TEXT PRIMARY KEY,meeting_id TEXT,transcript TEXT,timestamp TEXT,speaker TEXT,audio_start_time REAL,audio_end_time REAL,duration REAL,words TEXT,summary TEXT,action_items TEXT,key_points TEXT); CREATE TABLE embedding_chunks(meeting_id TEXT); CREATE TABLE transcript_chunks(meeting_id TEXT); INSERT INTO meetings VALUES('m','today','processed'); INSERT INTO transcripts(id,meeting_id,transcript,timestamp,speaker,audio_start_time,audio_end_time,duration,words) VALUES('a','m','Hello world','today','You',0,10,10,'[]'),('b','m','Next line','tomorrow','You',10,20,10,'[]'); INSERT INTO embedding_chunks VALUES('m');").execute(&pool).await.unwrap();
+        sqlx::raw_sql("PRAGMA foreign_keys=ON; CREATE TABLE meetings(id TEXT PRIMARY KEY,updated_at TEXT,search_post_transcribed_at TEXT); CREATE TABLE transcripts(id TEXT PRIMARY KEY,meeting_id TEXT,transcript TEXT,timestamp TEXT,speaker TEXT,audio_start_time REAL,audio_end_time REAL,duration REAL,words TEXT,summary TEXT,action_items TEXT,key_points TEXT); CREATE TABLE embedding_chunks(meeting_id TEXT,source_type TEXT); CREATE TABLE transcript_chunks(meeting_id TEXT); INSERT INTO meetings VALUES('m','today','processed'); INSERT INTO transcripts(id,meeting_id,transcript,timestamp,speaker,audio_start_time,audio_end_time,duration,words) VALUES('a','m','Hello world','today','You',0,10,10,'[]'),('b','m','Next line','tomorrow','You',10,20,10,'[]'); INSERT INTO embedding_chunks VALUES('m','transcript');").execute(&pool).await.unwrap();
         sqlx::raw_sql(concat!(
             include_str!("../migrations/20261211000000_transcript_workspace.sql"),
             "\n",

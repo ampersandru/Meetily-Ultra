@@ -155,3 +155,22 @@ still default imports to the post-call model. No paths, URLs or titles are retai
 Invalid/unavailable storage falls back safely. Video indexing is the last file
 processing option. Targeted tests cover dismissing without cancellation, compact
 progress, option order, remount persistence and malformed preferences.
+
+## Meeting search and annotation retrieval
+
+Meeting Search accepts an explicit Hybrid/Semantic/Keyword override without
+changing the global preference. Semantic/hybrid queries rank only this meeting's
+active-model transcript, image and video/OCR vectors, respecting visual indexing
+switches; visual results retain source IDs and fractional playback times. Keyword
+search remains canonical transcript text. Find/replace remains exact text only.
+Bookmarks has a local text filter over notes, selected text/segment text and speaker.
+General search adds Bookmarks/Highlights, both initially selected. Keyword retrieval
+reads annotations immediately; reindexing embeds notes and quoted/bookmarked text
+with annotation IDs and segment times. Missing-only backfill detects annotations
+without vectors. Editing annotations invalidates only their vectors; retrieval also
+checks live source content to reject stale/deleted annotation vectors after a racing
+index replacement. Existing indexed transcript/image/video rows remain usable.
+Tests cover method forwarding, image/video navigation, meeting scoping before
+ranking, annotation filters before limits, note/text matching and canonical times.
+No network-video or production embedding model fixture is needed for these tests;
+the native visual retrieval test uses a controlled local embedding HTTP response.

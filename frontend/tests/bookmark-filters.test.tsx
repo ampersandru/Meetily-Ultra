@@ -19,3 +19,13 @@ for(const live of [false,true]) test(`${live?'live':'saved'} filters default to 
  await act(async()=>boxes()[0].props.onChange({target:{checked:true}}));expect(articles()).toHaveLength(1);
  await act(async()=>root.unmount());
 });
+
+test('saved annotations search matches notes and quoted text',async()=>{
+ let root:any;await act(async()=>{root=create(<MeetingBookmarks meetingId="m"/>)});
+ const search=root.root.findByProps({'aria-label':'Search bookmarks and highlights'});
+ await act(async()=>search.props.onChange({target:{value:'missing'}}));
+ expect(root.root.findAllByType('article')).toHaveLength(0);
+ await act(async()=>search.props.onChange({target:{value:'WORD'}}));
+ expect(root.root.findAllByType('article')).toHaveLength(2);
+ await act(async()=>root.unmount());
+});

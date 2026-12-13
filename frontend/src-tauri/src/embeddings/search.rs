@@ -97,6 +97,12 @@ pub async fn semantic_search_filtered(pool:&SqlitePool,settings:&EmbeddingSettin
             continue;
         }
         let content: String = row.try_get("content").unwrap_or_default();
+        let source_type:String=row.try_get("source_type").unwrap_or_default();
+        if ["bookmark","highlight"].contains(&source_type.as_str()) {
+            let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM transcript_annotations a JOIN transcripts t ON t.id=a.transcript_id AND t.meeting_id=a.meeting_id WHERE a.id=? AND a.meeting_id=? AND instr(trim(a.label||' '||CASE WHEN a.quote!='' THEN a.quote ELSE t.transcript END),trim(?))>0)").bind(row.try_get::<Option<String>,_>("source_id").ok().flatten()).bind(row.get::<String,_>("meeting_id")).bind(&content).fetch_one(pool).await?;
+            if !valid {continue;}
+        }
+
         let snippet: String = content
             .chars()
             .take(if group_ids.is_some() { 1200 } else { 240 })
@@ -125,7 +131,7 @@ pub async fn semantic_search_filtered(pool:&SqlitePool,settings:&EmbeddingSettin
     let mut seen: HashMap<(String, String), bool> = HashMap::new();
     let mut deduped = Vec::new();
     for hit in scored {
-        let key = (if ["image","image_ocr","video","video_ocr"].contains(&hit.source_type.as_str()) {hit.source_id.clone().unwrap_or_else(||hit.snippet.clone())} else {hit.meeting_id.clone()}, match hit.source_type.as_str(){"image_ocr"=>"image".into(),"video_ocr"=>"video".into(),_=>hit.source_type.clone()});
+        let key = (if ["image","image_ocr","video","video_ocr","bookmark","highlight"].contains(&hit.source_type.as_str()) {hit.source_id.clone().unwrap_or_else(||hit.snippet.clone())} else {hit.meeting_id.clone()}, match hit.source_type.as_str(){"image_ocr"=>"image".into(),"video_ocr"=>"video".into(),_=>hit.source_type.clone()});
         if seen.insert(key, true).is_none() {
             deduped.push(hit);
             if deduped.len() >= limit {

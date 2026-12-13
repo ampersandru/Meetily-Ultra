@@ -305,7 +305,22 @@ async fn index_meeting_once(
         pending.extend(chunk_text_blocks("notes", &notes_md, 0));
     }
 
-    let pending = bounded_pending_chunks(pending);
+    let mut pending = bounded_pending_chunks(pending);
+    let annotation_rows=sqlx::query("SELECT a.id,a.kind,a.label,a.quote,t.transcript,t.speaker,t.audio_start_time FROM transcript_annotations a JOIN transcripts t ON t.id=a.transcript_id AND t.meeting_id=a.meeting_id WHERE a.meeting_id=? ORDER BY a.id").bind(meeting_id).fetch_all(pool).await?;
+    let mut annotation_sources=std::collections::HashMap::new();
+    for row in annotation_rows {
+        let kind:String=row.get("kind");
+        let source_type=if kind=="bookmark"{"bookmark"}else{"highlight"};
+        let quote:String=row.get("quote");
+        let text=if quote.is_empty(){row.get::<String,_>("transcript")}else{quote};
+        let content=format!("{} {}",row.get::<String,_>("label"),text);
+        for mut chunk in chunk_text_blocks(source_type,&content,0) {
+            chunk.chunk_index=pending.len() as i64;
+            chunk.speaker_label=row.get("speaker");
+            annotation_sources.insert(chunk.chunk_index,(row.get::<String,_>("id"),row.get::<Option<f64>,_>("audio_start_time").map(|v|(v*1000.0).round() as i64)));
+            pending.push(chunk);
+        }
+    }
 
     let images = if settings.image_embeddings_enabled { super::images::vectors(pool,settings,meeting_id).await? } else { Vec::new() };
     let visual_fingerprint=crate::media_index::fingerprint(pool,meeting_id).await?;
@@ -360,8 +375,8 @@ async fn index_meeting_once(
         let blob = encode_vector(vec);
         sqlx::query(
             "INSERT INTO embedding_chunks
-                (id, meeting_id, source_type, speaker_label, chunk_index, content, model_id, dimensions, vector)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (id, meeting_id, source_type, speaker_label, chunk_index, content, model_id, dimensions, vector, source_id, start_ms)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(meeting_id)
@@ -372,6 +387,8 @@ async fn index_meeting_once(
         .bind(&model_id)
         .bind(vec.len() as i64)
         .bind(&blob)
+        .bind(annotation_sources.get(&chunk.chunk_index).map(|v|v.0.as_str()))
+        .bind(annotation_sources.get(&chunk.chunk_index).and_then(|v|v.1))
         .execute(&mut *tx)
         .await?;
     }
@@ -444,6 +461,7 @@ pub async fn backfill_all_meetings(
             .await
             .unwrap_or(0);
 
+            let missing_annotations:i64=sqlx::query_scalar("SELECT COUNT(*) FROM transcript_annotations a WHERE a.meeting_id=? AND NOT EXISTS(SELECT 1 FROM embedding_chunks c WHERE c.meeting_id=a.meeting_id AND c.source_id=a.id AND c.source_type=a.kind AND c.model_id=?)").bind(&meeting_id).bind(&model_id).fetch_one(pool).await?;
             let missing_images=if settings.image_embeddings_enabled {
                 sqlx::query_scalar::<_,i64>("SELECT COUNT(*) FROM meeting_images i JOIN meetings m ON m.folder_path=i.folder_path WHERE m.id=? AND NOT EXISTS(SELECT 1 FROM embedding_chunks c WHERE c.meeting_id=m.id AND c.source_type='image' AND c.source_id=i.id AND c.model_id=?)")
                     .bind(&meeting_id).bind(&model_id).fetch_one(pool).await?
@@ -452,7 +470,7 @@ pub async fn backfill_all_meetings(
             let saved:Option<String>=sqlx::query_scalar("SELECT fingerprint FROM visual_index_receipts WHERE meeting_id=? AND model_id=?").bind(&meeting_id).bind(&model_id).fetch_optional(pool).await?;
             let visual_settings=crate::media_index::load(pool).await?;
             let legacy_text_only=saved.is_none()&&!visual_settings.video_enabled&&!visual_settings.ocr_enabled;
-            if existing > 0 && missing_images==0 && (legacy_text_only||saved.as_deref()==Some(expected.as_str())) {
+            if existing > 0 && missing_annotations==0 && missing_images==0 && (legacy_text_only||saved.as_deref()==Some(expected.as_str())) {
                 skipped_meetings += 1;
                 continue;
             }
@@ -531,7 +549,7 @@ mod tests {
     #[tokio::test]
     async fn missing_only_skips_existing_and_failed_force_preserves_index() {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        sqlx::raw_sql("CREATE TABLE meetings(id TEXT PRIMARY KEY,title TEXT,created_at TEXT);CREATE TABLE transcripts(meeting_id TEXT,transcript TEXT,speaker TEXT,audio_start_time REAL,timestamp TEXT,id TEXT);CREATE TABLE summary_processes(meeting_id TEXT,result TEXT);CREATE TABLE meeting_notes(meeting_id TEXT,notes_markdown TEXT);
+        sqlx::raw_sql("CREATE TABLE meetings(id TEXT PRIMARY KEY,title TEXT,created_at TEXT);CREATE TABLE transcripts(meeting_id TEXT,transcript TEXT,speaker TEXT,audio_start_time REAL,timestamp TEXT,id TEXT);CREATE TABLE summary_processes(meeting_id TEXT,result TEXT);CREATE TABLE meeting_notes(meeting_id TEXT,notes_markdown TEXT);CREATE TABLE transcript_annotations(id TEXT,meeting_id TEXT,transcript_id TEXT,kind TEXT,label TEXT,quote TEXT);
    INSERT INTO meetings VALUES('a','A','2026'),('b','B','2026');INSERT INTO transcripts VALUES('a','Existing meeting',NULL,0,'now','a-row'),('b','Missing meeting',NULL,0,'now','b-row');").execute(&pool).await.unwrap();
         sqlx::raw_sql(include_str!(
             "../../migrations/20261209000000_add_embeddings_and_mcp.sql"
@@ -545,6 +563,7 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
+        sqlx::raw_sql(include_str!("../../migrations/20261212000000_image_embeddings.sql")).execute(&pool).await.unwrap();
         sqlx::raw_sql(include_str!("../../migrations/20261212010000_visual_index.sql")).execute(&pool).await.unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();

@@ -93,7 +93,8 @@ test("all sources start selected, vector image hits render independently, and fi
     root.root
       .findAllByType("input")
       .filter((n: any) => n.props.type === "checkbox");
-  expect(boxes()).toHaveLength(9);
+  expect(boxes()).toHaveLength(11);
+  expect(boxes().map((n:any)=>n.parent.children.join(" ")).join(" ")).toContain("Bookmarks");
   expect(boxes().every((n: any) => n.props.checked)).toBe(true);
   await act(async () =>
     root.root

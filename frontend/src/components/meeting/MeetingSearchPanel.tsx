@@ -1,4 +1,6 @@
 "use client";
+import { SearchImagePreview } from "@/components/SearchImagePreview";
+import { SearchVideoPreview } from "@/components/SearchVideoPreview";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import Link from "next/link";
@@ -17,6 +19,7 @@ import {
 export function MeetingSearchPanel({ meetingId }: { meetingId: string }) {
   const [doc, setDoc] = useState<TranscriptDocument | null>(null),
     [query, setQuery] = useState(""),
+    [mode, setMode] = useState("hybrid"),
     [replacement, setReplacement] = useState(""),
     [matchCase, setMatchCase] = useState(false),
     [whole, setWhole] = useState(false),
@@ -29,15 +32,19 @@ export function MeetingSearchPanel({ meetingId }: { meetingId: string }) {
         text: string;
         time: number | null;
         score: number;
+        kind?: string;
       }>;
     }>({ mode: "", hits: [] });
-  const [indexEpoch,setIndexEpoch]=useState(0);
+  const [indexEpoch, setIndexEpoch] = useState(0);
   const generation = useRef(0);
   const reload = useCallback(async () => {
     const g = ++generation.current;
     try {
       const next = await loadDocument(meetingId);
-      if (g === generation.current){setDoc(next);setIndexEpoch(v=>v+1);}
+      if (g === generation.current) {
+        setDoc(next);
+        setIndexEpoch((v) => v + 1);
+      }
     } catch (e) {
       if (g === generation.current) setError(String(e));
     }
@@ -50,12 +57,12 @@ export function MeetingSearchPanel({ meetingId }: { meetingId: string }) {
     };
     window.addEventListener(TRANSCRIPT_CHANGED, refresh);
     window.addEventListener(ANNOTATIONS_CHANGED, refresh);
-    window.addEventListener(INDEX_CHANGED,refresh);
+    window.addEventListener(INDEX_CHANGED, refresh);
     return () => {
       generation.current++;
       window.removeEventListener(TRANSCRIPT_CHANGED, refresh);
       window.removeEventListener(ANNOTATIONS_CHANGED, refresh);
-      window.removeEventListener(INDEX_CHANGED,refresh);
+      window.removeEventListener(INDEX_CHANGED, refresh);
     };
   }, [reload, meetingId]);
   useEffect(() => {
@@ -68,6 +75,7 @@ export function MeetingSearchPanel({ meetingId }: { meetingId: string }) {
       void invoke<typeof result>("search_meeting_transcript", {
         meetingId,
         query,
+        mode,
       })
         .then((r) => {
           if (!cancelled) {
@@ -83,7 +91,7 @@ export function MeetingSearchPanel({ meetingId }: { meetingId: string }) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [meetingId, query, doc?.revision,indexEpoch]);
+  }, [meetingId, query, mode, doc?.revision, indexEpoch]);
   const matches =
     doc?.lines.flatMap((l) => {
       const found = findMatches(l.transcript, query, matchCase, whole);
@@ -120,11 +128,22 @@ export function MeetingSearchPanel({ meetingId }: { meetingId: string }) {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <p className="text-xs text-af-text-3">
-          Uses your search method from Search settings
-          {result.mode ? `: ${result.mode}` : ""}. Results are limited to this
-          meeting's transcript.
-        </p>
+        <div
+          role="group"
+          aria-label="Meeting search method"
+          className="flex gap-2 text-xs"
+        >
+          {["hybrid", "semantic", "keyword"].map((value) => (
+            <button
+              key={value}
+              aria-pressed={mode === value}
+              className={`rounded border px-2 py-1 ${mode === value ? "border-af-accent text-af-accent" : "border-af-border"}`}
+              onClick={() => setMode(value)}
+            >
+              {value[0].toUpperCase() + value.slice(1)}
+            </button>
+          ))}
+        </div>
         <details>
           <summary>Find & replace</summary>
           <p className="my-2 text-xs text-af-text-3">
@@ -254,15 +273,24 @@ export function MeetingSearchPanel({ meetingId }: { meetingId: string }) {
       </div>
       <ol className="min-h-0 flex-1 space-y-2 overflow-auto p-4">
         {result.hits.map((hit) => (
-          <li key={hit.id} className="rounded border border-af-border p-2">
+          <li
+            key={`${hit.kind}:${hit.id}`}
+            className="rounded border border-af-border p-2"
+          >
             <Link
               className="text-xs text-af-accent underline"
-              href={`/meeting-details?id=${encodeURIComponent(meetingId)}&t=${encodeURIComponent(hit.id)}${hit.time == null ? "" : `&ts=${hit.time}`}`}
+              href={`/meeting-details?id=${encodeURIComponent(meetingId)}${hit.kind === "image" ? `&image=${encodeURIComponent(hit.id)}` : hit.kind === "video" ? "&play=1" : `&t=${encodeURIComponent(hit.id)}`}${hit.time == null ? "" : `&ts=${hit.time}`}`}
             >
               {hit.time == null
                 ? "Open segment"
                 : `${Math.floor(hit.time / 60)}:${String(Math.floor(hit.time % 60)).padStart(2, "0")}`}
             </Link>
+            {hit.kind === "image" && (
+              <SearchImagePreview meetingId={meetingId} imageId={hit.id} />
+            )}
+            {hit.kind === "video" && (
+              <SearchVideoPreview meetingId={meetingId} frameId={hit.id} />
+            )}
             <p className="mt-1 whitespace-pre-wrap break-words">{hit.text}</p>
           </li>
         ))}

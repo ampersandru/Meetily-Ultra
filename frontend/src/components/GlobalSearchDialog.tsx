@@ -15,6 +15,8 @@ import { usePathname, useRouter } from 'next/navigation';
 import { invoke } from '@tauri-apps/api/core';
 import {
   ArrowUpRight,
+  Bookmark,
+  Highlighter,
   CalendarDays,
   Check,
   CircleCheck,
@@ -81,6 +83,8 @@ const RESULT_GROUPS: Array<{ kind: ResultKind; heading: string }> = [
   { kind: 'notes', heading: 'Notes' },
   { kind: 'image', heading: 'Images' },
   { kind: 'video', heading: 'Video' },
+  { kind: 'bookmark', heading: 'Bookmarks' },
+  { kind: 'highlight', heading: 'Highlights' },
 ];
 
 const matches = (command: Command, query: string) => {
@@ -278,9 +282,11 @@ export default function GlobalSearchDialog() {
         return go(`/person?id=${encodeURIComponent(result.personId ?? result.id)}`);
       case 'group':
         return go(`/groups?id=${encodeURIComponent(result.groupId ?? result.id)}`);
+      case 'bookmark':
+      case 'highlight':
       case 'transcript':
         return result.meetingId
-          ? go(meetingLink(result.meetingId, { transcriptId: result.transcriptId ?? result.id, time: result.audioStartTime }))
+          ? go(meetingLink(result.meetingId, { transcriptId: result.transcriptId ?? (result.kind === 'transcript' ? result.id : undefined), time: result.audioStartTime }))
           : undefined;
       case 'video':
         return result.meetingId ? go(meetingLink(result.meetingId,{time:result.audioStartTime})+'&play=1') : undefined;
@@ -332,10 +338,10 @@ export default function GlobalSearchDialog() {
     if(result.kind==='video' && result.meetingId) return <CommandItem key={`video-${result.id}`} value={`video-${result.id}`} onSelect={()=>select(result)} className="items-start py-2"><SearchVideoPreview meetingId={result.meetingId} frameId={result.id}/><span className="min-w-0 flex-1"><span className="text-sm">{result.title}</span><span className="block text-xs text-af-text-3">Video · {stamp(result.audioStartTime??0)}</span><span className="block text-xs text-af-text-3">{result.snippet}</span></span></CommandItem>;
     if(result.kind==='image' && result.meetingId) return <CommandItem key={`image-${result.id}`} value={`image-${result.id}`} onSelect={()=>select(result)} className="items-start py-2"><SearchImagePreview meetingId={result.meetingId} imageId={result.id}/><span className="min-w-0 flex-1"><span className="text-sm">{result.title}</span><span className="block text-xs text-af-text-3">Screenshot{result.audioStartTime==null?'':` · ${stamp(result.audioStartTime)}`}</span></span></CommandItem>;
     const icon =
-      result.kind === 'transcript' ? <MessageSquareText /> : (result.kind === 'summary' || result.kind === 'notes') ? <FileText /> : result.kind === 'action' ? <CircleCheck /> : <CalendarDays />;
+      result.kind === 'bookmark' ? <Bookmark /> : result.kind === 'highlight' ? <Highlighter /> : result.kind === 'transcript' ? <MessageSquareText /> : (result.kind === 'summary' || result.kind === 'notes') ? <FileText /> : result.kind === 'action' ? <CircleCheck /> : <CalendarDays />;
     const meta = [
-      result.kind === 'transcript' || result.kind === 'action' ? result.speaker : null,
-      result.audioStartTime != null && (result.kind === 'transcript' || result.kind === 'action') ? stamp(result.audioStartTime) : null,
+      ['transcript','action','bookmark','highlight'].includes(result.kind) ? result.speaker : null,
+      result.audioStartTime != null && (['transcript','action','bookmark','highlight'].includes(result.kind)) ? stamp(result.audioStartTime) : null,
       date ? formatShortDate(date) : null,
     ].filter(Boolean);
     const primary = result.kind === 'meeting' ? displayTitle(result.title, result.timestamp) : result.snippet || result.title;
@@ -355,7 +361,7 @@ export default function GlobalSearchDialog() {
             {meta.length > 0 && <span className="shrink-0">{secondary ? '· ' : ''}{meta.join(' · ')}</span>}
           </span>
         </span>
-        {(result.kind === 'transcript' || result.kind === 'action') && <ArrowUpRight className="mt-0.5 text-af-text-4" />}
+        {(['transcript','action','bookmark','highlight'].includes(result.kind)) && <ArrowUpRight className="mt-0.5 text-af-text-4" />}
       </CommandItem>
     );
   };
@@ -420,7 +426,7 @@ export default function GlobalSearchDialog() {
       </div>
 
       <div aria-label="Search sources" className="flex flex-wrap gap-x-3 gap-y-2 border-b border-af-border px-4 py-2 text-xs">
-        {RESULT_GROUPS.map(({kind,heading})=><label key={kind} className="flex items-center gap-1"><input type="checkbox" checked={sourceKinds.includes(kind)} onChange={e=>setSourceKinds(old=>e.target.checked?[...old,kind]:old.filter(k=>k!==kind))}/>{{meeting:'Meetings',action:'Action Items',transcript:'Transcript',summary:'Summary',person:'People',group:'Groups',image:'Images',video:'Video',notes:'Notes'}[kind]??heading}</label>)}
+        {RESULT_GROUPS.map(({kind,heading})=><label key={kind} className="flex items-center gap-1"><input type="checkbox" checked={sourceKinds.includes(kind)} onChange={e=>setSourceKinds(old=>e.target.checked?[...old,kind]:old.filter(k=>k!==kind))}/>{{meeting:'Meetings',action:'Action Items',transcript:'Transcript',summary:'Summary',person:'People',group:'Groups',image:'Images',video:'Video',notes:'Notes',bookmark:'Bookmarks',highlight:'Highlights'}[kind]??heading}</label>)}
         {searchMode==='keyword' && sourceKinds.includes('image') && <p className="w-full text-af-text-3">Image matches use Hybrid or Semantic search.</p>}
       </div>
 
