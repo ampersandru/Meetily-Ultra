@@ -25,3 +25,12 @@ handy-computer GGUF downloads. See docs/COHERE_TRANSCRIPTION.md for provenance.
 ## Optional OCR
 
 OCR models by Robert Knight (robertknight/ocrs-models), downloaded unmodified under CC BY-SA 4.0 from the pinned baras-app/ocr-models mirror. Full license and attribution ship in frontend/src-tauri/resources/ocr and accompany downloaded models. The ocrs/RTen engine is MIT OR Apache-2.0. Frame deduplication design follows ampersandru/VectorDash (MIT).
+
+## Document indexing
+
+- pdf-extract 0.12.1: MIT as declared by its Cargo package; source revision
+  47b792ba04c5f3b6e478072b2efb8e1a2a06ec7e at https://github.com/jrmuizel/pdf-extract.
+- quick-xml 0.39.4: MIT, https://github.com/tafia/quick-xml. Its license text is
+  bundled under resources/document-indexing.
+- Document passage/location recipes are independently adapted from VectorDash's
+  documented retrieval design; no VectorDash Python runtime is bundled.

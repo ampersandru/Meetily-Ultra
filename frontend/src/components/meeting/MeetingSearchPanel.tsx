@@ -1,4 +1,5 @@
 "use client";
+import { AttachmentPreview } from "@/components/AttachmentPreview";
 import { SearchImagePreview } from "@/components/SearchImagePreview";
 import { SearchVideoPreview } from "@/components/SearchVideoPreview";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -33,6 +34,8 @@ export function MeetingSearchPanel({ meetingId }: { meetingId: string }) {
         time: number | null;
         score: number;
         kind?: string;
+        attachmentId?: string|null;
+        preview?: boolean;
       }>;
     }>({ mode: "", hits: [] });
   const [indexEpoch, setIndexEpoch] = useState(0);
@@ -279,12 +282,13 @@ export function MeetingSearchPanel({ meetingId }: { meetingId: string }) {
           >
             <Link
               className="text-xs text-af-accent underline"
-              href={`/meeting-details?id=${encodeURIComponent(meetingId)}${hit.kind === "image" ? `&image=${encodeURIComponent(hit.id)}` : hit.kind === "video" ? "&play=1" : `&t=${encodeURIComponent(hit.id)}`}${hit.time == null ? "" : `&ts=${hit.time}`}`}
+              href={`/meeting-details?id=${encodeURIComponent(meetingId)}${hit.kind === "attachment" ? `&section=attachments&attachment=${encodeURIComponent(hit.attachmentId||"")}&chunk=${encodeURIComponent(hit.id)}` : hit.kind === "image" ? `&image=${encodeURIComponent(hit.id)}` : hit.kind === "video" ? "&play=1" : `&t=${encodeURIComponent(hit.id)}`}${hit.time == null ? "" : `&ts=${hit.time}`}`}
             >
               {hit.time == null
-                ? "Open segment"
+                ? (hit.kind === "attachment" ? "Open attachment" : "Open segment")
                 : `${Math.floor(hit.time / 60)}:${String(Math.floor(hit.time % 60)).padStart(2, "0")}`}
             </Link>
+            {hit.kind === "attachment" && hit.preview && <AttachmentPreview chunkId={hit.id}/>}
             {hit.kind === "image" && (
               <SearchImagePreview meetingId={meetingId} imageId={hit.id} />
             )}

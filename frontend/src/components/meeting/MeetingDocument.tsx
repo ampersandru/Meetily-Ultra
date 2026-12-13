@@ -15,6 +15,7 @@ import { toast } from 'sonner';
 import {
   AlertTriangle,
   Bookmark,
+  Paperclip,
   Search,
   ChevronDown,
   FileText,
@@ -40,6 +41,7 @@ import { NotesEditor, type NotesContent } from '@/components/editor/NotesEditor'
 import { MeetingImages } from '@/components/meeting/MeetingImages';
 import { ActionItemsList } from '@/components/actions/ActionItemsList';
 import { MeetingBookmarks } from './MeetingBookmarks';
+import { AttachmentsPanel } from '@/components/AttachmentsPanel';
 import { MeetingSearchPanel } from './MeetingSearchPanel';
 import { ChatThread } from '@/components/chat/ChatThread';
 import { LanguagePickerPopover } from '@/components/LanguagePickerPopover';
@@ -109,9 +111,11 @@ function SaveIndicator({ state }: { state: SaveState }) {
 }
 
 export function MeetingDocument(props: MeetingDocumentProps) {
-  const [tab, setTab] = useState<'notes' | 'bookmarks' | 'ask' | 'search'>('notes');
+  const [tab, setTab] = useState<'notes' | 'bookmarks' | 'ask' | 'search' | 'attachments'>('notes');
   const params = useSearchParams();
   const section = params.get('section');
+  useEffect(()=>{const open=(event:Event)=>{if((event as CustomEvent).detail?.meetingId===props.meetingId)setTab('search');};window.addEventListener('open-meeting-search',open);return()=>window.removeEventListener('open-meeting-search',open);},[props.meetingId]);
+  useEffect(()=>{if(section==='attachments'||params.get('attachment'))setTab('attachments');},[section,params]);
   useEffect(() => {
     if (!section || !['notes', 'summary', 'action'].includes(section)) return;
     setTab('notes');
@@ -119,7 +123,7 @@ export function MeetingDocument(props: MeetingDocumentProps) {
     return () => cancelAnimationFrame(frame);
   }, [props.meetingId, section]);
   return (
-    <Tabs value={tab} onValueChange={(value) => setTab(value as 'notes' | 'bookmarks' | 'ask' | 'search')} className="flex h-full min-h-0 flex-col">
+    <Tabs value={tab} onValueChange={(value) => setTab(value as 'notes' | 'bookmarks' | 'ask' | 'search' | 'attachments')} className="flex h-full min-h-0 flex-col">
       <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-af-border px-4">
         <TabsList className="h-8">
           <TabsTrigger value="notes" className="text-xs">
@@ -131,13 +135,14 @@ export function MeetingDocument(props: MeetingDocumentProps) {
             <Sparkles className="!size-3.5" />
             Ask AI
           </TabsTrigger>
-        <TabsTrigger value="search" className="text-xs gap-1.5"><Search className="h-3.5 w-3.5" />Search</TabsTrigger>
+          <TabsTrigger value="attachments" className="text-xs gap-1.5"><Paperclip className="h-3.5 w-3.5"/>Attachments</TabsTrigger>
         </TabsList>
       </div>
       <TabsContent value="notes" className="mt-0 min-h-0 flex-1 data-[state=active]:flex data-[state=inactive]:hidden" forceMount>
         <NotesTab {...props} />
       </TabsContent>
       <TabsContent value="bookmarks" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden"><MeetingBookmarks key={props.meetingId} meetingId={props.meetingId}/></TabsContent>
+      <TabsContent value="attachments" className="mt-0 min-h-0 flex-1 overflow-auto data-[state=inactive]:hidden"><AttachmentsPanel key={props.meetingId} meetingId={props.meetingId}/></TabsContent>
       <TabsContent value="search" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden"><MeetingSearchPanel key={props.meetingId} meetingId={props.meetingId}/></TabsContent>
       <TabsContent value="ask" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden" forceMount>
         <ChatThread

@@ -1,0 +1,88 @@
+# Attachments, document retrieval and group dashboards
+
+`attachments.rs` owns app-managed copies with exactly one meeting/group owner.
+Migration 20261213010000 adds attachments and separately versioned passage vectors;
+meeting attachments inherit their current group through a SQL join. Direct group
+attachments remain independent. Deleting a selected attachment cascades its passage
+records and removes only a UUID-owned app storage directory, never the original.
+Owner deletion cascades metadata; orphaned managed copies are not yet garbage-collected.
+
+Document Indexing is below Image and Video Indexing. Missing local text embedding
+models are prepared natively before enabling; PDF/Office parsers are bundled, so
+there is no Python/Java/Office prerequisite download. Existing visual activation
+prepares the projector/OCR models as before. New document attachments auto-index
+when enabled. Image/video attachments use the visual backend's existing switches.
+Remote embeddings send extracted passages or derived frames to the configured server.
+
+`document_parser.rs` independently adapts the passage/page/slide/sheet recipe from
+[VectorDash retrieval](https://github.com/ampersandru/VectorDash/blob/main/docs/RETRIEVAL.md).
+PDF embedded text is extracted per page; DOCX includes body/header/footer text;
+PPTX retains numeric slide order; XLSX retains worksheet labels, cell addresses,
+shared strings and cached values, without executing formulas/macros or following
+external relationships. Text passages overlap (1,800 characters / 180 overlap).
+Legacy DOC/XLS/PPT and other unsupported formats are filename-only. Scanned PDFs
+without embedded text report a failure; PDF page rendering/OCR is not implemented.
+
+Parsing uses the same executable's `--meetily-extract-document` mode before any
+Tauri, database, model or app-session initialization. The parent owns/kills the
+parser after 60 seconds and bounds stdout to 32 MB. Input document limit: 64 MB;
+OOXML: 10,000 entries, 8 MB per entry, 64 MB total selected XML, compression ratio
+250; entities/DTDs are rejected. Text cap: 16 MB / 20,000 passages / 5,000 PDF pages.
+PDF internal allocations are not a strict process-memory sandbox. PDFs/Office are
+never opened as executable content during indexing. The native parser dependencies
+are pinned in Cargo.lock (`pdf-extract` 0.12.1 / `quick-xml` 0.39.4).
+
+Search currently bounds a scope to 20,000 candidate passages and the attachment
+list to 2,000 rows; it is not an unlimited corpus-recall guarantee. Disabling new
+indexing retains already indexed evidence; group selection or Delete excludes it.
+
+Native attachment batches retain ownership after a WebView closes. Index/delete
+share a serial lock; queued/indexing IDs are not re-admitted. Activity checkpoints
+apply cooperative pause/cancel between safe stages, not within inference/writes.
+Interrupted statuses become retryable on startup. Replacement chunks commit in one
+transaction; failed parsing/inference retains the previous index. Media caches use
+owned temporary generations; success retains referenced previews and removes only
+unreferenced generated directories. Videos embed sampled frames only, never audio,
+using the existing GPU/CPU FFmpeg route, duplicate suppression and optional OCR.
+Retained-frame budget is 2,000 per attachment, 1 GB generated frame bytes.
+
+Search, meeting/group Ask AI, workspace Ask AI and MCP use shared `retrieve` SQL
+scope predicates before ranking/truncation, the active model identity/dimension,
+and page/slide/sheet/time references. The strongest matching passage/frame per
+attachment is retained before the result limit, preventing long files from filling
+every result slot. General search blends attachments with meeting results instead
+of appending them beyond an already-full limit, and adds Attachments selected by
+default. MCP exposes `search_attachments` with optional meeting/group scope and adds
+attachment evidence to `search_meetings`. Meeting AI gets its attachments only;
+group AI gets direct + inherited attachments with `ai_enabled=1`. Group selection
+does not remove files from other search/AI scopes. Workspace citations preserve
+attachment/group identity for correct source links. All retrieved content remains
+untrusted evidence; excerpts are bounded, not complete-file claims.
+
+Meeting Search opens from the control beside Translate; Attachments is the right
+panel tab after Ask AI. The shared attachment panel supports upload, previews,
+meeting links for inherited files, select-all and batch Index/Delete. Group Search
+includes its meetings and attachments with three search modes. GroupLayout persists
+per-group order, visibility, collapsed state and size in WebView local storage.
+Drag/drop reorders widgets; pointer resize and width controls change grid spans;
+ResizeObserver-derived row spans densely reflow neighbors within the available
+window. Narrow widths stack widgets in one column. Defaults place Search after Time
+and Attachments after group AI. Reset restores this order and visibility.
+
+Qualification uses generated PDF/Office/text fixtures and controlled embedding
+vectors; no private documents, databases, model binaries or diagnostics are committed.
+Native tests cover extraction locations, entity rejection, scoped selection before
+limits, deselected AI evidence, cascading deletion and managed-path guards. UI tests
+cover default batch selection, group AI selection, search modes and layout storage.
+Actual GPU media indexing and macOS document-worker execution need physical checks.
+
+Executed on Windows: 75 frontend test files ran in separate Bun processes;
+standalone TypeScript passed. The locked release CUDA native suite passed 504
+checks, with 15 opt-in hardware/model tests ignored. Generated fixtures exercised
+real PDF text extraction, DOCX body/header/footer, numeric PPTX slide order, XLSX
+shared strings/cached values, scoped keyword and controlled semantic retrieval,
+selection isolation, result diversity and attachment IPC stack budgets.
+The local installer pipeline additionally smoke-checks the newly built executable's
+isolated text/Office worker before packaging; that build result is separate from
+these tests. No installed-app UI, macOS runtime or production document-corpus
+accuracy claim is made by the generated-fixture qualification.

@@ -1122,25 +1122,30 @@ fn semantic_result(hit:crate::embeddings::search::SemanticSearchHit)->Option<Glo
     Some(GlobalSearchResult{kind:kind.into(),id,meeting_id:Some(hit.meeting_id),person_id:None,transcript_id:None,title:hit.meeting_title,snippet:hit.snippet,timestamp:None,speaker:hit.speaker_label,audio_start_time:hit.audio_start_time,meeting_count:None,group_id:None,color:None})
 }
 fn result_key(item:&GlobalSearchResult)->String {
-    format!("{}:{}",item.kind,if ["image","video","bookmark","highlight"].contains(&item.kind.as_str()){item.id.as_str()}else{item.meeting_id.as_deref().unwrap_or(&item.id)})
+    format!("{}:{}",item.kind,if ["image","video","bookmark","highlight","attachment"].contains(&item.kind.as_str()){item.id.as_str()}else{item.meeting_id.as_deref().unwrap_or(&item.id)})
+}
+fn interleave_search_results(left:Vec<GlobalSearchResult>,right:Vec<GlobalSearchResult>,limit:usize)->Vec<GlobalSearchResult>{
+ let mut out=Vec::new();for rank in 0..limit {if let Some(hit)=left.get(rank){out.push(hit.clone());}if out.len()>=limit{break;}if let Some(hit)=right.get(rank){out.push(hit.clone());}if out.len()>=limit{break;}if rank>=left.len()&&rank>=right.len(){break;}}out
 }
 #[tauri::command]
 pub async fn api_global_search(state:tauri::State<'_,AppState>,query:String,limit:Option<i64>,mode:Option<String>,source_kinds:Option<Vec<String>>)->Result<Vec<GlobalSearchResult>,String> {
-    let allowed=["meeting","action","transcript","summary","person","group","image","notes","video","bookmark","highlight"];
+    let allowed=["meeting","action","transcript","summary","person","group","image","notes","video","bookmark","highlight","attachment"];
     if source_kinds.as_ref().is_some_and(|k|k.iter().any(|kind|!allowed.contains(&kind.as_str()))) {return Err("Unknown search source type".into());}
     if source_kinds.as_ref().is_some_and(|k|k.is_empty()){return Ok(vec![]);}
     let pool=state.db_manager.pool();let max_results=limit.unwrap_or(40).clamp(1,100) as usize;
     let settings=crate::embeddings::config::load_settings(pool).await.map_err(|e|e.to_string())?;
     let mode=mode.as_deref().unwrap_or(&settings.default_search_mode);
+    let attachment_results=if source_kinds.as_ref().is_none_or(|k|k.iter().any(|s|s=="attachment")){crate::attachments::retrieve(pool,&Default::default(),&query,mode,max_results).await.map_err(|e|e.to_string())?.into_iter().map(|h|GlobalSearchResult{kind:"attachment".into(),id:h.id,meeting_id:h.meeting_id,group_id:h.group_id,person_id:None,transcript_id:Some(h.attachment_id),title:h.filename,snippet:format!("{}: {}",h.location,h.text),timestamp:None,speaker:None,audio_start_time:h.time,meeting_count:None,color:None}).collect::<Vec<_>>()}else{vec![]};
     let mut lexical=if mode!="semantic" || !settings.semantic_search_enabled {
         PeopleRepository::global_search_filtered(pool,&query,Some(max_results as i64),source_kinds.as_deref()).await.map_err(|e|e.to_string())?
     }else{vec![]};
     if mode!="semantic" {lexical.extend(crate::media_index::keyword_hits(pool,&query,max_results,None,true,source_kinds.as_deref()).await.map_err(|e|e.to_string())?.into_iter().filter_map(semantic_result));lexical.truncate(max_results);}
+    lexical=interleave_search_results(lexical,attachment_results.clone(),max_results);
     if mode=="keyword" || !settings.semantic_search_enabled || query.trim().is_empty(){return Ok(lexical);}
     let types=source_kinds.as_ref().map(|k|k.iter().filter(|s|["transcript","summary","notes","image","video","bookmark","highlight"].contains(&s.as_str())).cloned().collect::<Vec<_>>());
     let semantic=crate::embeddings::search::semantic_search_filtered(pool,&settings,&query,max_results,None,true,types.as_deref()).await;
     let semantic=match semantic {Ok(hits)=>hits.into_iter().filter_map(semantic_result).collect::<Vec<_>>(),Err(e) if mode=="semantic"=>return Err(e.to_string()),Err(_)=>return Ok(lexical)};
-    if mode=="semantic"{return Ok(semantic);}
+    if mode=="semantic"{return Ok(interleave_search_results(semantic,attachment_results,max_results));}
     let mut scores:HashMap<String,f32>=HashMap::new();let mut items=HashMap::new();
     for list in [lexical,semantic] {
         for (rank,item) in list.into_iter().enumerate(){let key=result_key(&item);*scores.entry(key.clone()).or_insert(0.0)+=1.0/(60.0+rank as f32+1.0);items.entry(key).or_insert(item);}
@@ -2407,4 +2412,10 @@ mod tests {
   let rows=PeopleRepository::global_search_filtered(&pool,"decision",Some(1),Some(&["bookmark".into()])).await.unwrap();assert_eq!(rows[0].id,"mark");
 
  }
+}
+
+#[cfg(test)]mod attachment_result_diversity {
+ use super::*;
+ fn result(id:&str,kind:&str)->GlobalSearchResult{GlobalSearchResult{kind:kind.into(),id:id.into(),meeting_id:Some("m".into()),person_id:None,transcript_id:None,title:id.into(),snippet:"excerpt".into(),timestamp:None,speaker:None,audio_start_time:None,meeting_count:None,group_id:None,color:None}}
+ #[test]fn attachments_are_not_appended_after_an_already_full_result_limit(){let meetings=(0..20).map(|n|result(&n.to_string(),"transcript")).collect();let hits=interleave_search_results(meetings,vec![result("file","attachment")],5);assert_eq!(hits.len(),5);assert_eq!(hits[1].kind,"attachment");}
 }

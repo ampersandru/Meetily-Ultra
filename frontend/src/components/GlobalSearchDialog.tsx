@@ -85,6 +85,7 @@ const RESULT_GROUPS: Array<{ kind: ResultKind; heading: string }> = [
   { kind: 'video', heading: 'Video' },
   { kind: 'bookmark', heading: 'Bookmarks' },
   { kind: 'highlight', heading: 'Highlights' },
+  { kind: 'attachment', heading: 'Attachments' },
 ];
 
 const matches = (command: Command, query: string) => {
@@ -278,6 +279,7 @@ export default function GlobalSearchDialog() {
 
   const select = (result: SearchResult) => {
     switch (result.kind) {
+      case 'attachment': { const params=new URLSearchParams({id:result.meetingId||result.groupId||'',section:'attachments',attachment:result.transcriptId||'',chunk:result.id});return go(`${result.meetingId?'/meeting-details':'/groups'}?${params}`); }
       case 'person':
         return go(`/person?id=${encodeURIComponent(result.personId ?? result.id)}`);
       case 'group':
@@ -426,7 +428,7 @@ export default function GlobalSearchDialog() {
       </div>
 
       <div aria-label="Search sources" className="flex flex-wrap gap-x-3 gap-y-2 border-b border-af-border px-4 py-2 text-xs">
-        {RESULT_GROUPS.map(({kind,heading})=><label key={kind} className="flex items-center gap-1"><input type="checkbox" checked={sourceKinds.includes(kind)} onChange={e=>setSourceKinds(old=>e.target.checked?[...old,kind]:old.filter(k=>k!==kind))}/>{{meeting:'Meetings',action:'Action Items',transcript:'Transcript',summary:'Summary',person:'People',group:'Groups',image:'Images',video:'Video',notes:'Notes',bookmark:'Bookmarks',highlight:'Highlights'}[kind]??heading}</label>)}
+        {RESULT_GROUPS.map(({kind,heading})=><label key={kind} className="flex items-center gap-1"><input type="checkbox" checked={sourceKinds.includes(kind)} onChange={e=>setSourceKinds(old=>e.target.checked?[...old,kind]:old.filter(k=>k!==kind))}/>{{meeting:'Meetings',action:'Action Items',transcript:'Transcript',summary:'Summary',person:'People',group:'Groups',image:'Images',video:'Video',notes:'Notes',bookmark:'Bookmarks',highlight:'Highlights',attachment:'Attachments'}[kind]??heading}</label>)}
         {searchMode==='keyword' && sourceKinds.includes('image') && <p className="w-full text-af-text-3">Image matches use Hybrid or Semantic search.</p>}
       </div>
 

@@ -6,6 +6,7 @@ use crate::database::repositories::person::PeopleRepository;
 pub fn list_tools_schema() -> Value {
     json!({
         "tools": [
+            {"name":"search_attachments","description":"Search indexed meeting/group document passages, images and video frames. Scope before retrieval; omit scope for all attachments.","inputSchema":{"type":"object","properties":{"query":{"type":"string"},"meeting_id":{"type":"string"},"group_id":{"type":"string"},"mode":{"type":"string","enum":["hybrid","semantic","keyword"]}},"required":["query"]}},
             {
                 "name": "search_meetings",
                 "description": "Search past meeting transcripts, summaries, notes, and people using hybrid semantic + keyword search.",
@@ -64,6 +65,7 @@ pub fn list_tools_schema() -> Value {
 
 pub async fn call_tool(pool: &SqlitePool, name: &str, args: &Value) -> Result<Value, String> {
     match name {
+        "search_attachments"=>{let query=args["query"].as_str().unwrap_or_default();let scope=crate::attachments::Scope{meeting_id:args["meeting_id"].as_str().map(str::to_owned),group_ids:args["group_id"].as_str().map(|g|vec![g.into()]),..Default::default()};let hits=crate::attachments::retrieve(pool,&scope,query,args["mode"].as_str().unwrap_or("hybrid"),30).await.map_err(|e|e.to_string())?;Ok(tool_text_result(serde_json::to_string(&hits).map_err(|e|e.to_string())?))},
         "search_meetings" => {
             let query = args
                 .get("query")
@@ -97,6 +99,7 @@ pub async fn call_tool(pool: &SqlitePool, name: &str, args: &Value) -> Result<Va
             semantic.extend(crate::media_index::keyword_hits(pool,query,limit,None,true,None).await.map_err(|e|e.to_string())?);
             let payload = json!({
                 "query": query,
+                "attachment_results": crate::attachments::retrieve(pool,&Default::default(),query,"hybrid",limit).await.map_err(|e|e.to_string())?,
                 "semantic_results": semantic,
                 "keyword_results": lexical,
             });

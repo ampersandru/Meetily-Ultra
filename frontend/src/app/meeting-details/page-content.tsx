@@ -701,6 +701,7 @@ export default function PageContent({
                   })}
                 </DropdownMenuContent>
               </DropdownMenu>
+              <button type="button" className="rounded border border-af-border px-2 py-1 text-xs text-af-text-2" onClick={()=>window.dispatchEvent(new CustomEvent('open-meeting-search',{detail:{meetingId:meeting.id}}))}>Search</button>
             </div>
           </div>
 

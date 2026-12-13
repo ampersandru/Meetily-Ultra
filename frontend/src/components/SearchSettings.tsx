@@ -1,5 +1,6 @@
 'use client';
 
+import { DocumentIndexSettings } from './DocumentIndexSettings';
 import { ImageIndexSettings } from './ImageIndexSettings';
 import { useCallback, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -210,6 +211,7 @@ export function SearchSettings() {
       </section>
 
       <ImageIndexSettings settings={settings} onChanged={loadAll} />
+      <DocumentIndexSettings />
 
       <EmbeddingSettings settings={settings} setSettings={setSettings} />
 

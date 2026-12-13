@@ -71,7 +71,9 @@ sha2 = "0.10"
 
 
 [dependencies]
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+pdf-extract = "=0.12.1"
+quick-xml = "=0.39.4"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif", "tiff"] }
 semver = "1.0"
 ocrs = { version = "=0.14.0", default-features = false, features = ["rten"] }
 rten = { version = "=0.28.0", default-features = false, features = ["rten_format"] }

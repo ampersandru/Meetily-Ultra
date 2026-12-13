@@ -7,6 +7,7 @@ use log;
 use env_logger;
 
 fn main() {
+    if app_lib::document_parser::child_main() {return;}
     std::env::set_var("RUST_LOG", "info");
     env_logger::init();
 

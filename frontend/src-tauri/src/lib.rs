@@ -47,6 +47,8 @@ pub mod diarization;
 pub mod embeddings;
 pub mod media_index;
 pub mod activity;
+pub mod attachments;
+pub mod document_parser;
 pub mod ultra_updates;
 pub mod mcp;
 mod optional_models;
@@ -670,6 +672,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            attachments::search_group_content, attachments::get_attachment_details, attachments::list_attachments, attachments::add_attachments, attachments::attachment_batch, attachments::set_attachment_selection, attachments::open_attachment, attachments::attachment_preview, attachments::get_document_index_settings, attachments::save_document_index_settings, attachments::search_attachments, attachments::ask_group_attachments,
             media_index::get_visual_index_settings, media_index::save_visual_index_settings,
             media_index::download_ocr_models, media_index::visual_tool_status, media_index::uninstall_visual_tool,
             media_index::get_video_frame_preview, activity::get_background_activity, activity::clear_background_activity, activity::control_background_activity, embeddings::indexer::get_indexing_meetings,

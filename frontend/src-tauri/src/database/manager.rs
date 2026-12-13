@@ -52,6 +52,7 @@ impl DatabaseManager {
         migration_pool.close().await;
         let pool = SqlitePool::connect(tauri_db_path).await?;
 
+        sqlx::query("UPDATE attachments SET status='failed',error='Interrupted by application exit; index again to retry' WHERE status IN ('queued','indexing')").execute(&pool).await?;
         Ok(DatabaseManager { pool })
     }
 

@@ -12,6 +12,8 @@ pub struct SearchHit {
     pub time: Option<f64>,
     pub score: f32,
     pub kind: String,
+    pub attachment_id: Option<String>,
+    pub preview: bool,
 }
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -50,6 +52,7 @@ async fn search_for_meeting(
     if query.len() > 4000 {
         return Err("Search query is too long".into());
     }
+    let attachment_hits=Box::pin(crate::attachments::retrieve(pool,&crate::attachments::Scope{meeting_id:Some(meeting_id.into()),..Default::default()},query,&settings.default_search_mode,30)).await.map_err(|e|e.to_string())?;
     let rows=sqlx::query("SELECT id,transcript,speaker,audio_start_time FROM transcripts WHERE meeting_id=? ORDER BY audio_start_time LIMIT 25000").bind(&meeting_id).fetch_all(pool).await.map_err(|e|e.to_string())?;
     let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let mut chunks = Vec::new();
@@ -60,12 +63,12 @@ async fn search_for_meeting(
             .ok_or("Select an embedding model")?;
         let visual=crate::media_index::load(pool).await.map_err(|e|e.to_string())?;
         let indexed=sqlx::query("SELECT content,vector,source_type,source_id,start_ms FROM embedding_chunks WHERE meeting_id=? AND model_id=? AND (source_type='transcript' OR (source_type IN ('image','image_ocr') AND ?) OR (source_type IN ('video','video_ocr') AND ?)) AND (source_type NOT IN ('image_ocr','video_ocr') OR ?)").bind(meeting_id).bind(model).bind(settings.image_embeddings_enabled).bind(visual.video_enabled).bind(visual.ocr_enabled).fetch_all(pool).await.map_err(|e|e.to_string())?;
-        if indexed.is_empty() {
+        if indexed.is_empty() && attachment_hits.is_empty() {
             if mode == "semantic" {
                 return Err("Index this meeting with the selected embedding model first".into());
             }
             mode = "keyword (meeting not indexed)".into();
-        } else {
+        } else if !indexed.is_empty() {
             let out = crate::embeddings::provider::embed_texts(
                 &settings,
                 &[query.to_string()],
@@ -87,7 +90,7 @@ async fn search_for_meeting(
                         if kind=="transcript" { chunks.push((row.get::<String,_>("content"),score)); }
                         else if let Some(id)=row.get::<Option<String>,_>("source_id") {
                             let kind=if kind.starts_with("image"){"image"}else{"video"};
-                            visual_hits.push(SearchHit{id,text:row.get("content"),speaker:None,time:row.get::<Option<i64>,_>("start_ms").map(|t|t as f64/1000.0),score,kind:kind.into()});
+                            visual_hits.push(SearchHit{id,text:row.get("content"),speaker:None,time:row.get::<Option<i64>,_>("start_ms").map(|t|t as f64/1000.0),score,kind:kind.into(),attachment_id:None,preview:false});
                         }
                     }
                 }
@@ -129,10 +132,11 @@ async fn search_for_meeting(
                 speaker: row.get("speaker"),
                 time: row.get("audio_start_time"),
                 score,
-                kind:"transcript".into(),
+                kind:"transcript".into(),attachment_id:None,preview:false,
             });
         }
     }
+    hits.extend(attachment_hits.into_iter().map(|h|SearchHit{id:h.id,text:format!("{}: {}",h.location,h.text),speaker:None,time:h.time,score:h.score,kind:"attachment".into(),attachment_id:Some(h.attachment_id),preview:h.preview}));
     let mut seen=std::collections::HashSet::new();
     visual_hits.sort_by(|a,b|b.score.total_cmp(&a.score));
     hits.extend(visual_hits.into_iter().filter(|h|seen.insert((h.kind.clone(),h.id.clone()))));

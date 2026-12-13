@@ -1,0 +1,327 @@
+"use client";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  GripVertical,
+  ChevronDown,
+  ChevronUp,
+  X,
+  MoveDiagonal,
+} from "lucide-react";
+type Widget = { id: string; title: string; content: ReactNode };
+const defaultColumns = (id: string) =>
+  ["open", "meetings"].includes(id)
+    ? 8
+    : ["people", "ask"].includes(id)
+      ? 4
+      : 12;
+type Placement = {
+  id: string;
+  columns: number;
+  height?: number;
+  hidden?: boolean;
+  collapsed?: boolean;
+};
+export function GroupLayout({
+  groupId,
+  widgets,
+  focusId,
+  focusKey,
+}: {
+  groupId: string;
+  widgets: Widget[];
+  focusId?: string;
+  focusKey?: string|null;
+}) {
+  const [measured, setMeasured] = useState<Record<string, number>>({});
+  const key = `meetily:group-layout:${groupId}`;
+  const [layout, setLayout] = useState<Placement[]>(() =>
+    widgets.map((w) => ({ id: w.id, columns: defaultColumns(w.id) })),
+  );
+  const [ready, setReady] = useState(false),
+    [edit, setEdit] = useState(false),
+    [wide, setWide] = useState(false);
+  const grid = useRef<HTMLDivElement>(null);
+  const resizing = useRef<{
+    id: string;
+    x: number;
+    y: number;
+    columns: number;
+    height: number;
+  } | null>(null);
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(key) || "[]");
+      if (Array.isArray(saved)) {
+        const ids = new Set(widgets.map((w) => w.id));
+        const seen = new Set<string>();
+        const placements = saved
+          .filter(
+            (p: any) => ids.has(p.id) && !seen.has(p.id) && seen.add(p.id),
+          )
+          .map((p: any) => ({
+            id: p.id,
+            columns: Math.max(4, Math.min(12, Number(p.columns) || 12)),
+            height:
+              typeof p.height === "number"
+                ? Math.max(120, Math.min(1400, p.height))
+                : undefined,
+            hidden: !!p.hidden,
+            collapsed: !!p.collapsed,
+          }));
+        setLayout([
+          ...placements,
+          ...widgets
+            .filter((w) => !seen.has(w.id))
+            .map((w) => ({ id: w.id, columns: defaultColumns(w.id) })),
+        ]);
+      }
+    } catch {}
+    setReady(true);
+  }, [key]);
+  useEffect(() => {
+    if (ready)
+      try {
+        localStorage.setItem(key, JSON.stringify(layout));
+      } catch {}
+  }, [key, ready, layout]);
+  useEffect(() => {
+    if (!grid.current) return;
+    const observer = new ResizeObserver((entries) =>
+      setWide(entries[0].contentRect.width >= 640),
+    );
+    observer.observe(grid.current);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!grid.current) return;
+    const observer = new ResizeObserver((entries) =>
+      setMeasured((old) => {
+        const next = { ...old };
+        let changed = false;
+        for (const entry of entries) {
+          const id = (entry.target as HTMLElement).dataset.widgetId;
+          if (id && Math.abs((old[id] || 0) - entry.contentRect.height) > 1) {
+            next[id] = entry.contentRect.height;
+            changed = true;
+          }
+        }
+        return changed ? next : old;
+      }),
+    );
+    for (const node of grid.current.children) observer.observe(node);
+    return () => observer.disconnect();
+  }, [layout.map((p) => `${p.id}:${p.hidden}:${p.collapsed}`).join(",")]);
+  useEffect(() => {
+    if (!focusId) return;
+    setLayout((old) =>
+      old.map((p) =>
+        p.id === focusId ? { ...p, hidden: false, collapsed: false } : p,
+      ),
+    );
+    const frame = requestAnimationFrame(() =>
+      document
+        .getElementById(`group-widget-${focusId}`)
+        ?.scrollIntoView({ block: "start" }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [focusId,focusKey]);
+  const update = (id: string, patch: Partial<Placement>) =>
+    setLayout((old) => old.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  return (
+    <div className="mt-5 space-y-3">
+      <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
+        <button
+          className="rounded border border-af-border px-2 py-1"
+          onClick={() => setEdit(!edit)}
+        >
+          {edit ? "Done editing layout" : "Edit layout"}
+        </button>
+        {edit && (
+          <>
+            <button
+              onClick={() =>
+                setLayout(
+                  widgets.map((w) => ({
+                    id: w.id,
+                    columns: defaultColumns(w.id),
+                  })),
+                )
+              }
+            >
+              Reset layout
+            </button>
+            {layout.map((p) => (
+              <label key={p.id} className="flex items-center gap-1">
+                <input
+                  type="checkbox"
+                  checked={!p.hidden}
+                  onChange={(e) => update(p.id, { hidden: !e.target.checked })}
+                />
+                {widgets.find((w) => w.id === p.id)?.title}
+              </label>
+            ))}
+          </>
+        )}
+      </div>
+      <div
+        ref={grid}
+        className="grid items-start gap-4"
+        style={{
+          gridTemplateColumns: `repeat(${wide ? 12 : 1},minmax(0,1fr))`,
+          gridAutoFlow: "row dense",
+          gridAutoRows: wide ? "20px" : "auto",
+        }}
+      >
+        {layout
+          .filter((p) => !p.hidden)
+          .map((p) => {
+            const widget = widgets.find((w) => w.id === p.id);
+            if (!widget) return null;
+            return (
+              <section
+                key={p.id}
+                id={`group-widget-${p.id}`}
+                data-widget-id={p.id}
+                aria-label={`${widget.title} layout box`}
+                className="relative min-w-0 rounded-xl border border-af-border"
+                style={{
+                  gridColumn: `span ${wide ? p.columns : 1}`,
+                  gridRowEnd: wide
+                    ? `span ${Math.max(1, Math.ceil(((measured[p.id] || 200) + 16) / 36))}`
+                    : undefined,
+                }}
+                onDragOver={(e) => {
+                  if (edit) e.preventDefault();
+                }}
+                onDrop={(e) => {
+                  if (!edit) return;
+                  e.preventDefault();
+                  const id = e.dataTransfer.getData("text/meetily-widget");
+                  if (!layout.some((v) => v.id === id) || id === p.id) return;
+                  setLayout((old) => {
+                    const item = old.find((v) => v.id === id)!;
+                    const next = old.filter((v) => v.id !== id);
+                    next.splice(
+                      next.findIndex((v) => v.id === p.id),
+                      0,
+                      item,
+                    );
+                    return next;
+                  });
+                }}
+              >
+                <header className="flex items-center gap-2 border-b border-af-border px-2 py-1 text-xs">
+                  {edit && (
+                    <button
+                      draggable
+                      onDragStart={(e) =>
+                        e.dataTransfer.setData("text/meetily-widget", p.id)
+                      }
+                      aria-label={`Move ${widget.title}`}
+                      title="Drag to move"
+                    >
+                      <GripVertical size={14} />
+                    </button>
+                  )}
+                  <span className="mr-auto text-af-text-3">{widget.title}</span>
+                  {edit && (
+                    <>
+                      <label>
+                        Width{" "}
+                        <select
+                          aria-label={`${widget.title} width`}
+                          value={p.columns}
+                          onChange={(e) =>
+                            update(p.id, { columns: Number(e.target.value) })
+                          }
+                        >
+                          {[4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => (
+                            <option key={n} value={n}>
+                              {n}/12
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button
+                        aria-label={`Hide ${widget.title}`}
+                        onClick={() => update(p.id, { hidden: true })}
+                      >
+                        <X size={14} />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    aria-label={`${p.collapsed ? "Expand" : "Collapse"} ${widget.title}`}
+                    onClick={() => update(p.id, { collapsed: !p.collapsed })}
+                  >
+                    {p.collapsed ? (
+                      <ChevronDown size={14} />
+                    ) : (
+                      <ChevronUp size={14} />
+                    )}
+                  </button>
+                </header>
+                {!p.collapsed && (
+                  <div
+                    className={`min-w-0 overflow-auto [&>*]:min-h-0 ${p.height ? "[&>*]:h-full" : ""}`}
+                    style={p.height ? { height: p.height } : undefined}
+                  >
+                    {widget.content}
+                  </div>
+                )}
+                {edit && !p.collapsed && (
+                  <button
+                    className="absolute bottom-0 right-0 cursor-se-resize rounded bg-af-panel p-1 touch-none"
+                    aria-label={`Resize ${widget.title}`}
+                    onPointerDown={(e) => {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      resizing.current = {
+                        id: p.id,
+                        x: e.clientX,
+                        y: e.clientY,
+                        columns: p.columns,
+                        height:
+                          e.currentTarget.parentElement?.getBoundingClientRect()
+                            .height || 200,
+                      };
+                    }}
+                    onPointerMove={(e) => {
+                      const start = resizing.current;
+                      if (!start || start.id !== p.id) return;
+                      const column = (grid.current?.clientWidth || 1) / 12;
+                      update(p.id, {
+                        columns: wide
+                          ? Math.max(
+                              4,
+                              Math.min(
+                                12,
+                                Math.round(
+                                  start.columns +
+                                    (e.clientX - start.x) / column,
+                                ),
+                              ),
+                            )
+                          : 12,
+                        height: Math.max(
+                          120,
+                          Math.min(1400, start.height + e.clientY - start.y),
+                        ),
+                      });
+                    }}
+                    onPointerUp={() => {
+                      resizing.current = null;
+                    }}
+                    onPointerCancel={() => {
+                      resizing.current = null;
+                    }}
+                  >
+                    <MoveDiagonal size={14} />
+                  </button>
+                )}
+              </section>
+            );
+          })}
+      </div>
+    </div>
+  );
+}

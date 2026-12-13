@@ -329,7 +329,7 @@ fn duration(stderr: &str) -> Option<f64> {
             + parts.next()?.parse::<f64>().ok()?,
     )
 }
-async fn frame(
+pub(crate) async fn frame(
     ffmpeg: &Path,
     video: &Path,
     path: &Path,
