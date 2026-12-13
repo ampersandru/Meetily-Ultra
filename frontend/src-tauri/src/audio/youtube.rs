@@ -291,7 +291,9 @@ pub async fn transcribe_youtube_url_command<R: Runtime>(
     num_speakers: Option<usize>,
     processing: Option<crate::import_queue::Options>,
 ) -> Result<crate::audio::import::ImportResult, String> {
-    crate::activity::track(format!("YouTube import: {url}"), async {
+    // Keep the IPC future small: nested transcription/summary/indexing state can
+    // otherwise exhaust the Windows worker stack while Tauri moves it to Tokio.
+    Box::pin(crate::activity::track(format!("YouTube import: {url}"), async {
     let app_clone = app.clone();
     let url_clone = url.clone();
 
@@ -319,7 +321,7 @@ pub async fn transcribe_youtube_url_command<R: Runtime>(
 
     crate::activity::checkpoint().await.map_err(|e|e.to_string())?;
     // 3. Delegate to start_import
-    let result = crate::audio::import::start_import_dated(
+    let result = Box::pin(crate::audio::import::start_import_dated(
         app_clone.clone(),
         video_file.to_string_lossy().to_string(),
         video_title,
@@ -330,7 +332,7 @@ pub async fn transcribe_youtube_url_command<R: Runtime>(
         diarization_engine,
         num_speakers,
         date,
-    )
+    ))
     .await
     .map_err(|e| format!("Import failed: {}", e))?;
 
@@ -340,9 +342,27 @@ pub async fn transcribe_youtube_url_command<R: Runtime>(
     crate::activity::checkpoint().await.map_err(|e|e.to_string())?;
     if options.summary || options.reindex || options.index_video_frames {
       activity.stage("Summary / indexing");
-      crate::meeting_batch::run_meeting(&app_clone,&result.meeting_id,&crate::meeting_batch::BatchOptions{transcribe:false,speakers:false,summary:options.summary,reindex:options.reindex||options.index_video_frames}).await?;
+      Box::pin(crate::meeting_batch::run_meeting(&app_clone,&result.meeting_id,&crate::meeting_batch::BatchOptions{transcribe:false,speakers:false,summary:options.summary,reindex:options.reindex||options.index_video_frames})).await?;
     }
     Ok(result)
 
-    }).await
+    })).await
+}
+
+#[cfg(test)]
+mod stack_tests {
+    use super::*;
+    // Inspect the real IPC future type without constructing an AppHandle or
+    // starting downloads/inference. This catches state growth at the spawn boundary.
+    fn command_future_size<F: std::future::Future>(
+        _: fn(AppHandle<tauri::Wry>, String, Option<String>, Option<String>,
+            Option<String>, Option<String>, Option<bool>, Option<String>,
+            Option<usize>, Option<crate::import_queue::Options>) -> F,
+    ) -> usize { std::mem::size_of::<F>() }
+
+    #[test]
+    fn youtube_ipc_future_stays_within_worker_stack_budget() {
+        let bytes=command_future_size(transcribe_youtube_url_command::<tauri::Wry>);
+        assert!(bytes < 64 * 1024, "YouTube IPC future is {bytes} bytes");
+    }
 }

@@ -131,3 +131,14 @@ Regression coverage includes nested progress ownership, queued pause/cancel/resu
 index request coalescing without a second inference, and expanded-panel controls
 whose minimize action does not cancel work. Native/GUI histories remain session-only;
 file-import queue statuses remain durable in SQLite.
+
+## YouTube import stack ownership
+
+Windows crash dumps from the 0.4.1 development installer showed stack overflow
+(0xc00000fd) in `_alloca_probe`, with Tauri async-response/spawn frames. The YouTube
+command now heap-pins its tracked workflow and its transcription and meeting
+post-processing child futures. This bounds state carried through the IPC spawn
+boundary without increasing thread stack sizes or changing activity cancellation.
+A native type-size regression checks the actual YouTube IPC future against a 64 KiB
+budget without constructing an app, downloading media, or invoking models. A passing
+size check does not qualify an end-to-end network/model import.
