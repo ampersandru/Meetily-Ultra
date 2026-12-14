@@ -28,10 +28,13 @@ stable while the popup receives focus. UTF-16 offsets identify the exact selecte
 occurrence, including repeated phrases, Unicode, display line limits, screenshots
 and word/speaker projections. Cleaned text is mapped back by whole token; unmappable selections are refused rather than attached to guessed text.
 Adjacent same-speaker slices share a display row even with annotation controls,
-up to the configured line duration (with speaker, pause and screenshot boundaries).
+up to the configured line duration (with speaker and screenshot boundaries; pauses alone do not start a row).
 `transcript-turns.ts` retains source slices and `TranscriptTurnText` renders each
 with its own canonical ID, UTF-16 offset and word timings. Bookmarks and highlights
-therefore target their original slice; grouping never rewrites stored rows.
+therefore retain canonical ownership; grouping never rewrites stored rows. A single
+right-edge bookmark control targets the first finalized slice of each display row,
+while highlight selection retains the selected slice. Live right-panel tabs show
+icons with text only for the selected tab.
 Selections crossing source slices are refused with a message. Streaming reveals
 only visible slices. Regression coverage: `transcript-turns.test.ts` and
 `transcript-turn-text.test.tsx`. Translated-only text cannot receive

@@ -7,6 +7,7 @@ import { projectionOffsets, type Annotation } from "@/lib/transcript-editor";
 export function InlineTranscriptTools({
   id,
   inline=false,
+  showBookmark=true,
   text,
   base = 0,
   bookmarked=false,
@@ -15,6 +16,7 @@ export function InlineTranscriptTools({
 }: {
   id: string;
   inline?:boolean;
+  showBookmark?:boolean;
   text: string;
   base?: number;
   bookmarked?:boolean;
@@ -125,7 +127,7 @@ export function InlineTranscriptTools({
       }}
     >
       {children}
-      {onAnnotate && (
+      {onAnnotate && showBookmark && (
         <button
           type="button"
           aria-label={bookmarked?"Remove bookmark":"Bookmark segment"}

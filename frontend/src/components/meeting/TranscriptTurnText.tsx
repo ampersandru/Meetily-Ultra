@@ -19,7 +19,7 @@ function CanonicalText({part,text,mode,wordTimestamps,time,onSeek,annotations,on
   const words=wordTimestamps&&text===part.text?timedTranscriptText(part.text,part.words??[]):null;
   const timedMarks=projectAnnotations(part.text,part.text,stored,base);
   let offset=0;
-  return <InlineTranscriptTools inline={inline} id={id} text={part.text} base={base} bookmarked={stored.some(mark=>mark.kind==="bookmark")} onAnnotate={!part.provisional?onAnnotate:undefined}>
+  return <InlineTranscriptTools showBookmark={false} inline={inline} id={id} text={part.text} base={base} bookmarked={stored.some(mark=>mark.kind==="bookmark")} onAnnotate={!part.provisional?onAnnotate:undefined}>
     <span data-annotation-text data-transcript-source={id}>
       {words?part.words!.map((word,index)=>{
         const start=offset;offset+=words[index].length;
@@ -37,7 +37,10 @@ export function TranscriptTurnText({turn,text,mode,wordTimestamps,time,onSeek,an
   // previews may be longer than incoming data; those have no annotation owner.
   const prefix=turn.text.startsWith(text);
   const parts=prefix?visibleTranscriptParts(turn,text):[{part:{...turn,text},text,separator:""}];
-  return <div className="text-sm leading-relaxed text-af-text whitespace-pre-wrap select-text">
+  const owner=parts.find(({part})=>!part.provisional)?.part;
+  const bookmarkId=owner?.sourceId??owner?.id;
+  return <div className="relative pr-7 text-sm leading-relaxed text-af-text whitespace-pre-wrap select-text">
+    {prefix&&owner&&bookmarkId&&onAnnotate&&<div className="absolute right-0 top-0"><InlineTranscriptTools id={bookmarkId} text={owner.text} bookmarked={annotations.some(mark=>mark.transcriptId===bookmarkId&&mark.kind==='bookmark')} onAnnotate={onAnnotate}>{null}</InlineTranscriptTools></div>}
     {parts.map(({part,text:visible,separator})=><Fragment key={part.id}>{separator}<CanonicalText part={part} text={visible} mode={mode} wordTimestamps={wordTimestamps} time={time} onSeek={onSeek} annotations={prefix?annotations:[]} onAnnotate={prefix?onAnnotate:undefined} inline={parts.length>1}/></Fragment>)}
   </div>;
 }

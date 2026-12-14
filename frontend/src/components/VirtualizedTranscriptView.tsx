@@ -327,7 +327,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
     const live = nearLiveCaptions && isRecording && !onAnnotate;
     if (priorLineLimit.current !== maxLineSeconds) { shownLiveText.current.clear(); priorLineLimit.current = maxLineSeconds; }
     const projected = splitTranscriptLines(interleaveTranscriptImages(wordSpeakerSegments, isRecording ? [] : meetingImages, hasMore, translations), maxLineSeconds);
-    const merged = mergeTurns(live ? mergeInterleavedSpeakerTurns(projected, 2.5, maxLineSeconds) : projected, 2.5, maxLineSeconds);
+    const merged = mergeTurns(live ? mergeInterleavedSpeakerTurns(projected, 2.5, maxLineSeconds) : projected, Infinity, maxLineSeconds);
     if (!live) {
       shownLiveText.current.clear();
       return merged;

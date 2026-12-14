@@ -20,3 +20,5 @@ test("source offsets and word timings survive grouping and streaming",()=>{
  expect(turn.parts[1].words).toEqual(words);
  expect(visibleTranscriptParts(turn,"Text a Te").map(x=>x.text)).toEqual(["Text a","Te"]);
 });
+
+test("display rows can span pauses while respecting the minute cap",()=>{expect(mergeTranscriptTurns([row("a",0,2),row("b",8,10)],Infinity,60)).toHaveLength(1);expect(mergeTranscriptTurns([row("a",0,2),row("b",61,63)],Infinity,60)).toHaveLength(2);});
