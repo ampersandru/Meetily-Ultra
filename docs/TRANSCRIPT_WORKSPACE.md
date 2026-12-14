@@ -27,8 +27,14 @@ text opens a portalled popup with a color selector; the captured selection remai
 stable while the popup receives focus. UTF-16 offsets identify the exact selected
 occurrence, including repeated phrases, Unicode, display line limits, screenshots
 and word/speaker projections. Cleaned text is mapped back by whole token; unmappable selections are refused rather than attached to guessed text.
-Canonical slices stay separate when annotation controls are active, so a mark
-never ambiguously spans merged source rows. Translated-only text cannot receive
+Adjacent same-speaker slices share a display row even with annotation controls,
+up to the configured line duration (with speaker, pause and screenshot boundaries).
+`transcript-turns.ts` retains source slices and `TranscriptTurnText` renders each
+with its own canonical ID, UTF-16 offset and word timings. Bookmarks and highlights
+therefore target their original slice; grouping never rewrites stored rows.
+Selections crossing source slices are refused with a message. Streaming reveals
+only visible slices. Regression coverage: `transcript-turns.test.ts` and
+`transcript-turn-text.test.tsx`. Translated-only text cannot receive
 an original-text highlight. Newest highlight colors win only in their own ranges.
 Bookmarks are deduplicated by source segment; notes remain editable in the panel.
 Legacy quote-only marks keep their earlier all-occurrences interpretation.

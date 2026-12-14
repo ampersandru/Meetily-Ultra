@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { projectionOffsets, type Annotation } from "@/lib/transcript-editor";
 export function InlineTranscriptTools({
   id,
+  inline=false,
   text,
   base = 0,
   bookmarked=false,
@@ -13,13 +14,14 @@ export function InlineTranscriptTools({
   children,
 }: {
   id: string;
+  inline?:boolean;
   text: string;
   base?: number;
   bookmarked?:boolean;
   onAnnotate?: (mark: Annotation) => Promise<void>;
   children: ReactNode;
 }) {
-  const root = useRef<HTMLDivElement>(null),
+  const root = useRef<HTMLElement|null>(null),
     [selection, setSelection] = useState<{
       start: number;
       end: number;
@@ -75,10 +77,11 @@ export function InlineTranscriptTools({
       setBusy(false);
     }
   };
+  const Root=inline?"span":"div";
   return (
-    <div
-      ref={root}
-      className="relative pr-7"
+    <Root
+      ref={(element:HTMLDivElement|HTMLSpanElement|null)=>{root.current=element;}}
+      className={inline?"relative inline":"relative pr-7"}
       onPointerUp={(event) => {
         if ((event.target as Element).closest("[data-highlight-popup]")) return;
         if (!onAnnotate) return;
@@ -98,8 +101,10 @@ export function InlineTranscriptTools({
           !body ||
           !root.current?.contains(body) ||
           !body.contains(range.endContainer)
-        )
+        ) {
+          if(body && root.current?.contains(body))toast.info("Highlight one original speech fragment at a time");
           return;
+        }
         const prefix = range.cloneRange();
         prefix.selectNodeContents(body);
         prefix.setEnd(range.startContainer, range.startOffset);
@@ -125,7 +130,7 @@ export function InlineTranscriptTools({
           type="button"
           aria-label={bookmarked?"Remove bookmark":"Bookmark segment"}
           title={bookmarked?'Remove bookmark':'Bookmark this segment'}
-          className="absolute right-1 top-1 rounded p-1 text-af-text-4 hover:bg-af-hover hover:text-af-accent"
+          className={inline?"mx-0.5 inline-flex align-middle rounded text-af-text-4 hover:bg-af-hover hover:text-af-accent":"absolute right-1 top-1 rounded p-1 text-af-text-4 hover:bg-af-hover hover:text-af-accent"}
           disabled={busy}
           onClick={() => void save("bookmark")}
         >
@@ -167,6 +172,6 @@ export function InlineTranscriptTools({
           </div>,
           document.body,
         )}
-    </div>
+    </Root>
   );
 }
