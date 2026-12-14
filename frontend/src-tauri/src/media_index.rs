@@ -540,7 +540,7 @@ async fn add_ocr(
     path: PathBuf,
 ) -> Result<()> {
     let text = ocr(path).await?;
-    if text.trim().is_empty() {
+    if !crate::embeddings::ranking::indexable_ocr(&text) {
         return Ok(());
     }
     for (i, chars) in text.chars().collect::<Vec<_>>().chunks(900).enumerate() {

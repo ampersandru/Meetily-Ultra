@@ -25,6 +25,7 @@ export function MeetingSearchPanel({ meetingId }: { meetingId: string }) {
     [matchCase, setMatchCase] = useState(false),
     [whole, setWhole] = useState(false),
     [busy, setBusy] = useState(false),
+    [searching,setSearching]=useState(false),
     [error, setError] = useState(""),
     [result, setResult] = useState<{
       mode: string;
@@ -40,6 +41,7 @@ export function MeetingSearchPanel({ meetingId }: { meetingId: string }) {
     }>({ mode: "", hits: [] });
   const [indexEpoch, setIndexEpoch] = useState(0);
   const generation = useRef(0);
+  const resultsList=useRef<HTMLOListElement>(null);
   const reload = useCallback(async () => {
     const g = ++generation.current;
     try {
@@ -70,6 +72,10 @@ export function MeetingSearchPanel({ meetingId }: { meetingId: string }) {
   }, [reload, meetingId]);
   useEffect(() => {
     let cancelled = false;
+    setResult({mode,hits:[]});
+    setSearching(Boolean(query.trim()));
+    setError("");
+    if(resultsList.current)resultsList.current.scrollTop=0;
     const timer = setTimeout(() => {
       if (!query.trim()) {
         setResult({ mode: "", hits: [] });
@@ -83,11 +89,12 @@ export function MeetingSearchPanel({ meetingId }: { meetingId: string }) {
         .then((r) => {
           if (!cancelled) {
             setResult(r);
+            setSearching(false);
             setError("");
           }
         })
         .catch((e) => {
-          if (!cancelled) setError(String(e));
+          if (!cancelled) {setError(String(e));setSearching(false);}
         });
     }, 250);
     return () => {
@@ -274,7 +281,9 @@ export function MeetingSearchPanel({ meetingId }: { meetingId: string }) {
           </p>
         )}
       </div>
-      <ol className="min-h-0 flex-1 space-y-2 overflow-auto p-4">
+      <ol ref={resultsList} aria-busy={searching} className="min-h-0 flex-1 space-y-2 overflow-auto p-4">
+        {searching&&<li role="status" className="text-xs text-af-text-3">Searching…</li>}
+        {!searching&&query.trim()&&!error&&result.hits.length===0&&<li role="status" className="text-xs text-af-text-3">No matching results.</li>}
         {result.hits.map((hit) => (
           <li
             key={`${hit.kind}:${hit.id}`}
@@ -295,6 +304,7 @@ export function MeetingSearchPanel({ meetingId }: { meetingId: string }) {
             {hit.kind === "video" && (
               <SearchVideoPreview meetingId={meetingId} frameId={hit.id} />
             )}
+            <p className="mt-1 text-xs text-af-text-3">{hit.text.startsWith("OCR (")?"Recognized text":hit.kind==="video"||hit.kind==="image"?"Visual similarity":hit.kind==="attachment"?"Attachment":"Transcript"}</p>
             <p className="mt-1 whitespace-pre-wrap break-words">{hit.text}</p>
           </li>
         ))}

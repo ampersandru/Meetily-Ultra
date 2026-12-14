@@ -124,18 +124,9 @@ export function MeetingDocument(props: MeetingDocumentProps) {
   }, [props.meetingId, section]);
   return (
     <Tabs value={tab} onValueChange={(value) => setTab(value as 'notes' | 'bookmarks' | 'ask' | 'search' | 'attachments')} className="flex h-full min-h-0 flex-col">
-      <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-af-border px-4">
-        <TabsList className="h-8">
-          <TabsTrigger value="notes" className="text-xs">
-            <NotebookPen className="!size-3.5" />
-            Notes
-          </TabsTrigger>
-          <TabsTrigger value="bookmarks" className="text-xs gap-1.5"><Bookmark className="h-3.5 w-3.5" />Bookmarks</TabsTrigger>
-          <TabsTrigger value="ask" className="text-xs">
-            <Sparkles className="!size-3.5" />
-            Ask AI
-          </TabsTrigger>
-          <TabsTrigger value="attachments" className="text-xs gap-1.5"><Paperclip className="h-3.5 w-3.5"/>Attachments</TabsTrigger>
+      <div className="flex h-12 min-w-0 shrink-0 items-center justify-between gap-2 border-b border-af-border px-2 sm:px-4">
+        <TabsList className="h-8 max-w-full gap-1">
+          {([{id:'notes',label:'Notes',Icon:NotebookPen},{id:'bookmarks',label:'Bookmarks',Icon:Bookmark},{id:'ask',label:'Ask AI',Icon:Sparkles},{id:'attachments',label:'Attachments',Icon:Paperclip}] as const).map(({id,label,Icon})=><TabsTrigger key={id} value={id} aria-label={label} title={label} className="shrink-0 gap-1.5 px-2 text-xs"><Icon className="!size-3.5 shrink-0"/><span className={tab===id?'whitespace-nowrap':'sr-only'}>{label}</span></TabsTrigger>)}
         </TabsList>
       </div>
       <TabsContent value="notes" className="mt-0 min-h-0 flex-1 data-[state=active]:flex data-[state=inactive]:hidden" forceMount>

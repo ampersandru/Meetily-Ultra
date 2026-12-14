@@ -86,18 +86,18 @@ pub async fn semantic_search_filtered(pool:&SqlitePool,settings:&EmbeddingSettin
     .await?;
 
     let mut scored: Vec<SemanticSearchHit> = Vec::new();
+    let mut calibration=super::ranking::Calibration::default();
     for row in rows {
         let blob: Vec<u8> = row.try_get("vector").unwrap_or_default();
         let vec = decode_vector(&blob);
         if vec.len() != query_vec.len() {
             continue;
         }
-        let score = dot_product(query_vec, &vec);
-        if score < 0.25 {
-            continue;
-        }
+        let Some(score)=super::ranking::cosine(query_vec,&vec)else{continue;};
         let content: String = row.try_get("content").unwrap_or_default();
         let source_type:String=row.try_get("source_type").unwrap_or_default();
+        if source_type.ends_with("_ocr")&&!super::ranking::useful_ocr(&content,trimmed){continue;}
+        calibration.observe(&source_type,&row.get::<String,_>("meeting_id"),score);
         if ["bookmark","highlight"].contains(&source_type.as_str()) {
             let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM transcript_annotations a JOIN transcripts t ON t.id=a.transcript_id AND t.meeting_id=a.meeting_id WHERE a.id=? AND a.meeting_id=? AND instr(trim(a.label||' '||CASE WHEN a.quote!='' THEN a.quote ELSE t.transcript END),trim(?))>0)").bind(row.try_get::<Option<String>,_>("source_id").ok().flatten()).bind(row.get::<String,_>("meeting_id")).bind(&content).fetch_one(pool).await?;
             if !valid {continue;}
@@ -121,6 +121,8 @@ pub async fn semantic_search_filtered(pool:&SqlitePool,settings:&EmbeddingSettin
         });
     }
 
+    for hit in &mut scored {hit.score=calibration.score(&hit.source_type,hit.score);}
+    scored.retain(|h|h.score>0.);
     scored.sort_by(|a, b| {
         b.score
             .partial_cmp(&a.score)

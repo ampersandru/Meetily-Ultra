@@ -25,21 +25,10 @@ test("group layout persists reorder, width, collapse and visibility independentl
       .findAllByType("button")
       .find((n: any) => n.children.includes("Edit layout"));
   await act(async () => edit().props.onClick());
-  const data = new Map<string, string>();
-  const transfer = {
-    setData: (k: string, v: string) => data.set(k, v),
-    getData: (k: string) => data.get(k),
-  };
-  await act(async () =>
-    root.root
-      .findByProps({ "aria-label": "Move Beta" })
-      .props.onDragStart({ dataTransfer: transfer }),
-  );
-  await act(async () =>
-    root.root
-      .findByProps({ "aria-label": "Alpha layout box" })
-      .props.onDrop({ preventDefault() {}, dataTransfer: transfer }),
-  );
+  (globalThis as any).document={elementFromPoint:()=>({closest:()=>({dataset:{widgetId:'a'}})})};
+  await act(async()=>root.root.findByProps({'aria-label':'Move Beta'}).props.onPointerDown({preventDefault(){},pointerId:1,clientX:0,clientY:0,currentTarget:{setPointerCapture(){}}}));
+  await act(async()=>root.root.findAllByType('div').find((n:any)=>n.props.onPointerMove).props.onPointerMove({clientX:50,clientY:50}));
+  await act(async()=>root.root.findAllByType('div').find((n:any)=>n.props.onPointerMove).props.onPointerUp());
   expect(
     root.root.findAllByType("section").map((n: any) => n.props["aria-label"]),
   ).toEqual(["Beta layout box", "Alpha layout box"]);
@@ -103,3 +92,5 @@ test("following an attachment source reveals its hidden group widget", async () 
   ).toHaveLength(1);
   await act(async () => root.unmount());
 });
+
+test("keyboard reordering moves the first widget down past its neighbor",async()=>{let root:any;await act(async()=>{root=create(<GroupLayout groupId="down" widgets={widgets}/>)});await act(async()=>root.root.findAllByType('button').find((n:any)=>n.children.includes('Edit layout')).props.onClick());await act(async()=>root.root.findByProps({'aria-label':'Move Alpha'}).props.onKeyDown({key:'ArrowDown',preventDefault(){}}));expect(root.root.findAllByType('section').map((n:any)=>n.props['aria-label'])).toEqual(['Beta layout box','Alpha layout box']);await act(async()=>root.unmount());});

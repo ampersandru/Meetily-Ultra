@@ -89,3 +89,11 @@ test("meeting mode changes reach native search and visual results link to exact 
   expect(calls.at(-1)[1].mode).toBe("keyword");
   await act(async () => root.unmount());
 });
+
+test("new queries clear old results immediately and reset the scroll position",async()=>{
+ let root:any;const list={scrollTop:0};await act(async()=>{root=create(<MeetingSearchPanel meetingId="m"/>,{createNodeMock:element=>element.type==='ol'?list:null})});
+ const input=()=>root.root.findByProps({'aria-label':'Search this transcript'});
+ await act(async()=>input().props.onChange({target:{value:'google'}}));await act(async()=>{await new Promise(r=>setTimeout(r,280))});expect(root.root.findAllByType('a').length).toBeGreaterThan(0);
+ list.scrollTop=900;await act(async()=>input().props.onChange({target:{value:'doorbell'}}));expect(list.scrollTop).toBe(0);expect(root.root.findAllByType('a')).toHaveLength(0);expect(root.root.findByType('ol').props['aria-busy']).toBe(true);
+ await act(async()=>{await new Promise(r=>setTimeout(r,280))});expect(root.root.findByType('ol').props['aria-busy']).toBe(false);await act(async()=>root.unmount());
+});

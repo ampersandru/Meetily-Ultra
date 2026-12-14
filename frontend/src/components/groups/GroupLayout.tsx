@@ -41,6 +41,8 @@ export function GroupLayout({
     [edit, setEdit] = useState(false),
     [wide, setWide] = useState(false);
   const grid = useRef<HTMLDivElement>(null);
+  const [dragging,setDragging]=useState<string|null>(null);
+  const moving=useRef<{id:string;x:number;y:number;lastTarget?:string}|null>(null);
   const resizing = useRef<{
     id: string;
     x: number;
@@ -127,6 +129,11 @@ export function GroupLayout({
   }, [focusId,focusKey]);
   const update = (id: string, patch: Partial<Placement>) =>
     setLayout((old) => old.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  // Native Windows file-drop handling intercepts HTML5 dragging. Pointer capture
+  // keeps layout movement in the WebView without disabling file imports. Capture
+  // belongs to the stable grid because reordering may reinsert the handle node.
+  const moveWidget=(id:string,target:string)=>setLayout(old=>{const from=old.findIndex(p=>p.id===id),to=old.findIndex(p=>p.id===target);if(from<0||to<0||from===to)return old;const next=[...old];const [item]=next.splice(from,1);next.splice(to,0,item);return next;});
+  const finishMove=()=>{moving.current=null;setDragging(null);};
   return (
     <div className="mt-5 space-y-3">
       <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
@@ -165,6 +172,9 @@ export function GroupLayout({
       </div>
       <div
         ref={grid}
+        onPointerMove={event=>{const drag=moving.current;if(!drag||Math.hypot(event.clientX-drag.x,event.clientY-drag.y)<8)return;const target=(document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-widget-id]') as HTMLElement|null)?.dataset.widgetId;if(target&&target!==drag.id&&target!==drag.lastTarget){drag.lastTarget=target;moveWidget(drag.id,target);}}}
+        onPointerUp={finishMove}
+        onPointerCancel={finishMove}
         className="grid items-start gap-4"
         style={{
           gridTemplateColumns: `repeat(${wide ? 12 : 1},minmax(0,1fr))`,
@@ -190,35 +200,16 @@ export function GroupLayout({
                     ? `span ${Math.max(1, Math.ceil(((measured[p.id] || 200) + 16) / 36))}`
                     : undefined,
                 }}
-                onDragOver={(e) => {
-                  if (edit) e.preventDefault();
-                }}
-                onDrop={(e) => {
-                  if (!edit) return;
-                  e.preventDefault();
-                  const id = e.dataTransfer.getData("text/meetily-widget");
-                  if (!layout.some((v) => v.id === id) || id === p.id) return;
-                  setLayout((old) => {
-                    const item = old.find((v) => v.id === id)!;
-                    const next = old.filter((v) => v.id !== id);
-                    next.splice(
-                      next.findIndex((v) => v.id === p.id),
-                      0,
-                      item,
-                    );
-                    return next;
-                  });
-                }}
               >
                 <header className="flex items-center gap-2 border-b border-af-border px-2 py-1 text-xs">
                   {edit && (
                     <button
-                      draggable
-                      onDragStart={(e) =>
-                        e.dataTransfer.setData("text/meetily-widget", p.id)
-                      }
+                      className="touch-none select-none cursor-grab active:cursor-grabbing"
+                      aria-grabbed={dragging===p.id}
+                      onPointerDown={event=>{event.preventDefault();grid.current?.setPointerCapture(event.pointerId);moving.current={id:p.id,x:event.clientX,y:event.clientY};setDragging(p.id);}}
+                      onKeyDown={event=>{if(!['ArrowUp','ArrowDown'].includes(event.key))return;event.preventDefault();const visible=layout.filter(v=>!v.hidden);const index=visible.findIndex(v=>v.id===p.id);const target=visible[index+(event.key==='ArrowUp'?-1:1)];if(target)moveWidget(p.id,target.id);}}
                       aria-label={`Move ${widget.title}`}
-                      title="Drag to move"
+                      title="Drag to move, or use Up/Down arrow keys"
                     >
                       <GripVertical size={14} />
                     </button>

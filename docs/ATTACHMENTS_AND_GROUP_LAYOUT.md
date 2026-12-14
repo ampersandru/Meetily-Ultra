@@ -86,3 +86,12 @@ The local installer pipeline additionally smoke-checks the newly built executabl
 isolated text/Office worker before packaging; that build result is separate from
 these tests. No installed-app UI, macOS runtime or production document-corpus
 accuracy claim is made by the generated-fixture qualification.
+
+
+### Layout and meeting-panel corrections
+Widget movement uses pointer capture rather than HTML5 drag events: Tauri's native
+Windows file-drop handler owns those events, and disabling it would break imports.
+Reordering uses the target's original position so moving downward works as well as
+upward. Focused handles also support Up/Down arrows. Pointer and keyboard tests
+cover persisted ordering. Inactive meeting-panel tabs retain accessible names and
+tooltips but show only icons; the selected tab shows its title to fit narrow panels.

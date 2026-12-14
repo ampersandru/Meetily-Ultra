@@ -174,3 +174,37 @@ Tests cover method forwarding, image/video navigation, meeting scoping before
 ranking, annotation filters before limits, note/text matching and canonical times.
 No network-video or production embedding model fixture is needed for these tests;
 the native visual retrieval test uses a controlled local embedding HTTP response.
+
+
+### Retrieval quality and query-state qualification
+Text queries retain EmbeddingGemma's `task: search result | query:` prefix and
+indexed text retains `title: ... | text: ...`; images have no text-task prefix.
+See https://gemma.ai/models/embeddinggemma/inference/ and
+https://arxiv.org/html/2610.37364v2 for mean pooling, projection and L2 normalization.
+Cosine is a ranking signal, not a relevance probability. Saved meeting diagnostics
+found higher background similarity for OCR than transcript text despite valid unit
+vectors and distinct query embeddings. Shared ranking validates vectors, suppresses
+logo/isolated-character OCR, and compares query-specific excess over each modality's
+background mean (each meeting contributes equally). Tiny or flat candidate sets
+retain raw scores. This is an application ranking heuristic, not a model requirement
+or a calibrated confidence score. It cannot guarantee relevance for every query.
+
+Canonical transcript projection requires contiguous source text instead of a bag
+of common words. Meeting search clears stale results and resets scroll on each
+query/mode change; evidence labels distinguish transcript, recognized text and
+visual similarity. Existing indexes benefit immediately; reindexing is optional to
+remove previously stored logo-only OCR. New OCR indexing skips those fragments.
+Five ranking unit tests cover normalization, OCR quality, source anchoring and
+modality/meeting weighting. An opt-in, read-only private-meeting replay can inject
+freshly computed query vectors via MEETILY_RETRIEVAL_DB,
+MEETILY_RETRIEVAL_QUERY_VECTORS and MEETILY_RETRIEVAL_MEETING; private data and
+vectors must never be committed. This replay establishes query-dependent ranking
+on that corpus, not general retrieval accuracy or an installed-app UI check.
+
+Executed qualification: 75 frontend test files passed in isolated Bun processes;
+TypeScript passed, including a final targeted rerun after moving pointer capture to
+the stable grid. CUDA native tests passed 509 checks with 16 opt-in tests ignored.
+The authorized private-meeting replay then passed separately using actual saved
+index rows and newly generated local-model query embeddings: Google hybrid top was
+a transcript at 920.045 seconds, doorbell top was video/OCR at 219 seconds, and
+semantic top locations differed. No recording, database or index was modified.
