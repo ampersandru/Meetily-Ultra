@@ -37,7 +37,11 @@ therefore retain canonical ownership; grouping never rewrites stored rows. A sin
 right-edge bookmark control targets the first finalized slice of each display row,
 while highlight selection retains the selected slice. Live right-panel tabs show
 icons with text only for the selected tab, in a content-width tab bar.
-Selections crossing source slices are refused with a message. Streaming reveals
+Selections crossing source slices in one displayed row open one color popup and
+save exact per-source highlight ranges. Provisional or unmappable ranges are
+refused before saving. These sequential annotation writes are not transactional;
+an error is reported if a later source fails. Bookmark quotes capture the full
+displayed row at click time while retaining the first canonical source for linking. Streaming reveals
 only visible slices. Regression coverage: `transcript-turns.test.ts` and
 `transcript-turn-text.test.tsx`. Translated-only text cannot receive
 an original-text highlight. Newest highlight colors win only in their own ranges.
