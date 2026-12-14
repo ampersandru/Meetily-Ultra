@@ -226,6 +226,7 @@ export function LiveSession({
       text: t.text,
       confidence: t.confidence,
       speaker: t.speaker,
+      speakerChannel: t.speaker_channel,
       words: t.words,
     }));
     return saved;

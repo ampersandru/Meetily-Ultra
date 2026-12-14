@@ -27,10 +27,14 @@ text opens a portalled popup with a color selector; the captured selection remai
 stable while the popup receives focus. UTF-16 offsets identify the exact selected
 occurrence, including repeated phrases, Unicode, display line limits, screenshots
 and word/speaker projections. Cleaned text is mapped back by whole token; unmappable selections are refused rather than attached to guessed text.
-Adjacent same-speaker slices share a display row even with annotation controls,
+Adjacent slices with the same speaker name AND original diarizer channel share a display row even with annotation controls,
 up to the configured line duration (with speaker and screenshot boundaries; pauses alone do not start a row).
 Overlapping ASR windows also group when their start times remain chronological;
 the display end is the maximum source end, and original timestamps stay unchanged.
+Live, paginated and direct meeting converters carry optional `speakerChannel`;
+known/unknown or differing channels never group by name alone. Near-live merge
+and retained-text keys also include the channel. Legacy rows without provenance
+retain name-based grouping; no channel is inferred or written into stored rows.
 `transcript-turns.ts` retains source slices and `TranscriptTurnText` renders each
 with its own canonical ID, UTF-16 offset and word timings. Bookmarks and highlights
 therefore retain canonical ownership; grouping never rewrites stored rows. A single

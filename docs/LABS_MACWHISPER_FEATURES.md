@@ -402,3 +402,28 @@ bounds remain unchanged. Unlimited profiles increase memory and matching work;
 this setting does not change the selected diarization model's per-meeting channels.
 Native tests cover finite/unlimited capacity and persisted/default values;
 frontend tests cover validation, zero/custom values and failed persistence.
+
+## Conservative voice confirmation (December 2026)
+Live Nemotron channel evidence resets when a new usable embedding contradicts or
+fails the previous confirmed identity. A name may borrow validated evidence for
+at most two seconds of new audio; missing usable embeddings cannot carry a name
+indefinitely. Shared live/post-call confirmation counts uncertain samples in the
+supermajority denominator and requires the latest two independent windows to
+support the candidate. This abstains instead of retaining an old channel name.
+Automatic enrollment checks individual windows before aggregation: existing
+profiles require repeated confirmation and every selected window must match that
+profile; first profiles require at least two pairwise-consistent windows. Manual
+learning remains explicit and existing files are not rewritten by this change.
+No alternative diarizer is substituted.
+Synthetic regressions cover stale evidence, contradictory identities, bounded
+samples and automatic enrollment rejection. Read-only recorded-audio diagnostics
+are opt-in and are not equivalent to a ground-truth diarization accuracy test.
+
+Qualification: 519 native CUDA-harness tests passed (16 optional tests skipped),
+83 frontend test files passed in isolated Bun processes, and TypeScript passed.
+The separately invoked read-only WeSpeaker diagnostic ran against three local
+recordings: a previously accepted channel with late 0.41-0.47 scores now abstains,
+while its strong matching channel remains accepted. Several ambiguous channels
+also abstain. This is recorded-audio identity evidence, not a new full live
+Nemotron ground-truth replay or an installed-app qualification. Private audio,
+profile copies and diagnostic artifacts are excluded from the repository.

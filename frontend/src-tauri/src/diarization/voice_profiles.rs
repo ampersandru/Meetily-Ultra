@@ -152,6 +152,7 @@ struct LiveMatcher {
     evidence: HashMap<String, Vec<Vec<f32>>>,
     pending: HashMap<String, Vec<f32>>,
     pending_end: HashMap<String, f64>,
+    validated_end: HashMap<String, f64>,
     blocked: std::collections::HashSet<String>,
 }
 
@@ -163,7 +164,7 @@ pub fn start_live_matcher() -> Result<()> {
     let profiles = load_for_matching()?;
     if profiles.is_empty() { return Ok(()); }
     let models = DiarizationModels::load(&super::diarization_model_dir())?;
-    *guard = Some(LiveMatcher { models, profiles, evidence: HashMap::new(), pending: HashMap::new(), pending_end: HashMap::new(), blocked: Default::default() });
+    *guard = Some(LiveMatcher { models, profiles, evidence: HashMap::new(), pending: HashMap::new(), pending_end: HashMap::new(), validated_end: HashMap::new(), blocked: Default::default() });
     Ok(())
 }
 
@@ -192,12 +193,29 @@ pub fn name_live_nemotron_turn(label: &str, samples: &[f32], start_seconds: f64)
         if pending.len() < 32_000 { continue; }
         let audio = std::mem::take(pending); // Independent samples, never re-embed the same pending audio.
         match matcher.models.embed(&audio).ok().and_then(normalized_vector) {
-            Some(vector) => push_match_evidence(matcher.evidence.entry(label.to_string()).or_default(), vector),
+            Some(vector) => {
+                let evidence=matcher.evidence.entry(label.to_string()).or_default();
+                update_live_evidence(evidence,vector,&matcher.profiles);
+                matcher.validated_end.insert(label.to_string(),end);
+            },
             None => log::debug!("Named voice matching: unusable sample for {label}"),
         }
     }
+    // Short chunks can borrow only recently validated evidence, never a name
+    // from an earlier turn indefinitely while no new usable sample is produced.
+    let validated=*matcher.validated_end.get(label)?;
+    if start_seconds + samples.len() as f64 / 16_000.0 - validated > 2.0 { return None; }
     let vectors = matcher.evidence.get(label)?;
     confirmed_match(vectors, &matcher.profiles).map(|profile| profile.name.clone())
+}
+
+fn update_live_evidence(evidence: &mut Vec<Vec<f32>>, vector: Vec<f32>, profiles: &[VoiceProfile]) {
+    // A reused diarizer channel is not a durable identity. Contradictory or
+    // uncertain new audio invalidates its earlier biometric confirmation.
+    if let Some(previous)=confirmed_match(evidence,profiles) {
+        if best_match(&vector,profiles).map(|p|p.person_id.as_str())!=Some(previous.person_id.as_str()) { evidence.clear(); }
+    }
+    push_match_evidence(evidence,vector);
 }
 
 fn append_live_profile_audio(pending: &mut Vec<f32>, samples: &[f32]) {
@@ -375,6 +393,17 @@ pub async fn detach_live_voice_match(speaker_channel: String) -> Result<(), Stri
     }).await.map_err(|error| error.to_string())?
 }
 
+fn automatic_samples_allowed(person_id: &str, vectors: &[Vec<f32>], profiles: &[VoiceProfile]) -> bool {
+    if vectors.len()<2 { return false; }
+    if profiles.iter().any(|profile|profile.person_id==person_id) {
+        return confirmed_match(vectors,profiles).is_some_and(|profile|profile.person_id==person_id)
+            && vectors.iter().all(|vector|best_match(vector,profiles).is_some_and(|profile|profile.person_id==person_id));
+    }
+    // First enrollment has no known identity to compare against. Require all
+    // selected windows to support one coherent voice rather than a mixed mean.
+    vectors.iter().enumerate().all(|(index,vector)|vectors[index+1..].iter().all(|other|similarity(vector,other).is_some_and(|score|score>=get_voice_profiles_match_threshold())))
+}
+
 fn automatic_update_allowed(person_id: &str, share: &VoiceSource, profiles: &[VoiceProfile]) -> bool {
     !profiles.iter().any(|profile| profile.person_id == person_id)
         || best_match(&share.sum, profiles).is_some_and(|profile| profile.person_id == person_id)
@@ -408,7 +437,7 @@ pub fn auto_save_named_voices<R: tauri::Runtime>(app: tauri::AppHandle<R>, pool:
                 if !crate::database::repositories::person::is_person_name(&label) { continue; }
                 let _ = app.emit("voice-profile-auto-save-result", serde_json::json!({"name": label, "personId": person_id, "status": "learning"}));
                 let enrollment: Result<String, String> = async {
-                    let (_, name, share) = meeting_share_limit(&pool, &meeting_id, &label, get_voice_profiles_auto_samples() as usize).await.map_err(String::from)?;
+                    let (_, name, share) = meeting_share_limit(&pool, &meeting_id, &label, get_voice_profiles_auto_samples() as usize, true).await.map_err(String::from)?;
                     let profiles = load().map_err(|error| error.to_string())?;
                     if !automatic_update_allowed(&person_id, &share, &profiles) {
                         return Err("New samples do not clearly confirm the existing voice. Existing samples were kept; review the speaker labels before using Learn more turns.".into());
@@ -527,13 +556,16 @@ pub fn confirmed_match<'a>(vectors: &[Vec<f32>], profiles: &'a [VoiceProfile]) -
 fn confirmed_match_with_mode<'a>(vectors: &[Vec<f32>], profiles: &'a [VoiceProfile], consensus: bool) -> Option<&'a VoiceProfile> {
     if vectors.len() < 2 || vectors.iter().any(|vector| vector.len() != 128 || vector.iter().any(|value| !value.is_finite())) { return None; }
     let threshold = get_voice_profiles_match_threshold();
-    // Uncertain samples abstain; conflicting confident identities still vote.
+    // All samples count toward the denominator, including uncertain audio.
     // Require two independent hits, a supermajority, and aggregate confirmation.
     let votes: Vec<_> = vectors.iter().filter_map(|vector|
         best_match_with_options(vector, profiles, consensus, threshold).map(|profile| (profile, vector))).collect();
     let candidate = profiles.iter().max_by_key(|profile| votes.iter().filter(|(voter, _)| voter.person_id == profile.person_id).count())?;
     let agreeing: Vec<_> = votes.iter().filter(|(profile, _)| profile.person_id == candidate.person_id).collect();
-    if agreeing.len() < 2 || agreeing.len() * 3 < votes.len() * 2 { return None; }
+    if agreeing.len() < 2 || agreeing.len() * 3 < vectors.len() * 2 { return None; }
+    // Recent uncertainty is evidence against carrying forward an old name.
+    if !vectors.iter().rev().take(2).all(|vector| best_match_with_options(vector,profiles,consensus,threshold)
+        .is_some_and(|profile|profile.person_id==candidate.person_id)) { return None; }
     let mut mean = vec![0.0; 128];
     for (_, vector) in agreeing { for (target, value) in mean.iter_mut().zip(vector.iter()) { *target += value; } }
     best_match_with_options(&mean, profiles, consensus, threshold)
@@ -713,7 +745,7 @@ fn enrollment_windows(rows: &[(String, Option<f64>, Option<f64>)], speaker: &str
 /// One meeting's share of a named speaker's voice, with the contact it
 /// belongs to.
 async fn meeting_share(pool: &SqlitePool, meeting_id: &str, speaker: &str) -> Result<(String, String, VoiceSource), EnrollError> {
-    meeting_share_limit(pool, meeting_id, speaker, LEARN_TURNS).await
+    meeting_share_limit(pool, meeting_id, speaker, LEARN_TURNS, false).await
 }
 
 async fn meeting_share_limit(
@@ -721,6 +753,7 @@ async fn meeting_share_limit(
     meeting_id: &str,
     speaker: &str,
     limit: usize,
+    automatic: bool,
 ) -> Result<(String, String, VoiceSource), EnrollError> {
     use EnrollError::{Meeting, Unavailable};
     let failed = |error: sqlx::Error| Meeting(error.to_string());
@@ -782,6 +815,9 @@ async fn meeting_share_limit(
         .await.map_err(|error| Meeting(error.to_string()))?.map_err(|error| Meeting(error.to_string()))?;
     if vectors.is_empty() {
         return Err(no_clear_turn());
+    }
+    if automatic && !automatic_samples_allowed(&person_id,&vectors,&load().map_err(|e|Meeting(e.to_string()))?) {
+        return Err(Meeting("Automatic learning rejected ambiguous speech samples; existing voices were kept. Review speaker labels before learning manually.".into()));
     }
     Ok((person_id, name, share_of(meeting_id, &vectors)))
 }
@@ -1178,10 +1214,39 @@ mod tests {
         assert!(confirmed_match_with_mode(&[alice.embedding.clone(), bob.embedding.clone()], &profiles, false).is_none());
         assert_eq!(confirmed_match_with_mode(&[alice.embedding.clone(), alice.embedding.clone()], &profiles, false).unwrap().name, "Alice");
         let mut uncertain = vec![0.0; 128]; uncertain[2] = 1.0;
-        assert_eq!(confirmed_match_with_mode(&[alice.embedding.clone(), uncertain, alice.embedding.clone()], &profiles, false).unwrap().name, "Alice");
+        assert!(confirmed_match_with_mode(&[alice.embedding.clone(), uncertain, alice.embedding.clone()], &profiles, false).is_none());
         let mut evidence = vec![];
         for _ in 0..20 { push_match_evidence(&mut evidence, alice.embedding.clone()); }
         assert_eq!(evidence.len(), MATCH_TURNS);
+    }
+
+    #[test]
+    fn stale_names_abstain_and_live_evidence_restarts_after_contradiction() {
+        let alice=voice("p1","Alice");let mut bob=voice("p2","Bob");bob.embedding[0]=0.0;bob.embedding[1]=1.0;
+        let profiles=vec![alice.clone(),bob.clone()];let mut unknown=vec![0.0;128];unknown[2]=1.0;
+        let old=vec![alice.embedding.clone();6];
+        for mode in [false,true] {
+            let mut stale=old.clone();stale.push(unknown.clone());
+            assert!(confirmed_match_with_mode(&stale,&profiles,mode).is_none());
+            assert!(confirmed_match_with_mode(&[alice.embedding.clone(),alice.embedding.clone(),unknown.clone(),unknown.clone(),unknown.clone()],&profiles,mode).is_none());
+        }
+        let mut evidence=old;update_live_evidence(&mut evidence,unknown,&profiles);
+        assert_eq!(evidence.len(),1);assert!(confirmed_match(&evidence,&profiles).is_none());
+        update_live_evidence(&mut evidence,bob.embedding.clone(),&profiles);
+        assert!(confirmed_match(&evidence,&profiles).is_none());
+        update_live_evidence(&mut evidence,bob.embedding.clone(),&profiles);
+        assert_eq!(confirmed_match(&evidence,&profiles).unwrap().person_id,"p2");
+    }
+    #[test]
+    fn automatic_enrollment_rejects_mixed_or_contradictory_windows() {
+        let alice=voice("p1","Alice");let mut bob=voice("p2","Bob");bob.embedding[0]=0.0;bob.embedding[1]=1.0;
+        let profiles=vec![alice.clone(),bob.clone()];let mut unknown=vec![0.0;128];unknown[2]=1.0;
+        assert!(automatic_samples_allowed("p1",&[alice.embedding.clone(),alice.embedding.clone()],&profiles));
+        assert!(!automatic_samples_allowed("p1",&[alice.embedding.clone(),alice.embedding.clone(),unknown],&profiles));
+        assert!(!automatic_samples_allowed("p1",&[bob.embedding.clone(),bob.embedding.clone()],&profiles));
+        let mut opposite=alice.embedding.clone();opposite[0]=-1.0;
+        assert!(!automatic_samples_allowed("new",&[alice.embedding.clone(),opposite],&profiles));
+        assert!(automatic_samples_allowed("new",&[alice.embedding.clone(),alice.embedding.clone()],&[]));
     }
 
     #[test]
