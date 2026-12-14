@@ -186,3 +186,32 @@ Select None sends an explicit empty filter rather than falling back to all types
 The global-search test covers both bulk selections and their native arguments.
 
 Executed qualification: five targeted frontend checks and TypeScript passed. Native CUDA suite passed 513 tests serially with 16 opt-in tests ignored. No installer build or physical drag/drop test was performed for this update.
+
+
+### Damaged PDF recovery and visual-only results
+Text extraction retries structural cross-reference errors by fixing only the final
+numeric `startxref` pointer in an in-memory copy, then revalidating/extracting with
+the PDF parser. The original source stays untouched. Recovery selects only the
+newest traditional xref after all objects; it does not roll back incremental
+revisions or reconstruct xref streams. Existing 64 MB/60-second child limits apply.
+If that fails, an explicitly enabled PDF page-image option still runs the independent
+Hayro renderer (which has its own best-effort xref repair). Successful images commit
+with a visible amber Indexed with warning notice: extracted page text is unavailable.
+No-text/scanned PDFs receive the same clear qualification. Without visual opt-in,
+or if rendering/embedding fails, indexing fails explicitly and previous chunks remain.
+Non-PDF errors never take the PDF visual fallback. Warnings are stored in the existing
+attachment error field alongside indexed status and cleared by a fully successful
+reindex; they are not treated as failed queue items.
+
+Generated regressions corrupt startxref to reproduce the strict-parser failure,
+verify recovered text/page images and unchanged source bytes, and cover opt-in,
+non-PDF isolation and UI warning presentation. Recovery is best effort; encrypted,
+truncated or otherwise unsupported PDFs may still require an external repaired copy.
+Workarounds checked against QPDF's documentation: `qpdf input.pdf repaired.pdf`
+rewrites structure and attempts recovery by default (warning exit code 3 can still
+produce output). Keep the source and inspect the repaired file before re-uploading.
+Saving/printing a new PDF copy is another manual option, but may lose forms,
+annotations or searchable text. No external repair executable is downloaded/run.
+Reference: https://qpdf.readthedocs.io/en/stable/cli.html .
+
+Executed qualification: attachment warning UI checks and TypeScript passed; the final CUDA suite passed 516 tests in parallel with 16 opt-in tests ignored. The generated PDF reproduces the original strict-parser xref failure, recovers both pages' text/images without source changes, and rejects rollback past a newer broken xref-stream revision. Actual user PDFs and physical GPU embedding accuracy were not tested.

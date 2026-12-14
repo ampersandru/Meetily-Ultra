@@ -12,6 +12,7 @@ let rows = [
     sizeBytes: 42,
     aiEnabled: true,
     status: "indexed",
+    error: "Visual PDF pages indexed; text extraction failed",
   },
   {
     id: "inherited",
@@ -57,6 +58,8 @@ test("group attachments start selected, inherited meetings link back, selection 
   await act(async () => {
     root = create(<AttachmentsPanel groupId="g" />);
   });
+  expect(root.root.findByProps({role:"status"}).children.join("")).toContain("Indexed with warning");
+  expect(root.root.findByProps({role:"status"}).props.className).toContain("text-amber-600");
   expect(
     root.root.findByProps({ "aria-label": "Select all attachments" }).props
       .checked,

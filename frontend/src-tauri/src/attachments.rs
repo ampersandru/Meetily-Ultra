@@ -258,17 +258,21 @@ pub async fn add_attachments(
     }
     // Native dropped paths use the same owner validation, managed copy and durable
     // auto-index admission as the picker; no second WebView-owned queue is created.
-    let paths = if let Some(paths)=paths {paths} else {tokio::task::spawn_blocking(move || {
-        app.dialog()
-            .file()
-            .blocking_pick_files()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|p| p.to_string())
-            .collect::<Vec<_>>()
-    })
-    .await
-    .map_err(|e| e.to_string())?};
+    let paths = if let Some(paths) = paths {
+        paths
+    } else {
+        tokio::task::spawn_blocking(move || {
+            app.dialog()
+                .file()
+                .blocking_pick_files()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| p.to_string())
+                .collect::<Vec<_>>()
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    };
     if paths.len() > 100 {
         return Err("Choose at most 100 attachments per upload".into());
     }
@@ -536,6 +540,19 @@ async fn extract_child(path: &Path) -> Result<Vec<Part>> {
         document_child(path, None).await?["parts"].clone(),
     )?)
 }
+fn document_parts(
+    result: Result<Vec<Part>>,
+    pdf: bool,
+    page_images: bool,
+) -> Result<(Vec<Part>, Option<String>)> {
+    match result {
+        Ok(parts) if pdf && page_images && parts.is_empty()=>Ok((parts,Some("Visual PDF pages indexed; this PDF contains no extractable text. Keyword search of its page text is unavailable.".into()))),
+        Ok(parts)=>Ok((parts,None)),
+        Err(error) if pdf && page_images=>Ok((vec![],Some(format!("Visual PDF pages indexed; text extraction failed: {}. Keyword search of its page text is unavailable.",error.to_string().chars().take(800).collect::<String>())))),
+        Err(error) if pdf=>Err(anyhow!("PDF text extraction failed: {error}. Enable Embed PDF page images for visual indexing, or save/repair a new PDF copy.")),
+        Err(error)=>Err(error),
+    }
+}
 struct Chunk {
     location: String,
     text: String,
@@ -554,19 +571,22 @@ async fn index_one(pool: &SqlitePool, id: &str) -> Result<()> {
     let settings = crate::embeddings::config::load_settings(pool).await?;
     let model = settings.active_model_id();
     let mut chunks = Vec::new();
+    let mut index_warning = None;
     let cache_guard = tempfile::Builder::new()
         .prefix("cache-")
         .tempdir_in(folder(id)?)?;
     let cache = cache_guard.path().to_path_buf();
     let generation = cache.file_name().unwrap().to_string_lossy().to_string();
     if a.kind == "document" {
-        let mut parts = extract_child(&path).await?;
+        let pdf = a.extension == "pdf";
+        let page_images = pdf && pdf_page_images_enabled(pool).await?;
+        let (mut parts, warning) = document_parts(extract_child(&path).await, pdf, page_images)?;
+        index_warning = warning;
         for part in &mut parts {
             if part.location.starts_with("Filename only") {
                 part.text = a.filename.clone();
             }
         }
-        let page_images = a.extension == "pdf" && pdf_page_images_enabled(pool).await?;
         ensure!(
             page_images || !parts.is_empty(),
             "No embedded text found (scanned PDFs require conversion/OCR before upload)"
@@ -741,8 +761,9 @@ async fn index_one(pool: &SqlitePool, id: &str) -> Result<()> {
     for chunk in &chunks {
         sqlx::query("INSERT INTO attachment_chunks(id,attachment_id,location,content,time,model_id,vector,preview) VALUES(?,?,?,?,?,?,?,?)").bind(uuid::Uuid::new_v4().to_string()).bind(id).bind(&chunk.location).bind(&chunk.text).bind(chunk.time).bind(&model).bind(chunk.vector.as_ref().map(|v|encode_vector(v))).bind(&chunk.preview).execute(&mut *tx).await?;
     }
-    sqlx::query("UPDATE attachments SET status='indexed',indexed_model=?,error=NULL WHERE id=?")
+    sqlx::query("UPDATE attachments SET status='indexed',indexed_model=?,error=? WHERE id=?")
         .bind(model)
+        .bind(index_warning)
         .bind(id)
         .execute(&mut *tx)
         .await?;
@@ -1223,6 +1244,22 @@ mod tests {
         .await
         .unwrap()
         .is_empty());
+    }
+    #[test]
+    fn pdf_text_failure_only_falls_back_with_explicit_visual_opt_in() {
+        let (parts, warning) =
+            document_parts(Err(anyhow!("invalid start value")), true, true).unwrap();
+        assert!(parts.is_empty());
+        assert!(warning.unwrap().contains("text extraction failed"));
+        assert!(
+            document_parts(Err(anyhow!("invalid start value")), true, false)
+                .unwrap_err()
+                .to_string()
+                .contains("Enable Embed PDF page images")
+        );
+        assert!(document_parts(Err(anyhow!("bad DOCX")), false, true).is_err());
+        let (_, warning) = document_parts(Ok(vec![]), true, true).unwrap();
+        assert!(warning.unwrap().contains("no extractable text"));
     }
     #[tokio::test]
     async fn pdf_visual_opt_in_defaults_off_and_persists_independently() {

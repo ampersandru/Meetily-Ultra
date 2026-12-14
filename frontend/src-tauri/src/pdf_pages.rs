@@ -88,6 +88,33 @@ mod tests {
             .iter()
             .any(|p| p.location == "Page 1" && p.text.contains("Visual page fixture")));
         assert!(parts.iter().any(|p| p.location == "Page 2"));
+        // Reproduce the reported startxref failure without committing a PDF.
+        let original = std::fs::read(&source).unwrap();
+        let marker = original
+            .windows(9)
+            .rposition(|s| s == b"startxref")
+            .unwrap();
+        let mut broken = original[..marker].to_vec();
+        broken.extend_from_slice(b"startxref\n999999999\n%%EOF");
+        std::fs::write(&source, &broken).unwrap();
+        assert!(pdf_extract::extract_text_by_pages(&source).is_err());
+        let repaired = crate::document_parser::extract(&source).unwrap();
+        assert!(repaired
+            .iter()
+            .any(|p| p.location == "Page 2" && p.text.contains("Visual page fixture")));
+        assert_eq!(std::fs::read(&source).unwrap(), broken);
+        assert_eq!(
+            render(&source, &dir.path().join("recovered-images")).unwrap(),
+            2
+        );
+        // A newer xref-stream revision must not be silently replaced with the
+        // older traditional table when its final pointer cannot be recovered.
+        let mut newer=original[..marker].to_vec();
+        newer.extend_from_slice(b"7 0 obj\n<< /Type /XRef >>\nendobj\nstartxref\n999999999\n%%EOF");
+        std::fs::write(&source,&newer).unwrap();
+        assert!(crate::document_parser::extract(&source).is_err());
+        assert_eq!(std::fs::read(&source).unwrap(),newer);
+
     }
     #[test]
     fn malformed_pdf_returns_an_error() {

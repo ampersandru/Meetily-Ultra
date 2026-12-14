@@ -9,6 +9,62 @@ pub struct Part {
     pub location: String,
     pub text: String,
 }
+/// Retry only structural xref failures. Repoint a temporary byte buffer at an
+/// existing traditional xref table; never rewrite objects or the source file.
+fn pdf_text(path: &Path) -> Result<Vec<String>> {
+    let original = match pdf_extract::extract_text_by_pages(path) {
+        Ok(pages) => return Ok(pages),
+        Err(error) => error,
+    };
+    let message = original.to_string();
+    if !message.contains("cross reference") && !message.contains("xref") {
+        return Err(original.into());
+    }
+    let bytes = std::fs::read(path)?;
+    let Some(marker) = bytes.windows(9).rposition(|w| w == b"startxref") else {
+        return Err(original.into());
+    };
+    let mut start = marker + 9;
+    while bytes.get(start).is_some_and(u8::is_ascii_whitespace) {
+        start += 1;
+    }
+    let mut end = start;
+    while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+        end += 1;
+    }
+    if start == end {
+        return Err(original.into());
+    }
+    // Never roll back an incremental update to an older revision's table. A
+    // traditional final xref must follow all objects; xref streams need a real
+    // PDF repair tool or the independent renderer, not a guessed older offset.
+    let last_object=bytes[..marker].windows(6).rposition(|w|w==b"endobj").unwrap_or(0);
+    let mut candidates = std::collections::VecDeque::new();
+    for (offset, word) in bytes[..marker].windows(4).enumerate() {
+        if word == b"xref"
+            && offset>last_object
+            && (offset == 0 || bytes[offset - 1].is_ascii_whitespace())
+            && bytes.get(offset + 4).is_some_and(u8::is_ascii_whitespace)
+        {
+            candidates.push_back(offset);
+            if candidates.len() > 16 {
+                candidates.pop_front();
+            }
+        }
+    }
+    for offset in candidates.into_iter().rev().take(1) {
+        let mut repaired = Vec::with_capacity(bytes.len() + 24);
+        repaired.extend_from_slice(&bytes[..start]);
+        repaired.extend_from_slice(offset.to_string().as_bytes());
+        repaired.extend_from_slice(&bytes[end..]);
+        if let Ok(pages) = pdf_extract::extract_text_from_mem_by_pages(&repaired) {
+            if !pages.is_empty() && pages.len() <= 5000 {
+                return Ok(pages);
+            }
+        }
+    }
+    Err(anyhow::anyhow!("{message}. Cross-reference recovery failed. Try saving a new PDF copy or repairing it with qpdf."))
+}
 const MAX_TEXT: usize = 16 * 1024 * 1024;
 fn passages(parts: Vec<Part>) -> Result<Vec<Part>> {
     let mut total = 0;
@@ -113,7 +169,7 @@ pub fn extract(path: &Path) -> Result<Vec<Part>> {
         other => other,
     };
     if ext == "pdf" {
-        let pages = pdf_extract::extract_text_by_pages(path)?;
+        let pages = pdf_text(path)?;
         ensure!(pages.len() <= 5000, "PDF exceeds 5,000 pages");
         let parts = pages
             .into_iter()

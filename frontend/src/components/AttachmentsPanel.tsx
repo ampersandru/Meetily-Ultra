@@ -263,7 +263,7 @@ export function AttachmentsPanel({
                 {a.kind} · {(a.sizeBytes / 1048576).toFixed(1)} MB · {a.status}
               </span>
               {a.error && (
-                <p className="break-words text-xs text-red-600">{a.error}</p>
+                <p role={a.status==="indexed"?"status":undefined} className={`break-words text-xs ${a.status==="indexed"?"text-amber-600":"text-red-600"}`}>{a.status==="indexed"?`Indexed with warning: ${a.error}`:a.error}</p>
               )}
               {groupId && a.meetingId && (
                 <Link
