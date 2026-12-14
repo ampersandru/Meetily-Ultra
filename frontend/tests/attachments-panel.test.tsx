@@ -1,8 +1,9 @@
 import React from "react";
+import type { Attachment } from "../src/components/AttachmentsPanel";
 import { act, create } from "react-test-renderer";
 import { expect, mock, test } from "bun:test";
 const calls: any[] = [];
-let rows = [
+let rows:Attachment[] = [
   {
     id: "direct",
     groupId: "g",
@@ -26,7 +27,9 @@ let rows = [
     status: "indexed",
   },
 ];
-(globalThis as any).window = Object.assign(new EventTarget(),{ confirm: () => true });
+const initialRows=rows.map(row=>({...row}));
+(globalThis as any).window = new EventTarget();
+mock.module("@/components/ui/confirm-dialog",()=>({ConfirmDialog:({open,onConfirm,onOpenChange,description}:any)=>open?<div aria-label="Delete attachment confirmation"><p>{description}</p><button aria-label="Confirm attachment deletion" onClick={onConfirm}>Confirm deletion</button><button aria-label="Cancel attachment deletion" onClick={()=>onOpenChange(false)}>Cancel</button></div>:null}));
 mock.module("@tauri-apps/api/core", () => ({
   convertFileSrc: (v: string) => v,
   invoke: async (name: string, args: any) => {
@@ -86,9 +89,34 @@ test("group attachments start selected, inherited meetings link back, selection 
     { ids: ["direct"], action: "index" },
   ]);
   await act(async () => action("Delete").props.onClick());
+  await act(async()=>root.root.findByProps({"aria-label":"Confirm attachment deletion"}).props.onClick());
   expect(calls).toContainEqual([
     "attachment_batch",
     { ids: ["direct"], action: "delete" },
   ]);
   await act(async () => root.unmount());
+});
+
+
+test("meeting batch selection starts empty, does not alter AI selection, and deletion requires confirmation",async()=>{
+ rows=[{...initialRows[0],meetingId:"m",groupId:null}];
+ let root:any;const firstCall=calls.length;
+ await act(async()=>{root=create(<AttachmentsPanel meetingId="m"/>)});
+ const select=()=>root.root.findByProps({"aria-label":"Select Budget.pdf"});
+ expect(select().props.checked).toBe(false);
+ const action=(text:string)=>root.root.findAllByType("button").find((n:any)=>n.children.includes(text));
+ expect(action("Delete").props.disabled).toBe(true);
+ await act(async()=>select().props.onChange({target:{checked:true}}));
+ expect(calls.slice(firstCall).some(([name])=>name==="set_attachment_selection")).toBe(false);
+ expect(calls.slice(firstCall).find(([name])=>name==="list_attachments")[1].scope.selectedOnly).toBe(false);
+ const before=calls.filter(([name,args])=>name==="attachment_batch"&&args.action==="delete").length;
+ await act(async()=>action("Delete").props.onClick());
+ expect(root.root.findByProps({"aria-label":"Delete attachment confirmation"}).findByType("p").children.join("")).toContain("saved files");
+ expect(calls.filter(([name,args])=>name==="attachment_batch"&&args.action==="delete")).toHaveLength(before);
+ await act(async()=>root.root.findByProps({"aria-label":"Cancel attachment deletion"}).props.onClick());
+ expect(root.root.findAllByProps({"aria-label":"Delete attachment confirmation"})).toHaveLength(0);
+ await act(async()=>action("Delete").props.onClick());
+ await act(async()=>root.root.findByProps({"aria-label":"Confirm attachment deletion"}).props.onClick());
+ expect(calls.filter(([name,args])=>name==="attachment_batch"&&args.action==="delete")).toHaveLength(before+1);
+ await act(async()=>root.unmount());
 });

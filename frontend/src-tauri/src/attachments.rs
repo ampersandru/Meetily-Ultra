@@ -20,6 +20,9 @@ static ADMISSION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 #[serde(rename_all = "camelCase")]
 pub struct Attachment {
     pub id: String,
+    pub owner_storage: bool,
+    #[serde(skip)]
+    pub owner_folder: Option<String>,
     pub meeting_id: Option<String>,
     pub group_id: Option<String>,
     pub filename: String,
@@ -66,12 +69,142 @@ fn folder(id: &str) -> Result<PathBuf> {
     uuid::Uuid::parse_str(id)?;
     Ok(directory().join(id))
 }
+fn managed_folder(a: &Attachment) -> Result<PathBuf> {
+    uuid::Uuid::parse_str(&a.id)?;
+    if !a.owner_storage {
+        return folder(&a.id);
+    }
+    let owner = PathBuf::from(
+        a.owner_folder
+            .as_deref()
+            .context("Attachment owner folder is missing")?,
+    );
+    ensure!(
+        owner.is_absolute(),
+        "Attachment owner folder must be absolute"
+    );
+    Ok(owner.join("attachments").join(&a.id))
+}
+fn owner_directory(root: &Path, title: &str, id: &str) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let name = title
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || [' ', '-', '_'].contains(&c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(60)
+        .collect::<String>();
+    let hash = format!("{:x}", Sha256::digest(id.as_bytes()));
+    root.join(format!("{}-{}", name.trim(), &hash[..16]))
+}
+async fn ensure_owner_folder(
+    pool: &SqlitePool,
+    meeting: Option<&str>,
+    group: Option<&str>,
+    recordings: &Path,
+) -> Result<PathBuf> {
+    // Persist the first chosen folder, so group renames or recording-preference
+    // changes do not strand attachments. New group folders do not move meetings.
+    let (folder, title): (Option<String>, String) = if let Some(id) = meeting {
+        sqlx::query_as("SELECT folder_path,title FROM meetings WHERE id=?")
+            .bind(id)
+            .fetch_one(pool)
+            .await?
+    } else {
+        sqlx::query_as("SELECT folder_path,name FROM groups WHERE id=?")
+            .bind(group.context("Missing attachment owner")?)
+            .fetch_one(pool)
+            .await?
+    };
+    let candidate = folder.map(PathBuf::from).unwrap_or_else(|| {
+        owner_directory(
+            &recordings.join(if meeting.is_some() {
+                "Meetings"
+            } else {
+                "Groups"
+            }),
+            &title,
+            meeting.or(group).unwrap(),
+        )
+    });
+    ensure!(candidate.is_absolute(), "Owner folder must be absolute");
+    tokio::fs::create_dir_all(&candidate).await?;
+    let saved: String = if let Some(id) = meeting {
+        sqlx::query_scalar("UPDATE meetings SET folder_path=COALESCE(folder_path,?) WHERE id=? RETURNING folder_path").bind(candidate.to_string_lossy().as_ref()).bind(id).fetch_one(pool).await?
+    } else {
+        sqlx::query_scalar("UPDATE groups SET folder_path=COALESCE(folder_path,?) WHERE id=? RETURNING folder_path").bind(candidate.to_string_lossy().as_ref()).bind(group.unwrap()).fetch_one(pool).await?
+    };
+    Ok(PathBuf::from(saved))
+}
+fn reject_link(path: &Path) -> Result<()> {
+    let meta = std::fs::symlink_metadata(path)?;
+    ensure!(
+        !meta.file_type().is_symlink(),
+        "Refusing linked attachment storage"
+    );
+    // Do not reject every Windows reparse attribute: OneDrive cloud folders use
+    // it too. Name-surrogate links plus canonical owner containment are rejected.
+    Ok(())
+}
+async fn remove_saved_files(a: &Attachment) -> Result<()> {
+    let dir = managed_folder(a)?;
+    if !dir.try_exists()? {
+        return Ok(());
+    }
+    let parent = dir.parent().context("Missing attachment container")?;
+    reject_link(parent)?;
+    reject_link(&dir)?;
+    let expected_parent = if a.owner_storage {
+        Path::new(a.owner_folder.as_deref().context("Missing owner folder")?)
+            .canonicalize()?
+            .join("attachments")
+    } else {
+        directory().canonicalize()?
+    };
+    ensure!(
+        parent.canonicalize()? == expected_parent,
+        "Refusing redirected attachment container"
+    );
+    let actual = dir.canonicalize()?;
+    ensure!(
+        actual.parent() == Some(parent.canonicalize()?.as_path()),
+        "Refusing cleanup outside attachment container"
+    );
+    // Only the validated UUID child is removed, never its owner or source path.
+    tokio::fs::remove_dir_all(actual).await?;
+    Ok(())
+}
+async fn delete_saved_attachment(pool: &SqlitePool, id: &str) -> Result<()> {
+    let a = get(pool, id).await?;
+    remove_saved_files(&a).await?;
+    sqlx::query("DELETE FROM attachments WHERE id=?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
 fn source(a: &Attachment) -> Result<PathBuf> {
     ensure!(
         a.extension.len() <= 16 && a.extension.chars().all(|c| c.is_ascii_alphanumeric()),
         "Invalid attachment extension"
     );
-    Ok(folder(&a.id)?.join(format!("source.{}", a.extension)))
+    let name = if a.owner_storage {
+        ensure!(
+            !a.filename.is_empty()
+                && a.filename != "."
+                && a.filename != ".."
+                && !a.filename.contains(['/', '\\']),
+            "Invalid attachment filename"
+        );
+        a.filename.clone()
+    } else {
+        format!("source.{}", a.extension)
+    };
+    Ok(managed_folder(a)?.join(name))
 }
 async fn exists(pool: &SqlitePool) -> Result<bool> {
     Ok(
@@ -91,11 +224,11 @@ pub async fn list(pool: &SqlitePool, scope: &Scope) -> Result<Vec<Attachment>> {
         scope.group_ids.as_ref().is_none_or(|g| g.len() <= 1000),
         "Too many groups"
     );
-    Ok(sqlx::query_as("SELECT a.*,m.title AS meeting_title FROM attachments a LEFT JOIN meetings m ON m.id=a.meeting_id WHERE (? IS NULL OR a.meeting_id=?) AND (? OR COALESCE(a.group_id,m.group_id) IN (SELECT value FROM json_each(?)) OR (? AND a.group_id IS NULL AND m.group_id IS NULL)) AND (? OR a.ai_enabled=1) ORDER BY a.created_at DESC,a.id LIMIT 2000")
+    Ok(sqlx::query_as("SELECT a.*,m.title AS meeting_title,COALESCE(m.folder_path,g.folder_path) AS owner_folder FROM attachments a LEFT JOIN meetings m ON m.id=a.meeting_id LEFT JOIN groups g ON g.id=a.group_id WHERE (? IS NULL OR a.meeting_id=?) AND (? OR COALESCE(a.group_id,m.group_id) IN (SELECT value FROM json_each(?)) OR (? AND a.group_id IS NULL AND m.group_id IS NULL)) AND (? OR a.ai_enabled=1) ORDER BY a.created_at DESC,a.id LIMIT 2000")
  .bind(&scope.meeting_id).bind(&scope.meeting_id).bind(scope.group_ids.is_none()).bind(group_json(scope)).bind(scope.include_ungrouped).bind(!scope.selected_only).fetch_all(pool).await?)
 }
 async fn get(pool: &SqlitePool, id: &str) -> Result<Attachment> {
-    Ok(sqlx::query_as("SELECT a.*,m.title AS meeting_title FROM attachments a LEFT JOIN meetings m ON m.id=a.meeting_id WHERE a.id=?").bind(id).fetch_one(pool).await?)
+    Ok(sqlx::query_as("SELECT a.*,m.title AS meeting_title,COALESCE(m.folder_path,g.folder_path) AS owner_folder FROM attachments a LEFT JOIN meetings m ON m.id=a.meeting_id LEFT JOIN groups g ON g.id=a.group_id WHERE a.id=?").bind(id).fetch_one(pool).await?)
 }
 #[tauri::command]
 pub async fn list_attachments(
@@ -258,11 +391,13 @@ pub async fn add_attachments(
     }
     // Native dropped paths use the same owner validation, managed copy and durable
     // auto-index admission as the picker; no second WebView-owned queue is created.
+    let picker_app = app.clone();
     let paths = if let Some(paths) = paths {
         paths
     } else {
         tokio::task::spawn_blocking(move || {
-            app.dialog()
+            picker_app
+                .dialog()
                 .file()
                 .blocking_pick_files()
                 .unwrap_or_default()
@@ -276,6 +411,35 @@ pub async fn add_attachments(
     if paths.len() > 100 {
         return Err("Choose at most 100 attachments per upload".into());
     }
+    if paths.is_empty() {
+        return list(&pool, &scope).await.map_err(|e| e.to_string());
+    }
+    let preferences =
+        Box::pin(crate::audio::recording_preferences::load_recording_preferences(&app))
+            .await
+            .map_err(|e| e.to_string())?;
+    let owner_folder = ensure_owner_folder(
+        &pool,
+        meeting_id.as_deref(),
+        group_id.as_deref(),
+        &preferences.save_folder,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let container = owner_folder.join("attachments");
+    tokio::fs::create_dir_all(&container)
+        .await
+        .map_err(|e| e.to_string())?;
+    reject_link(&container).map_err(|e| e.to_string())?;
+    if container.canonicalize().map_err(|e| e.to_string())?
+        != owner_folder
+            .canonicalize()
+            .map_err(|e| e.to_string())?
+            .join("attachments")
+    {
+        return Err("Refusing redirected attachment container".into());
+    }
+
     let mut added = Vec::new();
     for path in paths {
         let path = PathBuf::from(path);
@@ -299,16 +463,16 @@ pub async fn add_attachments(
             return Err("Invalid file extension".into());
         }
         let id = uuid::Uuid::new_v4().to_string();
-        let dir = folder(&id).map_err(|e| e.to_string())?;
+        let dir = container.join(&id);
         tokio::fs::create_dir_all(&dir)
             .await
             .map_err(|e| e.to_string())?;
-        let target = dir.join(format!("source.{extension}"));
+        let target = dir.join(&filename);
         if let Err(e) = tokio::fs::copy(&path, &target).await {
             let _ = tokio::fs::remove_dir_all(&dir).await;
             return Err(e.to_string());
         }
-        let inserted=sqlx::query("INSERT INTO attachments(id,meeting_id,group_id,filename,extension,kind,size_bytes) VALUES(?,?,?,?,?,?,?)").bind(&id).bind(&meeting_id).bind(&group_id).bind(filename).bind(&extension).bind(classify(&extension)).bind(meta.len() as i64).execute(&pool).await;
+        let inserted=sqlx::query("INSERT INTO attachments(id,meeting_id,group_id,filename,extension,kind,size_bytes,owner_storage) VALUES(?,?,?,?,?,?,?,1)").bind(&id).bind(&meeting_id).bind(&group_id).bind(filename).bind(&extension).bind(classify(&extension)).bind(meta.len() as i64).execute(&pool).await;
         if let Err(e) = inserted {
             let _ = tokio::fs::remove_file(&target).await;
             let _ = tokio::fs::remove_dir(&dir).await;
@@ -422,29 +586,9 @@ pub async fn attachment_batch(
     }
     let _guard = LOCK.lock().await;
     for id in ids {
-        let a = get(&pool, &id).await.map_err(|e| e.to_string())?;
-        sqlx::query("DELETE FROM attachments WHERE id=?")
-            .bind(&id)
-            .execute(&pool)
+        delete_saved_attachment(&pool, &id)
             .await
             .map_err(|e| e.to_string())?;
-        let dir = folder(&a.id).map_err(|e| e.to_string())?;
-        if dir.exists() {
-            let parent = directory().canonicalize().map_err(|e| e.to_string())?;
-            let actual = dir.canonicalize().map_err(|e| e.to_string())?;
-            if actual.parent() != Some(parent.as_path())
-                || tokio::fs::symlink_metadata(&dir)
-                    .await
-                    .map_err(|e| e.to_string())?
-                    .file_type()
-                    .is_symlink()
-            {
-                return Err("Refusing attachment cleanup outside managed storage".into());
-            }
-            tokio::fs::remove_dir_all(actual)
-                .await
-                .map_err(|e| e.to_string())?;
-        }
     }
     Ok(())
 }
@@ -574,7 +718,7 @@ async fn index_one(pool: &SqlitePool, id: &str) -> Result<()> {
     let mut index_warning = None;
     let cache_guard = tempfile::Builder::new()
         .prefix("cache-")
-        .tempdir_in(folder(id)?)?;
+        .tempdir_in(managed_folder(&a)?)?;
     let cache = cache_guard.path().to_path_buf();
     let generation = cache.file_name().unwrap().to_string_lossy().to_string();
     if a.kind == "document" {
@@ -778,7 +922,7 @@ async fn index_one(pool: &SqlitePool, id: &str) -> Result<()> {
     .bind(id)
     .fetch_all(pool)
     .await?;
-    let root = folder(id)?.canonicalize()?;
+    let root = managed_folder(&a)?.canonicalize()?;
     let mut dirs = tokio::fs::read_dir(&root).await?;
     while let Some(entry) = dirs.next_entry().await? {
         let name = entry.file_name().to_string_lossy().to_string();
@@ -988,7 +1132,10 @@ pub async fn attachment_preview(
             .await
             .map_err(|e| e.to_string())?;
     let preview = preview.ok_or("No image preview")?;
-    let root = folder(&id)
+    let a = get(state.db_manager.pool(), &id)
+        .await
+        .map_err(|e| e.to_string())?;
+    let root = managed_folder(&a)
         .map_err(|e| e.to_string())?
         .canonicalize()
         .map_err(|e| e.to_string())?;
@@ -1143,10 +1290,24 @@ mod tests {
     pub(super) async fn pool() -> SqlitePool {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
         sqlx::raw_sql("PRAGMA foreign_keys=ON;CREATE TABLE groups(id TEXT PRIMARY KEY);CREATE TABLE meetings(id TEXT PRIMARY KEY,title TEXT,group_id TEXT);INSERT INTO groups VALUES('g'),('other');INSERT INTO meetings VALUES('m','Scoped meeting','g'),('private','Private meeting','other');").execute(&pool).await.unwrap();
+        sqlx::query("ALTER TABLE meetings ADD COLUMN folder_path TEXT")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("ALTER TABLE groups ADD COLUMN name TEXT NOT NULL DEFAULT 'Group'")
+            .execute(&pool)
+            .await
+            .unwrap();
         sqlx::raw_sql(include_str!("../migrations/20261213010000_attachments.sql"))
             .execute(&pool)
             .await
             .unwrap();
+        sqlx::raw_sql(include_str!(
+            "../migrations/20261214020000_attachment_owner_storage.sql"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
         sqlx::raw_sql(include_str!(
             "../migrations/20261214010000_pdf_page_images.sql"
         ))
@@ -1271,6 +1432,59 @@ mod tests {
             .unwrap();
         assert!(pdf_page_images_enabled(&pool).await.unwrap());
         assert!(!enabled(&pool).await.unwrap());
+    }
+    #[tokio::test]
+    async fn owner_folders_and_attachment_deletion_keep_other_meeting_files() {
+        let pool = pool().await;
+        let temp = tempfile::tempdir().unwrap();
+        let recording = temp.path().join("existing-meeting");
+        std::fs::create_dir_all(&recording).unwrap();
+        std::fs::write(recording.join("audio.mp4"), b"recording fixture").unwrap();
+        sqlx::query("UPDATE meetings SET folder_path=? WHERE id='m'")
+            .bind(recording.to_string_lossy().as_ref())
+            .execute(&pool)
+            .await
+            .unwrap();
+        let owner = ensure_owner_folder(&pool, Some("m"), None, temp.path())
+            .await
+            .unwrap();
+        assert_eq!(owner, recording);
+        let group = ensure_owner_folder(&pool, None, Some("g"), temp.path())
+            .await
+            .unwrap();
+        assert!(group.starts_with(temp.path().join("Groups")));
+        assert!(group.is_dir());
+        let again = ensure_owner_folder(
+            &pool,
+            None,
+            Some("g"),
+            &temp.path().join("changed-preference"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(again, group);
+        let id = uuid::Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO attachments(id,meeting_id,filename,extension,kind,size_bytes,owner_storage) VALUES(?,'m','Report.pdf','pdf','document',4,1)").bind(&id).execute(&pool).await.unwrap();
+        let a = get(&pool, &id).await.unwrap();
+        let dir = managed_folder(&a).unwrap();
+        assert_eq!(dir, recording.join("attachments").join(&id));
+        std::fs::create_dir_all(dir.join("cache-test")).unwrap();
+        std::fs::write(source(&a).unwrap(), b"test").unwrap();
+        std::fs::write(dir.join("cache-test/page.png"), b"preview").unwrap();
+        let sibling = recording.join("attachments/keep.txt");
+        std::fs::write(&sibling, b"keep").unwrap();
+        sqlx::query("INSERT INTO attachment_chunks(id,attachment_id,location,content) VALUES('chunk',?,'Page 1','fixture')").bind(&id).execute(&pool).await.unwrap();
+        delete_saved_attachment(&pool, &id).await.unwrap();
+        assert!(!dir.exists());
+        assert!(sibling.exists());
+        assert!(recording.join("audio.mp4").exists());
+        let count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM attachment_chunks WHERE attachment_id=?")
+                .bind(&id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(count, 0);
     }
     #[test]
     fn managed_paths_require_uuid_and_reject_traversal() {

@@ -1,0 +1,2 @@
+ALTER TABLE groups ADD COLUMN folder_path TEXT;
+ALTER TABLE attachments ADD COLUMN owner_storage INTEGER NOT NULL DEFAULT 0;

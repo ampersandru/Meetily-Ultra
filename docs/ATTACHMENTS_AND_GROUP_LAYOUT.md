@@ -215,3 +215,40 @@ annotations or searchable text. No external repair executable is downloaded/run.
 Reference: https://qpdf.readthedocs.io/en/stable/cli.html .
 
 Executed qualification: attachment warning UI checks and TypeScript passed; the final CUDA suite passed 516 tests in parallel with 16 opt-in tests ignored. The generated PDF reproduces the original strict-parser xref failure, recovers both pages' text/images without source changes, and rejects rollback past a newer broken xref-stream revision. Actual user PDFs and physical GPU embedding accuracy were not tested.
+
+
+### Owner-folder storage and safe meeting selection
+New uploads/drops save to `<meeting folder>/attachments/<attachment UUID>/<original filename>`.
+Meetings without a folder receive one under the configured recordings location.
+Direct group attachments receive a stable, automatically created folder under
+`<recordings>/Groups`; the group folder path is persisted independently of group
+name/preference changes. Migration 20261214020000 adds group folder_path and an
+attachment owner_storage flag. Legacy app-data attachment copies stay readable and
+deletable; they are not bulk-moved or duplicated during upgrade. Current owner
+folder paths resolve original files, generated previews and indexing caches alike.
+Moving a meeting's folder with its contents and updating its folder_path naturally
+moves the owner-stored attachments too.
+
+Meeting batch checkboxes default empty, retain only deliberate selection on refresh,
+and never write ai_enabled. Meeting/global search and meeting AI remain independent
+of those batch checkboxes. Group selection retains its existing AI inclusion meaning.
+Delete requires confirmation explicitly mentioning saved files. Native deletion
+holds the attachment/index lock, validates the UUID leaf, canonical parent and
+symlink/reparse guards, removes only that attachment's directory, then cascades its
+DB/index records. A file removal failure leaves the row for retry; a subsequent DB
+failure permits a metadata-only retry. The meeting/group folder, recording files,
+other attachments and original import source are retained. New group-folder orphan
+cleanup after deleting an entire group remains outside attachment deletion.
+
+Generated native fixtures cover existing meeting folders, stable group creation,
+managed source/preview paths, cascade deletion and retained sibling/recording files.
+UI tests cover empty meeting selection, unchanged AI inclusion and canceled/confirmed
+deletion. Physical install, OneDrive/junction behavior and legacy file relocation
+remain manual checks; no private attachment data is committed.
+
+Cloud-folder reparse attributes alone are accepted for OneDrive compatibility;
+name-surrogate links and canonical redirection outside the owner's attachments
+container are rejected. Confirmation snapshots the selected IDs, so later selection
+changes cannot change the pending deletion target list.
+
+Executed qualification: both attachment UI tests and TypeScript passed; the final CUDA native suite passed 517 tests in parallel with 16 opt-in tests ignored. File-system checks used temporary generated files, not installed-app recordings. No new installer was built.

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 export type Attachment = {
   id: string;
   meetingId: string | null;
@@ -49,12 +50,12 @@ export function AttachmentsPanel({
     }),
     [meetingId, groupId],
   );
+  const [deleteIds,setDeleteIds]=useState<string[]|null>(null);
   const [items, setItems] = useState<Attachment[]>([]),
     [selected, setSelected] = useState<Set<string>>(new Set()),
     [busy, setBusy] = useState(false),
     [details, setDetails] = useState<Details | null>(null),
     [error, setError] = useState("");
-  const known = useRef(new Set<string>());
   const active = useRef(true);
   const version = useRef(0);
   const video = useRef<HTMLVideoElement>(null);
@@ -64,24 +65,23 @@ export function AttachmentsPanel({
       const rows = await invoke<Attachment[]>("list_attachments", { scope });
       if (!active.current) return;
       setItems(rows);
-      const prior = known.current;
       setSelected(
         (old) =>
           new Set(
             rows
               .filter((a) =>
-                groupId ? a.aiEnabled : prior.has(a.id) ? old.has(a.id) : true,
+                groupId ? a.aiEnabled : old.has(a.id),
               )
               .map((a) => a.id),
           ),
       );
-      known.current = new Set(rows.map((a) => a.id));
     } catch (e) {
       if (active.current) setError(String(e));
     }
   }, [scope, groupId]);
   useEffect(() => {
     active.current = true;
+    setDeleteIds(null);
     void load();
     const refresh=()=>void load();
     window.addEventListener("ultra-attachments-changed",refresh);
@@ -134,15 +134,13 @@ export function AttachmentsPanel({
       }
     }
   };
-  const action = async (kind: "index" | "delete") => {
-    if (
-      kind === "delete" &&
-      !window.confirm(`Delete ${selected.size} selected attachments?`)
-    )
-      return;
+  const action = async (kind: "index" | "delete",confirmedIds?:string[]) => {
+    const ids=confirmedIds??[...selected];
+    if(!ids.length)return;
+    if(kind==="delete"&&!confirmedIds){setDeleteIds(ids);return;}
     setBusy(true);
     try {
-      await invoke("attachment_batch", { ids: [...selected], action: kind });
+      await invoke("attachment_batch", { ids, action: kind });
       if (kind === "delete") setDetails(null);
       await load();
       if (kind === "index")
@@ -155,6 +153,8 @@ export function AttachmentsPanel({
   };
   return (
     <section className="min-w-0 space-y-3 p-4 text-sm">
+      <ConfirmDialog open={deleteIds!==null} onOpenChange={open=>{if(!open)setDeleteIds(null);}} variant="danger" title={`Delete ${deleteIds?.length??0} attachments?`} description="This permanently removes the selected attachments, their saved files and indexed content. This cannot be undone." confirmLabel="Delete attachments" onConfirm={()=>action("delete",deleteIds??[])}/>
+
       <header className="flex flex-wrap items-center gap-2">
         <h2 className="mr-auto flex items-center gap-2 font-medium">
           <Paperclip size={16} />
