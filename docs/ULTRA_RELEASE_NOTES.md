@@ -1,15 +1,11 @@
-Meetily Ultra 0.4.1 adds transcript editing, bookmarks and improved imports/search.
+Meetily Ultra 0.4.2 turns meetings and groups into searchable multimodal notebooks.
 
-- Edit individual transcript segments, find/replace with undo/restore, and bookmark or highlight text during and after meetings. Bookmarks and Search have dedicated meeting panels.
-- Unified multi-file/folder import queue with model selection, speaker detection, AI summary/title/action items, indexing and file-date options. Watch folders share processing options; import and batch progress sit in collapsible sidebar panels.
-- Optional local/remote screenshot embeddings, image search results and source filters. Model/projector management and Local AI status are available in Settings.
-- Saved Meetings filters, calendar date ranges in either direction, six sort orders and Show 25/50/100/All. Defaults: Past Month, Newest First, Show 25.
-- Fixes audio-only MP4 video boxes, import speaker matching, bookmark removal during imports and SQLite writer contention.
+- Search transcripts, notes, summaries, documents, screenshots and sampled video frames. Optional OCR and PDF page-image embeddings add text and visual matches; results link to pages and exact playback times.
+- Attach documents, images and videos to meetings or groups by picking or dropping files. Managed copies live in owner folders, with previews and batch indexing/deletion.
+- Use groups as RAG notebooks: ask about related meetings and reference files with scoped evidence and source citations. Customize dashboard sections and save defaults for new or all groups.
+- Bookmark and highlight transcript passages, annotate them, and search/filter saved moments within meetings, groups and global search.
+- Optional GitHub update checks, release notes/history, background processing controls and enriched import/YouTube post-processing options.
 
-Downloads available: Windows x64 CPU setup, macOS Apple Silicon DMG and Intel DMG. SHA256SUMS.txt covers all three installers.
+Windows CPU and Apple Silicon/Intel macOS installers are built on GitHub. The full Windows CUDA installer targets SM75/80/86/89/120 and is uploaded after local package verification. Assets become available as their builds complete.
 
-**Windows CUDA is pending full SM75/80/86/89/120 verification. The RTX 5080-only local test installer is not included as the general CUDA release.**
-
-macOS 14.2+ is required. Windows local AI requires AVX2. Windows installers are unsigned; macOS apps are ad-hoc signed, not Developer ID notarized. Manual downloads only. Local models process content on-device; configured remote providers receive the content required for their work. AI results require review.
-
-MIT project license. Thanks to the ActuallyFree and original Meetily contributors; third-party models and runtimes retain their notices.
+macOS 14.2+; Windows local AI requires AVX2. Installers retain the existing Ultra identity and data. Local processing stays on-device; configured remote providers receive the content needed for their work. AI output needs review. MIT project license; third-party notices retained.

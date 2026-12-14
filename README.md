@@ -6,6 +6,16 @@
 
 Meetily Ultra records microphone and computer audio, transcribes meetings, labels speakers, and generates AI summaries. It continues the work in [ActuallyFree PR38](https://github.com/TylerBuza/Meetily-ActuallyFree/pull/38), with its own branding, application identity and releases. No subscription or feature paywall.
 
+## A searchable notebook for your meetings
+
+**Multimodal indexing:** search across transcripts, notes, summaries, documents, images and video frames using keyword, semantic or hybrid search. Find a slide about quarterly revenue, a screenshot showing a network diagram, a PDF page containing a chart, or the moment a presenter demonstrated a doorbell. Results show the matching page/image or jump to the video timestamp. Optional OCR adds recognized text from screenshots and video frames; PDF page images can be embedded alongside extracted text.
+
+**Meeting and group attachments:** add or drag in PDFs, Word documents, PowerPoint slides, spreadsheets, text files, images and videos. Attachments live with their meeting or in an automatically created group folder, and can be indexed, previewed and managed together. Meeting drops open the Attachments panel. Supported document text and visual embeddings are available to scoped search, Ask AI and MCP.
+
+**Groups as RAG notebooks:** collect related meetings and reference files into a project workspace. Ask questions using retrieved evidence from that group's indexed material, choose which group attachments inform answers, and follow citations to their sources. Each group includes search, attachments, open action items and a configurable dashboard: reorder, resize, collapse or hide sections, then save a default layout for new or existing groups.
+
+**Bookmarks and highlights:** save transcript moments during or after a call, highlight selected text in multiple colors, add notes and jump back to the source segment. Search and filter them within a meeting or across all meetings in a group; global search includes both types too.
+
 ## What's new over the ActuallyFree base
 
 These additions include the original PR38 work and Ultra’s local Cohere transcription, meeting search, workspace AI, transcript editing and batch import features. The comparison uses ActuallyFree base `9d19667`; later upstream releases may overlap.
@@ -40,14 +50,14 @@ Some features remain under **Labs**. Voice matching and AI name suggestions are 
 
 ## Download and install
 
-Get installers from [Meetily Ultra releases](https://github.com/ampersandru/Meetily-Ultra/releases). The v0.4.1 builds have been queued; installers appear after successful verification, with the general CUDA installer attached separately.
+Get installers from [Meetily Ultra releases](https://github.com/ampersandru/Meetily-Ultra/releases). The v0.4.2 installers appear after successful build verification; the full-architecture CUDA installer is attached separately.
 
 | Platform | File | Requirements |
 | --- | --- | --- |
-| Windows | `Meetily-Ultra_0.4.1_windows-x64-setup.exe` | Windows 10/11 x64; CPU transcription, bundled local AI/audio runtimes and Visual C++ installer. AVX2 is required for the built-in local AI helper. |
-| Windows, NVIDIA CUDA | `Meetily-Ultra_0.4.1_windows-x64-cuda-setup.exe` | NVIDIA RTX 20/30/40/50 series or Ampere SM80 GPU, with a current CUDA 13-compatible driver. |
-| macOS, Apple Silicon | `Meetily-Ultra_0.4.1_macos-arm64.dmg` | macOS 14.2 or newer; Apple Silicon. |
-| macOS, Intel | `Meetily-Ultra_0.4.1_macos-x64.dmg` | macOS 14.2 or newer; Intel processor. |
+| Windows | `Meetily-Ultra_0.4.2_windows-x64-setup.exe` | Windows 10/11 x64; CPU transcription, bundled local AI/audio runtimes and Visual C++ installer. AVX2 is required for the built-in local AI helper. |
+| Windows, NVIDIA CUDA | `Meetily-Ultra_0.4.2_windows-x64-cuda-setup.exe` | NVIDIA RTX 20/30/40/50 series or Ampere SM80 GPU, with a current CUDA 13-compatible driver. |
+| macOS, Apple Silicon | `Meetily-Ultra_0.4.2_macos-arm64.dmg` | macOS 14.2 or newer; Apple Silicon. |
+| macOS, Intel | `Meetily-Ultra_0.4.2_macos-x64.dmg` | macOS 14.2 or newer; Intel processor. |
 
 Windows builds are unsigned. macOS builds are ad-hoc signed, not Apple Developer ID notarized; macOS may require you to approve the app under **System Settings → Privacy & Security → Open Anyway** after attempting to open it. Mount the DMG and drag **Meetily Ultra** into Applications. Grant microphone and system-audio recording permissions when prompted. Each release includes SHA-256 checksums.
 

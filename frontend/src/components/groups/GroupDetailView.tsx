@@ -14,6 +14,7 @@ import {
   ArrowLeft,
   CalendarClock,
   MoreHorizontal,
+  FolderOpen,
   Mic,
   Pencil,
   Plus,
@@ -44,6 +45,7 @@ import { GroupBookmarks } from './GroupBookmarks';
 import { AddMeetingsDialog } from '@/components/groups/AddMeetingsDialog';
 import {
   announceChange,
+  openGroupLocalFolder,
   deleteGroup,
   getGroup,
   getMeetingNotes,
@@ -221,6 +223,7 @@ export function GroupDetailView({ groupId }: { groupId: string }) {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-52">
+                <DropdownMenuItem onSelect={()=>{void openGroupLocalFolder(groupId).catch(error=>toast.error("Could not open group folder",{description:String(error)}));}}><FolderOpen/>Open Group Local Folder</DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setAdding(true)}>
                   <Plus />
                   Add meetings…

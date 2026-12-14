@@ -369,3 +369,5 @@ export function onWorkspaceChange(
   window.addEventListener(CHANGE_EVENT, listener);
   return () => window.removeEventListener(CHANGE_EVENT, listener);
 }
+
+export const openGroupLocalFolder = (groupId: string) => invoke<void>("open_group_local_folder", { groupId });

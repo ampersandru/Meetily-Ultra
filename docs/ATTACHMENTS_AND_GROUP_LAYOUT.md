@@ -252,3 +252,12 @@ container are rejected. Confirmation snapshots the selected IDs, so later select
 changes cannot change the pending deletion target list.
 
 Executed qualification: both attachment UI tests and TypeScript passed; the final CUDA native suite passed 517 tests in parallel with 16 opt-in tests ignored. File-system checks used temporary generated files, not installed-app recordings. No new installer was built.
+
+
+Group row/detail menus expose Open Group Local Folder through a native command
+that resolves or creates the persisted group folder before asking the OS to open it.
+Successful meeting drops select the Attachments panel while preserving playback
+query parameters. If navigation changed during upload, the prior meeting's upload
+does not redirect the new page. The route helper regression covers that race.
+
+Release qualification: 77 isolated frontend test files, TypeScript and 517 CUDA native tests passed (16 opt-in tests ignored). Group folder opening needs physical OS UI verification. v0.4.2 packages are built separately after merging.

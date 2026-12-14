@@ -140,6 +140,17 @@ async fn ensure_owner_folder(
     };
     Ok(PathBuf::from(saved))
 }
+#[tauri::command]
+pub async fn open_group_local_folder(app:AppHandle,state:State<'_,AppState>,group_id:String)->Result<(),String>{
+    let preferences=Box::pin(crate::audio::recording_preferences::load_recording_preferences(&app)).await.map_err(|e|e.to_string())?;
+    let folder=ensure_owner_folder(state.db_manager.pool(),None,Some(&group_id),&preferences.save_folder).await.map_err(|e|e.to_string())?;
+    let program=if cfg!(windows){"explorer.exe"}else if cfg!(target_os="macos"){"open"}else{"xdg-open"};
+    let mut command=tokio::process::Command::new(program);
+    command.arg(folder);
+    #[cfg(windows)]command.creation_flags(0x08000000);
+    command.spawn().map_err(|e|e.to_string())?;
+    Ok(())
+}
 fn reject_link(path: &Path) -> Result<()> {
     let meta = std::fs::symlink_metadata(path)?;
     ensure!(

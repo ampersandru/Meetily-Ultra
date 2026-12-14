@@ -12,7 +12,7 @@ import { Toaster, toast } from 'sonner'
 import { X } from 'lucide-react'
 import "sonner/dist/styles.css"
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { attachmentDropTarget, routeFileDrop } from '@/lib/attachment-drop';
+import { attachmentDropHref, attachmentDropTarget, routeFileDrop } from '@/lib/attachment-drop';
 import { usePathname, useRouter } from 'next/navigation'
 import { launchRecording, requestRecordingStop } from '@/lib/recording-launch'
 import { listen, UnlistenFn } from '@tauri-apps/api/event'
@@ -401,10 +401,13 @@ export default function RootLayout({
     void routeFileDrop(paths,window.location,async(target,files)=>{
       await invoke("add_attachments",{meetingId:target.meetingId,groupId:target.groupId,paths:files});
       window.dispatchEvent(new Event("ultra-attachments-changed"));
+      const href=attachmentDropHref(target,window.location);
+      if(href)router.push(href);
+
       toast.success("Files attached",{description:"Indexing starts automatically for enabled attachment types."});
     },files=>{setImportFilePath(null);setImportFilePaths(files);setShowImportDialog(true);})
       .catch(error=>toast.error("Could not attach files",{description:String(error)}));
-  }, []);
+  }, [router]);
 
   // Listen for drag-drop events
   useEffect(() => {

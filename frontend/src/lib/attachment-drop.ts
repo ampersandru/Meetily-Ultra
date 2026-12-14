@@ -14,3 +14,10 @@ export async function routeFileDrop(paths:string[],location:{pathname:string;sea
   // Failed attachment uploads must never fall through to creating a meeting.
   if(target)await attach(target,paths);else importRecordings(paths);
 }
+
+export function attachmentDropHref(target:AttachmentDropTarget,location:{pathname:string;search:string}):string|null {
+  const current=attachmentDropTarget(location.pathname,location.search);
+  if(target.kind!=="meeting"||current?.meetingId!==target.meetingId)return null;
+  const params=new URLSearchParams(location.search);params.set("section","attachments");
+  return `${location.pathname}?${params}`;
+}

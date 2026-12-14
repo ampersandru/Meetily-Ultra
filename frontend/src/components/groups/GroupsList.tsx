@@ -1,9 +1,10 @@
 'use client';
 
 /** Every group in one list: what it is, how active it is, and when it meets next. */
+import { toast } from 'sonner';
 import { useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { Layers, Mic, MoreHorizontal, Pencil, Plus } from 'lucide-react';
+import { FolderOpen, Layers, Mic, MoreHorizontal, Pencil, Plus } from 'lucide-react';
 import { useWorkspace } from '@/contexts/WorkspaceContext';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { Button } from '@/components/ui/button';
@@ -17,7 +18,7 @@ import {
 import { openGroupEditor } from '@/components/groups/GroupEditor';
 import { upcomingGroupMeetings } from '@/lib/schedule';
 import { formatRelativeFuture, formatRelativePast, parseDate } from '@/lib/dates';
-import { kindLabel, type GroupSummary } from '@/lib/workspace-api';
+import { openGroupLocalFolder, kindLabel, type GroupSummary } from '@/lib/workspace-api';
 import { launchRecording } from '@/lib/recording-launch';
 
 export function GroupsList() {
@@ -136,6 +137,7 @@ function GroupRow({ group, next }: { group: GroupSummary; next: Date | null }) {
             <Mic />
             Record a meeting
           </DropdownMenuItem>
+          <DropdownMenuItem onSelect={()=>{void openGroupLocalFolder(group.id).catch(error=>toast.error("Could not open group folder",{description:String(error)}));}}><FolderOpen/>Open Group Local Folder</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => openGroupEditor({ groupId: group.id })}>
             <Pencil />
             Edit group

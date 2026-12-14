@@ -1,5 +1,5 @@
 import {expect,test} from "bun:test";
-import {attachmentDropTarget,routeFileDrop} from "../src/lib/attachment-drop";
+import {attachmentDropHref,attachmentDropTarget,routeFileDrop} from "../src/lib/attachment-drop";
 test("meeting and group drops resolve the current owner including exported routes",()=>{
  expect(attachmentDropTarget("/meeting-details","?id=m%201")).toEqual({meetingId:"m 1",groupId:null,kind:"meeting"});
  expect(attachmentDropTarget("/groups.html","?id=g")).toEqual({meetingId:null,groupId:"g",kind:"group"});
@@ -21,4 +21,11 @@ test("attachment errors do not fall through to new meeting import",async()=>{
  let imported=false;
  await expect(routeFileDrop(["C:/folder"],{pathname:"/groups",search:"?id=g"},async()=>{throw new Error("regular files only");},()=>{imported=true;})).rejects.toThrow("regular files only");
  expect(imported).toBe(false);
+});
+
+test("successful meeting drops open Attachments without losing playback or changing a newer destination",()=>{
+ const target=attachmentDropTarget("/meeting-details","?id=m")!;
+ expect(attachmentDropHref(target,{pathname:"/meeting-details",search:"?id=m&ts=42&play=1"})).toBe("/meeting-details?id=m&ts=42&play=1&section=attachments");
+ expect(attachmentDropHref(target,{pathname:"/meeting-details",search:"?id=other"})).toBeNull();
+ expect(attachmentDropHref(attachmentDropTarget("/groups","?id=g")!,{pathname:"/groups",search:"?id=g"})).toBeNull();
 });
