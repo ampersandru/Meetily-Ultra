@@ -108,3 +108,24 @@ Still open defaults to a 420px maximum scrollable content height; explicit user
 resizes override that cap. Tests clear WebView storage before remounting to verify
 native-store restoration, group isolation, focus after hydration and the cap.
 Installed-app restart behavior still requires manual qualification.
+
+
+### Group annotations and default layouts
+`get_group_annotations` joins current group membership, annotations and canonical
+transcript segments without loading full transcript documents or using the search
+index. GroupBookmarks displays notes/quotes, meeting titles, speakers and timestamp
+links; both annotation kinds are selected initially. Local search matches every
+query term across these fields. Annotation/transcript changes and group membership
+changes reload the panel, with stale responses discarded. The list is scrollable.
+SQL qualification covers group isolation, orphan exclusion and moved meetings;
+frontend checks cover both filters, search, source links and annotation refresh.
+
+In Edit layout, Set as default layout offers New groups only or All current and
+new groups. The native settings store serializes default changes with per-group
+writes. New-only snapshots all existing groups (including never-opened groups and
+legacy WebView preferences) before replacing the inherited default; apply-all writes
+the chosen layout to every current group. New widgets are still appended when
+loading old templates. Independent later group edits override the saved default.
+Tests cover both scopes and preservation of existing customized/legacy layouts.
+
+Qualification for this addition: seven targeted frontend checks and TypeScript passed; native CUDA tests passed 510 checks with 16 opt-in tests ignored. No installed-app UI check or new installer build was performed.

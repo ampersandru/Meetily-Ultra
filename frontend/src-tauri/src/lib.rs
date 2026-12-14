@@ -856,6 +856,7 @@ pub fn run() {
             transcript_editor::get_transcript_document,
             transcript_editor::edit_transcript,
             transcript_editor::get_transcript_annotations,
+            transcript_editor::get_group_annotations,
             transcript_editor::add_inline_annotation,
             transcript_editor::remove_inline_bookmark,
             transcript_editor::save_live_annotations,

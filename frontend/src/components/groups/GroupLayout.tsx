@@ -7,7 +7,9 @@ import {
   X,
   MoveDiagonal,
 } from "lucide-react";
-import { readGroupLayout, writeGroupLayout } from "@/lib/group-layout-storage";
+import { readGroupLayout, writeGroupLayout, saveDefaultGroupLayout } from "@/lib/group-layout-storage";
+
+import { listGroups } from "@/lib/workspace-api";
 
 type Widget = { id: string; title: string; content: ReactNode };
 const defaultColumns = (id: string) =>
@@ -43,6 +45,18 @@ export function GroupLayout({
     [edit, setEdit] = useState(false),
     [wide, setWide] = useState(false);
   const [saveError,setSaveError]=useState("");
+  const [defaultOptions,setDefaultOptions]=useState(false),[savingDefault,setSavingDefault]=useState(false),[defaultMessage,setDefaultMessage]=useState("");
+  const saveDefault=async(applyToExisting:boolean)=>{
+    setSavingDefault(true);setDefaultMessage("");
+    try {
+      const groups=await listGroups();
+      await saveDefaultGroupLayout(layout,groups.map(group=>group.id),applyToExisting);
+      setSaveError("");
+      setDefaultOptions(false);
+      setDefaultMessage(applyToExisting?"Default layout saved and applied to all groups.":"Default layout saved for new groups. Existing groups are unchanged.");
+    } catch {setSaveError("Could not save the default layout. Please try again.");}
+    finally {setSavingDefault(false);}
+  };
   const grid = useRef<HTMLDivElement>(null);
   const [dragging,setDragging]=useState<string|null>(null);
   const moving=useRef<{id:string;x:number;y:number;lastTarget?:string}|null>(null);
@@ -147,6 +161,7 @@ export function GroupLayout({
       <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
         {edit && (
           <>
+            <button disabled={savingDefault} onClick={()=>setDefaultOptions(!defaultOptions)}>Set as default layout</button>
             <button
               onClick={() =>
                 setLayout(
@@ -174,11 +189,18 @@ export function GroupLayout({
         <button
           className="ml-auto shrink-0 rounded border border-af-border px-2 py-1"
           disabled={ready!==key}
-          onClick={async () => {if(!edit){setEdit(true);return;}try{await writeGroupLayout(key,layout);setSaveError("");setEdit(false);}catch{setSaveError("Could not save the layout. Please try again.");}}}
+          onClick={async () => {if(!edit){setEdit(true);return;}try{await writeGroupLayout(key,layout);setSaveError("");setDefaultOptions(false);setEdit(false);}catch{setSaveError("Could not save the layout. Please try again.");}}}
         >
           {edit ? "Done editing layout" : "Edit layout"}
         </button>
       </div>
+      {defaultOptions&&<div role="group" aria-label="Apply default group layout" className="flex flex-wrap items-center gap-3 rounded border border-af-border p-3 text-xs">
+        <span>Use this layout for:</span>
+        <button disabled={savingDefault} onClick={()=>void saveDefault(false)} className="rounded border border-af-border px-2 py-1">New groups only</button>
+        <button disabled={savingDefault} onClick={()=>void saveDefault(true)} className="rounded border border-af-border px-2 py-1">All current and new groups</button>
+        <button disabled={savingDefault} onClick={()=>setDefaultOptions(false)}>Cancel</button>
+      </div>}
+      {defaultMessage&&<p role="status" className="text-xs text-af-text-3">{defaultMessage}</p>}
       {saveError&&<p role="alert" className="text-xs text-red-600">{saveError}</p>}
       <div
         ref={grid}

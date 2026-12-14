@@ -40,6 +40,7 @@ import { openGroupEditor } from '@/components/groups/GroupEditor';
 import { AttachmentsPanel } from '@/components/AttachmentsPanel';
 import { GroupSearch } from './GroupSearch';
 import { GroupLayout } from './GroupLayout';
+import { GroupBookmarks } from './GroupBookmarks';
 import { AddMeetingsDialog } from '@/components/groups/AddMeetingsDialog';
 import {
   announceChange,
@@ -271,6 +272,7 @@ export function GroupDetailView({ groupId }: { groupId: string }) {
             )}
           </div>) : <Skeleton className="h-16"/>},
           {id:'search',title:'Search',content:<GroupSearch groupId={groupId}/>},
+          {id:'bookmarks',title:'Bookmarks and Highlights',content:<GroupBookmarks groupId={groupId}/>},
           {id:'open',title:'Still open',content:(<Panel
               title="Still open"
               action={openItems && openItems.length > 0 ? <span className="text-xs tabular-nums text-af-text-4">{openItems.length}</span> : undefined}

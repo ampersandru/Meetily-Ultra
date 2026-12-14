@@ -619,6 +619,32 @@ pub(crate) async fn mutate(
     Ok(())
 }
 
+#[derive(Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupAnnotation {
+    id: String,
+    transcript_id: String,
+    meeting_id: String,
+    meeting_title: String,
+    kind: String,
+    quote: String,
+    label: String,
+    color: String,
+    transcript: String,
+    speaker: Option<String>,
+    audio_start_time: Option<f64>,
+}
+async fn group_annotations(pool: &SqlitePool, group_id: &str) -> Result<Vec<GroupAnnotation>, sqlx::Error> {
+    // Current membership and canonical segment joins exclude moved/deleted meetings
+    // and orphaned annotations without depending on the search index.
+    sqlx::query_as("SELECT a.id,a.transcript_id,a.meeting_id,m.title AS meeting_title,a.kind,a.quote,a.label,a.color,t.transcript,t.speaker,t.audio_start_time FROM transcript_annotations a JOIN meetings m ON m.id=a.meeting_id JOIN transcripts t ON t.id=a.transcript_id AND t.meeting_id=a.meeting_id WHERE m.group_id=? AND a.kind IN ('bookmark','highlight') ORDER BY m.created_at DESC,t.audio_start_time,a.rowid")
+        .bind(group_id).fetch_all(pool).await
+}
+#[tauri::command]
+pub async fn get_group_annotations(state: State<'_, AppState>, group_id: String) -> Result<Vec<GroupAnnotation>, String> {
+    group_annotations(state.db_manager.pool(), &group_id).await.map_err(|e|e.to_string())
+}
+
 #[tauri::command]
 pub async fn get_transcript_annotations(
     state: State<'_, AppState>,
@@ -1072,5 +1098,22 @@ pub async fn remove_inline_bookmark(state:State<'_,AppState>,meeting_id:String,t
         let other=pool.clone();let writer=tokio::spawn(async move {let mut tx=begin_write(&other).await.unwrap();let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM busy_test").fetch_one(&mut *tx).await.unwrap();tx.commit().await.unwrap();count});
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;import.commit().await.unwrap();
         assert_eq!(tokio::time::timeout(std::time::Duration::from_secs(3),writer).await.unwrap().unwrap(),1);
+    }
+}
+
+#[cfg(test)]
+mod group_annotation_tests {
+    use super::*;
+    #[tokio::test]
+    async fn annotations_follow_current_group_membership_and_canonical_segments() {
+        let pool=SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::raw_sql("CREATE TABLE meetings(id TEXT,title TEXT,group_id TEXT,created_at TEXT);CREATE TABLE transcripts(id TEXT,meeting_id TEXT,transcript TEXT,speaker TEXT,audio_start_time REAL);CREATE TABLE transcript_annotations(id TEXT,transcript_id TEXT,meeting_id TEXT,kind TEXT,quote TEXT,label TEXT,color TEXT);INSERT INTO meetings VALUES('m','Meeting','g','2026'),('other','Private','elsewhere','2026');INSERT INTO transcripts VALUES('t','m','Canonical words','Host',42.5),('private','other','Other words',NULL,1);INSERT INTO transcript_annotations VALUES('b','t','m','bookmark','','Follow up','yellow'),('h','t','m','highlight','words','','green'),('x','private','other','bookmark','','','yellow'),('orphan','missing','m','bookmark','','','yellow');").execute(&pool).await.unwrap();
+        let marks=group_annotations(&pool,"g").await.unwrap();
+        assert_eq!(marks.len(),2);
+        assert_eq!(marks[0].audio_start_time,Some(42.5));
+        assert_eq!(marks[0].transcript,"Canonical words");
+        assert!(marks.iter().all(|m|m.meeting_id=="m"));
+        sqlx::query("UPDATE meetings SET group_id='elsewhere' WHERE id='m'").execute(&pool).await.unwrap();
+        assert!(group_annotations(&pool,"g").await.unwrap().is_empty());
     }
 }

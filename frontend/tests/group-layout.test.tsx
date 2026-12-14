@@ -113,3 +113,20 @@ test("Still open is capped by default and Done is the last toolbar control",asyn
  expect(disk.get("meetily:group-layout:cap")).toBeDefined();
  await act(async()=>root.unmount());
 });
+
+
+test("default layouts can preserve existing groups or replace all of them",async()=>{
+ const {readGroupLayout,writeGroupLayout,saveDefaultGroupLayout}=await import("../src/lib/group-layout-storage");
+ const old=[{id:"a",columns:6}], custom=[{id:"b",columns:4}], next=[{id:"b",columns:12,collapsed:true}];
+ await saveDefaultGroupLayout(old,[],false);
+ await writeGroupLayout("meetily:group-layout:custom",custom);
+ storage.set("meetily:group-layout:legacy",JSON.stringify(custom));
+ await saveDefaultGroupLayout(next,["untouched","custom","legacy"],false);
+ expect(await readGroupLayout("meetily:group-layout:untouched")).toEqual(old);
+ expect(await readGroupLayout("meetily:group-layout:custom")).toEqual(custom);
+ expect(await readGroupLayout("meetily:group-layout:legacy")).toEqual(custom);
+ expect(await readGroupLayout("meetily:group-layout:new")).toEqual(next);
+ await saveDefaultGroupLayout(old,["untouched","custom","legacy"],true);
+ expect(await readGroupLayout("meetily:group-layout:custom")).toEqual(old);
+ expect(await readGroupLayout("meetily:group-layout:future")).toEqual(old);
+});
