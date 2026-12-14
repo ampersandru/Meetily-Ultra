@@ -361,6 +361,20 @@ async fn write_http(
 #[cfg(test)]
 mod tests {
     use super::*;
+    async fn read_response<R:tokio::io::AsyncRead+Unpin>(reader:&mut R)->std::io::Result<Vec<u8>> {
+        // HTTP Content-Length defines completion. Waiting for TCP EOF instead can
+        // report a Windows close/reset after a complete, valid response was read.
+        let mut response=Vec::new();
+        while !response.ends_with(b"\r\n\r\n") {
+            if response.len()>=64*1024 {return Err(std::io::Error::other("Test response headers too large"));}
+            let mut byte=[0];reader.read_exact(&mut byte).await?;response.push(byte[0]);
+        }
+        let headers=String::from_utf8_lossy(&response);
+        let size=headers.lines().filter_map(|line|line.split_once(':')).find(|(key,_)|key.eq_ignore_ascii_case("content-length")).and_then(|(_,value)|value.trim().parse::<usize>().ok()).filter(|size|*size<=2*1024*1024).ok_or_else(||std::io::Error::other("Missing or invalid Content-Length"))?;
+        let start=response.len();response.resize(start+size,0);
+        reader.read_exact(&mut response[start..]).await?;
+        Ok(response)
+    }
     async fn request(token:&str)->String {
         let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address=listener.local_addr().unwrap();
@@ -379,20 +393,38 @@ mod tests {
         for chunk in body.as_bytes().chunks(5) {
             client.write_all(chunk).await.unwrap();tokio::task::yield_now().await;
         }
-        let mut response=Vec::new();
-        tokio::time::timeout(std::time::Duration::from_secs(5),client.read_to_end(&mut response)).await.unwrap().unwrap();
+        let response=tokio::time::timeout(std::time::Duration::from_secs(5),read_response(&mut client)).await.unwrap().unwrap();
         task.await.unwrap();String::from_utf8(response).unwrap()
     }
     #[tokio::test]
     async fn fragmented_authenticated_ping_preserves_header_method_and_body(){
-        let response=request("unit-test-token").await;
-        assert!(response.starts_with("HTTP/1.1 200"));
-        let value:Value=serde_json::from_str(response.split("\r\n\r\n").nth(1).unwrap()).unwrap();
-        assert_eq!(value["id"],7);assert_eq!(value["result"],json!({}));
+        for _ in 0..16 {
+            let response=request("unit-test-token").await;
+            assert!(response.starts_with("HTTP/1.1 200"));
+            let value:Value=serde_json::from_str(response.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+            assert_eq!(value["id"],7);assert_eq!(value["result"],json!({}));
+        }
     }
     #[tokio::test]
     async fn authentication_is_still_required_after_fragmented_body_reads(){
         let response=request("wrong-token").await;
         assert!(response.starts_with("HTTP/1.1 401"));assert!(response.contains("unauthorized"));
     }
+    #[tokio::test]
+    async fn response_reader_completes_without_waiting_for_connection_close(){
+        let (mut writer,mut reader)=tokio::io::duplex(1024);
+        writer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}").await.unwrap();
+        let response=tokio::time::timeout(std::time::Duration::from_secs(1),read_response(&mut reader)).await.unwrap().unwrap();
+        assert!(response.ends_with(b"{}"));
+        // writer remains open throughout the assertion: EOF is not completion.
+        drop(writer);
+    }
+    #[tokio::test]
+    async fn response_reader_rejects_truncated_body(){
+        let (mut writer,mut reader)=tokio::io::duplex(1024);
+        writer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n{}").await.unwrap();
+        writer.shutdown().await.unwrap();
+        assert_eq!(read_response(&mut reader).await.unwrap_err().kind(),std::io::ErrorKind::UnexpectedEof);
+    }
+
 }
