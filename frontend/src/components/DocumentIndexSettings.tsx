@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Switch } from "@/components/ui/switch";
 import { FileText } from "lucide-react";
 export function DocumentIndexSettings() {
+  const [pdfImages,setPdfImages]=useState(false);
   const [enabled, setEnabled] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -16,6 +17,7 @@ export function DocumentIndexSettings() {
       .catch((e) => {
         if (active) setError(String(e));
       });
+    void invoke<boolean>("get_pdf_page_image_settings").then(v=>{if(active)setPdfImages(v);}).catch(e=>{if(active)setError(String(e));});
     return () => {
       active = false;
     };
@@ -52,9 +54,19 @@ export function DocumentIndexSettings() {
         index automatically. Images and videos use the Image and Video Indexing
         options above.
       </p>
+      <div className="flex items-start justify-between gap-4">
+        <div><label htmlFor="embed-pdf-page-images" className="text-sm font-medium">Embed PDF page images</label>
+          <p className="text-xs text-af-text-3">Adds visual matching alongside extracted PDF text.</p>
+          <p className="mt-1 text-xs text-af-text-3">Embeds every PDF page as an image. Missing local vision models download automatically; remote servers must support image embeddings. Reindex existing PDFs to apply.</p>
+        </div>
+        <Switch id="embed-pdf-page-images" aria-label="Embed PDF page images" checked={pdfImages} disabled={busy||!enabled} onCheckedChange={async value=>{
+          setBusy(true);setError("");
+          try{await invoke("save_pdf_page_image_settings",{enabled:value});setPdfImages(value);}catch(e){setError(String(e));}finally{setBusy(false);}
+        }}/>
+      </div>
       <p className="text-xs text-af-text-3">
         Legacy DOC/XLS/PPT and unsupported formats are searchable by filename
-        only. Scanned PDFs need searchable text. Remote indexing sends extracted
+        only. Scanned PDFs can use page-image matching when enabled. Remote indexing sends extracted
         content to your configured embedding server.
       </p>
       {busy && (

@@ -21,7 +21,7 @@ PPTX retains numeric slide order; XLSX retains worksheet labels, cell addresses,
 shared strings and cached values, without executing formulas/macros or following
 external relationships. Text passages overlap (1,800 characters / 180 overlap).
 Legacy DOC/XLS/PPT and other unsupported formats are filename-only. Scanned PDFs
-without embedded text report a failure; PDF page rendering/OCR is not implemented.
+without embedded text require the optional page-image setting for visual matching; PDF page OCR is not implemented.
 
 Parsing uses the same executable's `--meetily-extract-document` mode before any
 Tauri, database, model or app-session initialization. The parent owns/kills the
@@ -129,3 +129,39 @@ loading old templates. Independent later group edits override the saved default.
 Tests cover both scopes and preservation of existing customized/legacy layouts.
 
 Qualification for this addition: seven targeted frontend checks and TypeScript passed; native CUDA tests passed 510 checks with 16 opt-in tests ignored. No installed-app UI check or new installer build was performed.
+
+
+### Optional PDF page images
+Document Indexing includes default-off **Embed PDF page images**. Migration
+20261214010000 persists it independently of general image/video indexing. Native
+activation requires semantic search and a selected embedding model, then prepares
+the local backbone/projector or verifies remote image support before saving opt-in.
+Remote PDF pages are sent to the explicitly configured image-capable server.
+Uninstalling a required local embedding asset disables this option as well.
+
+PDF attachments retain extracted text passages and additionally rasterize every
+page through bundled `hayro` 0.10.0 (pure Rust CPU renderer, no PDF runtime download).
+`document_parser::child_main` handles `--meetily-render-pdf` before app/DB setup;
+the parent owns/kills it after 180 seconds. Each page is white-background PNG with
+a 1,024px longest edge and has its own image vector, page label and managed preview.
+Rendering caps input at 64 MB, pages at 5,000 and generated PNGs at 512 MB; child
+isolation/timeouts do not provide a strict memory sandbox. PDF syntax/resources may
+still exceed child memory. Rendering uses a fresh resource cache per page. Text and
+image chunks commit together, preserving the previous index on any failure; owned
+temporary previews are discarded on failure. Cooperative pause/cancel checkpoints
+are before rendering and between page embeddings. Activity reports each page.
+
+Existing PDFs need manual reindexing to gain page images; disabling the setting
+affects subsequent indexing, with existing evidence retained until reindex/delete.
+Attachment retrieval already serves these page-specific vectors and previews to
+meeting/group/global search and scoped AI/MCP citations. Visual-only evidence is
+explicitly labeled; it does not pretend to be extracted text or OCR. Scanned pages
+can be matched visually but do not gain searchable text through this setting.
+Generated two-page fixtures verify every page renders, bounded nonblank pixels,
+and retained page-specific text; malformed-PDF and default-off persistence tests
+cover failure/settings behavior. UI tests cover activation and failure rollback.
+Real embedding/GPU quality, installed-app flow and macOS rendering remain unqualified.
+The pinned renderer requires Rust 1.92+; release workflows already use 1.97.1.
+Reference: https://docs.rs/hayro/0.10.0/hayro/ .
+
+Executed qualification: Document Indexing UI checks and TypeScript passed. Native CUDA suite passed 513 checks serially (16 opt-in tests ignored), including the real generated two-page render/text fixture. The initial parallel run passed 511 checks but two existing MCP socket tests reported Windows connection resets; both passed in the serial rerun. No installer build or physical GPU inference test was run for this addition.

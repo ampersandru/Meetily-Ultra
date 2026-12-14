@@ -284,7 +284,22 @@ pub fn extract(path: &Path) -> Result<Vec<Part>> {
 /// Invoked before Tauri/DB initialization. A parser crash cannot terminate the app.
 pub fn child_main() -> bool {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() != Some(std::ffi::OsStr::new("--meetily-extract-document")) {
+    let mode = args.next();
+    if mode.as_deref() == Some(std::ffi::OsStr::new("--meetily-render-pdf")) {
+        let result = (|| -> Result<usize> {
+            let source = args.next().context("Missing PDF")?;
+            let output = args.next().context("Missing output directory")?;
+            crate::pdf_pages::render(Path::new(&source), Path::new(&output))
+        })();
+        let output = match result {
+            Ok(pages) => serde_json::json!({"pages":pages}),
+            Err(e) => serde_json::json!({"error":e.to_string()}),
+        };
+        use std::io::Write;
+        let _ = std::io::stdout().write_all(output.to_string().as_bytes());
+        return true;
+    }
+    if mode.as_deref() != Some(std::ffi::OsStr::new("--meetily-extract-document")) {
         return false;
     }
     let result = args

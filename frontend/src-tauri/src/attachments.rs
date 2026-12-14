@@ -112,6 +112,64 @@ pub async fn get_document_index_settings(state: State<'_, AppState>) -> Result<b
         .await
         .map_err(|e| e.to_string())
 }
+pub async fn pdf_page_images_enabled(pool: &SqlitePool) -> Result<bool> {
+    Ok(
+        sqlx::query_scalar("SELECT pdf_page_images FROM attachment_settings WHERE id=1")
+            .fetch_one(pool)
+            .await?,
+    )
+}
+#[tauri::command]
+pub async fn get_pdf_page_image_settings(state: State<'_, AppState>) -> Result<bool, String> {
+    pdf_page_images_enabled(state.db_manager.pool())
+        .await
+        .map_err(|e| e.to_string())
+}
+#[tauri::command]
+pub async fn save_pdf_page_image_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    Box::pin(crate::activity::track(
+        "Preparing PDF page image indexing",
+        async {
+            if enabled {
+                let settings = crate::embeddings::config::load_settings(state.db_manager.pool())
+                    .await
+                    .map_err(|e| e.to_string())?;
+                if !settings.semantic_search_enabled || settings.active_model_id().is_none() {
+                    return Err("Enable semantic search and select an embedding model first".into());
+                }
+                // Native ownership prepares/downloads the projector before persisting
+                // opt-in, including when the invoking settings WebView disappears.
+                crate::embeddings::images::prepare_image_backend(app, state.clone(), false).await?;
+            }
+            // Serialize final activation with projector uninstall/download ownership.
+            let _models = crate::embeddings::images::DOWNLOAD.lock().await;
+            if enabled {
+                let latest = crate::embeddings::config::load_settings(state.db_manager.pool())
+                    .await
+                    .map_err(|e| e.to_string())?;
+                if latest.provider == "local"
+                    && (!latest.resolved_local_model_path().is_file()
+                        || !crate::embeddings::images::get_image_embedding_status().await)
+                {
+                    return Err(
+                        "Vision models changed while preparing PDF indexing; try again".into(),
+                    );
+                }
+            }
+            sqlx::query("UPDATE attachment_settings SET pdf_page_images=? WHERE id=1")
+                .bind(enabled)
+                .execute(state.db_manager.pool())
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        },
+    ))
+    .await
+}
 async fn enabled(pool: &SqlitePool) -> Result<bool> {
     Ok(
         sqlx::query_scalar("SELECT enabled FROM attachment_settings WHERE id=1")
@@ -421,21 +479,29 @@ pub async fn open_attachment(state: State<'_, AppState>, id: String) -> Result<(
     command.arg(path).spawn().map_err(|e| e.to_string())?;
     Ok(())
 }
-async fn extract_child(path: &Path) -> Result<Vec<Part>> {
+async fn document_child(path: &Path, render_to: Option<&Path>) -> Result<serde_json::Value> {
     use tokio::io::AsyncReadExt;
     let mut command = tokio::process::Command::new(std::env::current_exe()?);
     command
-        .arg("--meetily-extract-document")
+        .arg(if render_to.is_some() {
+            "--meetily-render-pdf"
+        } else {
+            "--meetily-extract-document"
+        })
         .arg(path)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
+    if let Some(output) = render_to {
+        command.arg(output);
+    }
     #[cfg(windows)]
     command.creation_flags(0x08000000);
     let mut child = command.spawn()?;
     let mut stdout = child.stdout.take().context("Missing parser output")?;
     let mut data = Vec::new();
-    let parsed = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+    let seconds = if render_to.is_some() { 180 } else { 60 };
+    let parsed = tokio::time::timeout(std::time::Duration::from_secs(seconds), async {
         (&mut stdout)
             .take(32 * 1024 * 1024 + 1)
             .read_to_end(&mut data)
@@ -453,14 +519,19 @@ async fn extract_child(path: &Path) -> Result<Vec<Part>> {
         Err(_) => {
             let _ = child.kill().await;
             let _ = child.wait().await;
-            return Err(anyhow!("Document parsing exceeded 60 seconds"));
+            return Err(anyhow!("Document processing exceeded {seconds} seconds"));
         }
     }
     let json: serde_json::Value = serde_json::from_slice(&data)?;
     if let Some(error) = json.get("error").and_then(|v| v.as_str()) {
         return Err(anyhow!(error.to_owned()));
     }
-    Ok(serde_json::from_value(json["parts"].clone())?)
+    Ok(json)
+}
+async fn extract_child(path: &Path) -> Result<Vec<Part>> {
+    Ok(serde_json::from_value(
+        document_child(path, None).await?["parts"].clone(),
+    )?)
 }
 struct Chunk {
     location: String,
@@ -492,8 +563,9 @@ async fn index_one(pool: &SqlitePool, id: &str) -> Result<()> {
                 part.text = a.filename.clone();
             }
         }
+        let page_images = a.extension == "pdf" && pdf_page_images_enabled(pool).await?;
         ensure!(
-            !parts.is_empty(),
+            page_images || !parts.is_empty(),
             "No embedded text found (scanned PDFs require conversion/OCR before upload)"
         );
         for batch in parts.chunks(16) {
@@ -519,6 +591,35 @@ async fn index_one(pool: &SqlitePool, id: &str) -> Result<()> {
                     vector: vectors.as_ref().map(|v| v[i].clone()),
                     preview: None,
                 });
+            }
+        }
+        if page_images {
+            ensure!(
+                settings.semantic_search_enabled && model.is_some(),
+                "Enable semantic search and select an embedding model for PDF page images"
+            );
+            let progress = crate::activity::start(format!("PDF page images: {}", a.filename));
+            progress.stage("Rendering PDF pages");
+            crate::activity::checkpoint().await?;
+            let output = document_child(&path, Some(&cache)).await?;
+            let pages = output["pages"]
+                .as_u64()
+                .context("Invalid PDF renderer response")?;
+            ensure!(pages > 0 && pages <= 5000, "Invalid PDF page count");
+            for page in 1..=pages {
+                crate::activity::checkpoint().await?;
+                progress.stage(format!("Embedding PDF page {page} of {pages}"));
+                let filename = format!("pdf-page-{page}.png");
+                let preview = cache.join(&filename);
+                let vector = crate::media_index::embed_image(&settings, &preview).await?;
+                chunks.push(Chunk {
+                    location: format!("Page {page} image"),
+                    text: format!("{} — Page {page}: visual similarity evidence", a.filename),
+                    time: None,
+                    vector: Some(vector),
+                    preview: Some(format!("{generation}/{filename}")),
+                });
+                progress.progress(page as f64 * 100.0 / pages as f64);
             }
         }
     } else {
@@ -878,8 +979,13 @@ pub async fn attachment_preview(
     if bytes.len() > 8 * 1024 * 1024 {
         return Err("Preview too large".into());
     }
+    let mime = if bytes.starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]) {
+        "image/png"
+    } else {
+        "image/jpeg"
+    };
     Ok(format!(
-        "data:image/jpeg;base64,{}",
+        "data:{mime};base64,{}",
         base64::engine::general_purpose::STANDARD.encode(bytes)
     ))
 }
@@ -1018,6 +1124,12 @@ mod tests {
             .await
             .unwrap();
         sqlx::raw_sql(include_str!(
+            "../migrations/20261214010000_pdf_page_images.sql"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::raw_sql(include_str!(
             "../migrations/20261209000000_add_embeddings_and_mcp.sql"
         ))
         .execute(&pool)
@@ -1109,6 +1221,17 @@ mod tests {
         .unwrap()
         .is_empty());
     }
+    #[tokio::test]
+    async fn pdf_visual_opt_in_defaults_off_and_persists_independently() {
+        let pool = pool().await;
+        assert!(!pdf_page_images_enabled(&pool).await.unwrap());
+        sqlx::query("UPDATE attachment_settings SET pdf_page_images=1 WHERE id=1")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(pdf_page_images_enabled(&pool).await.unwrap());
+        assert!(!enabled(&pool).await.unwrap());
+    }
     #[test]
     fn managed_paths_require_uuid_and_reject_traversal() {
         assert!(folder("../private").is_err());
@@ -1141,6 +1264,7 @@ mod stack_budget_tests {
             ("group", group(search_group_content)),
             ("ask", ask(ask_group_attachments)),
             ("settings", settings(save_document_index_settings)),
+            ("pdf settings", settings(save_pdf_page_image_settings)),
         ] {
             assert!(size < 64 * 1024, "{name} future is {size} bytes");
         }

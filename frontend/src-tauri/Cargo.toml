@@ -72,6 +72,7 @@ sha2 = "0.10"
 
 [dependencies]
 pdf-extract = "=0.12.1"
+hayro = "=0.10.0"
 quick-xml = "=0.39.4"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif", "tiff"] }
 semver = "1.0"

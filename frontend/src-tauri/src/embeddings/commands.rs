@@ -50,7 +50,7 @@ pub async fn save_embedding_settings(
     state: State<'_, AppState>,
     settings: EmbeddingSettings,
 ) -> Result<(), String> {
-    if settings.image_embeddings_enabled || crate::media_index::load(state.db_manager.pool()).await.map_err(|e|e.to_string())?.video_enabled {
+    if settings.image_embeddings_enabled || crate::attachments::pdf_page_images_enabled(state.db_manager.pool()).await.map_err(|e|e.to_string())? || crate::media_index::load(state.db_manager.pool()).await.map_err(|e|e.to_string())?.video_enabled {
         if settings.provider=="remote" {
             let probe=probe_remote_server(&settings.remote_base_url,&settings.remote_api_key,&settings.remote_model).await.map_err(|e|e.to_string())?;
             if !probe.image_embeddings_enabled {return Err("Remote server failed the image embedding capability test".into());}
@@ -284,6 +284,7 @@ pub async fn uninstall_embedding_asset(app:AppHandle,state:State<'_,AppState>,as
     if settings.provider=="local" && (asset=="projector" || settings.resolved_local_model_path()==path) {
       let mut visual=crate::media_index::load(state.db_manager.pool()).await.map_err(|e|e.to_string())?;visual.video_enabled=false;
       sqlx::query("INSERT INTO visual_index_settings(id,config) VALUES('default',?) ON CONFLICT(id) DO UPDATE SET config=excluded.config").bind(serde_json::to_string(&visual).unwrap()).execute(state.db_manager.pool()).await.map_err(|e|e.to_string())?;
+      sqlx::query("UPDATE attachment_settings SET pdf_page_images=0 WHERE id=1").execute(state.db_manager.pool()).await.map_err(|e|e.to_string())?;
       let _=app.emit("visual-index-settings-changed",());
     }
     // Fixed app-managed paths only; overrides and meeting content are retained.
