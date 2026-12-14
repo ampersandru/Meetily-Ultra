@@ -50,7 +50,7 @@ pub async fn save_embedding_settings(
     state: State<'_, AppState>,
     settings: EmbeddingSettings,
 ) -> Result<(), String> {
-    if settings.image_embeddings_enabled {
+    if settings.image_embeddings_enabled || crate::attachments::pdf_page_images_enabled(state.db_manager.pool()).await.map_err(|e|e.to_string())? || crate::media_index::load(state.db_manager.pool()).await.map_err(|e|e.to_string())?.video_enabled {
         if settings.provider=="remote" {
             let probe=probe_remote_server(&settings.remote_base_url,&settings.remote_api_key,&settings.remote_model).await.map_err(|e|e.to_string())?;
             if !probe.image_embeddings_enabled {return Err("Remote server failed the image embedding capability test".into());}
@@ -106,6 +106,7 @@ pub async fn download_local_embedding_model(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<LocalEmbeddingModelStatus, String> {
+    crate::activity::track("Downloading EmbeddingGemma 2",async {
     let _download_guard = DOWNLOAD_LOCK.lock().await;
     let installed = default_local_embedding_model_path();
     if let Ok(meta) = tokio::fs::metadata(&installed).await {
@@ -198,6 +199,8 @@ pub async fn download_local_embedding_model(
         .map_err(|e| format!("Model downloaded, but settings could not be saved: {}", e))?;
 
     get_local_embedding_model_status(state).await
+
+    }).await
 }
 
 #[tauri::command]
@@ -264,9 +267,10 @@ pub async fn get_embedding_assets()->EmbeddingAssets {
     EmbeddingAssets{model:asset_status(default_local_embedding_model_path()).await,projector:asset_status(super::images::projector_path()).await}
 }
 #[tauri::command]
-pub async fn uninstall_embedding_asset(state:State<'_,AppState>,asset:String)->Result<EmbeddingAssets,String> {
+pub async fn uninstall_embedding_asset(app:AppHandle,state:State<'_,AppState>,asset:String)->Result<EmbeddingAssets,String> {
     // Match activation's projector -> backbone lock order, then the index and
     // inference owners. Never remove a mapped GGUF or an in-flight download.
+    let _visual_settings=crate::media_index::SETTINGS_LOCK.lock().await;
     let _projector=super::images::DOWNLOAD.lock().await;
     let _download=DOWNLOAD_LOCK.lock().await;
     let _index=super::indexer::INDEX_LOCK.lock().await;
@@ -277,6 +281,12 @@ pub async fn uninstall_embedding_asset(state:State<'_,AppState>,asset:String)->R
         else if settings.resolved_local_model_path()==path {settings.image_embeddings_enabled=false;settings.semantic_search_enabled=false;}
     }
     save_settings(state.db_manager.pool(),&settings).await.map_err(|e|e.to_string())?;
+    if settings.provider=="local" && (asset=="projector" || settings.resolved_local_model_path()==path) {
+      let mut visual=crate::media_index::load(state.db_manager.pool()).await.map_err(|e|e.to_string())?;visual.video_enabled=false;
+      sqlx::query("INSERT INTO visual_index_settings(id,config) VALUES('default',?) ON CONFLICT(id) DO UPDATE SET config=excluded.config").bind(serde_json::to_string(&visual).unwrap()).execute(state.db_manager.pool()).await.map_err(|e|e.to_string())?;
+      sqlx::query("UPDATE attachment_settings SET pdf_page_images=0 WHERE id=1").execute(state.db_manager.pool()).await.map_err(|e|e.to_string())?;
+      let _=app.emit("visual-index-settings-changed",());
+    }
     // Fixed app-managed paths only; overrides and meeting content are retained.
     crate::summary::summary_engine::client::remove_embedding_asset_files(vec![path.clone(),path.with_extension("gguf.part")]).await.map_err(|e|e.to_string())?;
     Ok(get_embedding_assets().await)

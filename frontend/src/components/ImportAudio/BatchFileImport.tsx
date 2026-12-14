@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
+import { readImportPreferences, saveImportPreferences, processingDefaults } from "@/lib/import-preferences";
 import { Button } from "@/components/ui/button";
 export function BatchFileImport({
   options,
@@ -16,11 +17,14 @@ export function BatchFileImport({
   disabled?: boolean;
   children?: React.ReactNode;
 }) {
+  const [saved] = useState(() => readImportPreferences("file", processingDefaults));
   const [files, setFiles] = useState<string[]>([]),
     [busy, setBusy] = useState(false),
-    [summary, setSummary] = useState(false),
-    [reindex, setReindex] = useState(false),
-    [fileDate, setFileDate] = useState(false);
+    [summary, setSummary] = useState(saved.summary),
+    [reindex, setReindex] = useState(saved.reindex),
+    [fileDate, setFileDate] = useState(saved.useFileDate),
+    [indexVideoFrames,setIndexVideoFrames] = useState(saved.indexVideoFrames);
+  useEffect(() => saveImportPreferences("file", {summary,reindex,indexVideoFrames,useFileDate:fileDate}), [summary,reindex,indexVideoFrames,fileDate]);
   const add = (paths: string[]) =>
     setFiles((old) => {
       const next = [...new Set([...old, ...paths])];
@@ -119,6 +123,7 @@ export function BatchFileImport({
           />{" "}
           Use file creation date as meeting date (modified date if unavailable)
         </label>
+        <label className="block"><input type="checkbox" checked={indexVideoFrames} onChange={e=>setIndexVideoFrames(e.target.checked)}/> Index video frames for videos (enable in Indexing settings first)</label>
       </div>
       {files.length > 0 && (
         <details open>
@@ -147,7 +152,7 @@ export function BatchFileImport({
           void run(async () => {
             await invoke("start_import_queue", {
               paths: files,
-              options: { ...options, summary, reindex, useFileDate: fileDate },
+              options: { ...options, summary, reindex, indexVideoFrames, useFileDate: fileDate },
               retry: false,
             });
             toast.success(`${files.length} files submitted`);

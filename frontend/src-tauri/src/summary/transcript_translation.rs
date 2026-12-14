@@ -113,6 +113,7 @@ pub async fn api_translate_meeting_transcript<R: Runtime>(
     meeting_id: String,
     target_language: String,
 ) -> Result<MeetingTranslation, String> {
+    crate::activity::track("Transcript translation",async {
     info!(
         "🌐 Translating transcript for meeting {} into {}",
         meeting_id, target_language
@@ -279,4 +280,6 @@ pub async fn api_translate_meeting_transcript<R: Runtime>(
     }
 
     Ok(translation)
+
+    }).await
 }

@@ -130,3 +130,11 @@ test("each answer retains its source, lists collapse, and new conversation reset
     await act(async () => view!.unmount());
   }
 });
+
+test("attachment citations link to their owning meeting or direct group",async()=>{
+ const {sourceHref}=await import('../src/lib/chat-citations');
+ const base={sourceType:'attachment',meetingTitle:'Budget.pdf',snippet:'Page 3',attachmentId:'file'};
+ expect(sourceHref({...base,meetingId:'m'})).toBe('/meeting-details?id=m&attachment=file&section=attachments');
+ expect(sourceHref({...base,meetingId:'m',attachmentChunkId:'page-3'})).toContain('&chunk=page-3');
+ expect(sourceHref({...base,meetingId:'',groupId:'g'})).toBe('/groups?id=g&attachment=file&section=attachments');
+});

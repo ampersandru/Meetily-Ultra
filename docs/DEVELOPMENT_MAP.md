@@ -13,6 +13,12 @@ native settings, batch-only short/long context and timing capture, two-window
 inference, encoder-only alignment of Whisper text, and a reversible word/speaker
 projection. Read it before changing those interfaces or their lifecycle.
 
+Video frame sampling, optional OCR, multimodal retrieval, background activity and
+GitHub release updates are owned by [VISUAL_INDEXING_AND_UPDATES.md](VISUAL_INDEXING_AND_UPDATES.md).
+Read that note before changing their settings, caches, child processes or downloads.
+Meeting/group document attachments, scoped retrieval and editable group layouts are
+owned by [ATTACHMENTS_AND_GROUP_LAYOUT.md](ATTACHMENTS_AND_GROUP_LAYOUT.md).
+
 This is an orientation map for contributors and coding agents, not a substitute
 for reading the owning code. The map describes this branch's implementation;
 release availability and qualification are separate facts documented below.

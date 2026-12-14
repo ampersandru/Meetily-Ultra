@@ -1,6 +1,7 @@
 param([switch]$Cuda, [switch]$HostedNoGpu, [string]$LlvmDir, [string]$VsInstall)
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'windows-native-tests.ps1')
 if ($HostedNoGpu -and (-not $Cuda -or $env:GITHUB_ACTIONS -ne 'true')) { throw 'HostedNoGpu is restricted to GitHub CUDA builds' }
 $frontend = Split-Path $PSScriptRoot -Parent
 $repo = Split-Path $frontend -Parent
@@ -112,16 +113,16 @@ try {
     # Hosted runners have no output endpoint. This hardware integration test is
     # still exercised by the complete local qualification suite on a workstation.
     Write-Host 'Headless runner: excluding the physical default-output-device integration test.'
-    $hardwareTestArgs = @('--','--skip','audio::playback_monitor::tests::test_get_output_device')
+    $hardwareTestArgs = @('--skip','audio::playback_monitor::tests::test_get_output_device')
   }
   if ($HostedNoGpu) {
     # CUDA-linked programs can import nvcuda.dll, which does not exist on hosted
     # runners. Compile the CUDA test binary, then execute the CPU regression suite.
-    cargo test --locked --release -p meetily --lib --target $target --no-default-features --features $features --no-run
+    Invoke-UltraNativeTests -Target $target -Features $features -CompileOnly
     if ($LASTEXITCODE -ne 0) { throw 'CUDA test compilation failed' }
-    cargo test --locked --release -p meetily --lib --target $target --no-default-features --features custom-protocol @hardwareTestArgs
+    Invoke-UltraNativeTests -Target $target -Features 'custom-protocol' -TestArgs $hardwareTestArgs
   } else {
-    cargo test --locked --release -p meetily --lib --target $target --no-default-features --features $features @hardwareTestArgs
+    Invoke-UltraNativeTests -Target $target -Features $features -TestArgs $hardwareTestArgs
   }
   if ($LASTEXITCODE -ne 0) { throw 'Native regression tests failed' }
   $verifyArgs = @('windows', $target, $variant)

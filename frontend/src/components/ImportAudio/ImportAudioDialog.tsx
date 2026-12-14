@@ -1,3 +1,5 @@
+import { readImportPreferences, saveImportPreferences, processingDefaults } from "@/lib/import-preferences";
+import { invoke } from '@tauri-apps/api/core';
 import { importModelDefault } from "@/lib/import-model-default";
 import { BatchFileImport } from './BatchFileImport';
 import { COHERE_LANGUAGES } from '@/lib/cohere';
@@ -97,6 +99,9 @@ export function ImportAudioDialog({
   const [showAdvanced, setShowAdvanced] = useState(true);
   const [titleModifiedByUser, setTitleModifiedByUser] = useState(false);
   const [tab, setTab] = useState<'file' | 'youtube'>('file');
+  const [youtubeProcessing,setYoutubeProcessing]=useState(() => readImportPreferences("youtube", processingDefaults));
+  useEffect(() => saveImportPreferences("youtube", youtubeProcessing), [youtubeProcessing]);
+  const youtubeActive=useRef(false);
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [youtubeInfo, setYoutubeInfo] = useState<YoutubeVideoInfo | null>(null);
   const [isFetchingInfo, setIsFetchingInfo] = useState(false);
@@ -115,6 +120,8 @@ export function ImportAudioDialog({
   const [numSpeakers, setNumSpeakers] = useState<string>('');
 
   useEffect(() => {
+    const remembered = readImportPreferences("selectors", {language:"",model:"",diarize:true,engine:"",speakers:""});
+    if (remembered.engine) { setSelectedDiarizationEngine(remembered.engine); return; }
     if (activeDiarizationEngine) {
       setSelectedDiarizationEngine(activeDiarizationEngine);
     } else if (nemotronAvailable) {
@@ -163,6 +170,8 @@ export function ImportAudioDialog({
     resetSelection,
   } = useTranscriptionModels(transcriptModelConfig);
 
+  const rememberSelector = (patch: Partial<{language:string;model:string;diarize:boolean;engine:string;speakers:string}>) => saveImportPreferences("selectors", {...readImportPreferences("selectors", {language:"",model:"",diarize:true,engine:"",speakers:""}), ...patch});
+  const dialogVisible=useRef(open);dialogVisible.current=open;
   const handleImportComplete = useCallback((result: ImportResult) => {
     toast.success(`Import complete! ${result.segments_count} segments created.`);
 
@@ -170,7 +179,7 @@ export function ImportAudioDialog({
     refetchMeetings();
     onComplete?.();
     onOpenChange(false);
-    router.push(`/meeting-details?id=${result.meeting_id}`);
+    if(dialogVisible.current)router.push(`/meeting-details?id=${result.meeting_id}`);
   }, [router, refetchMeetings, onComplete, onOpenChange]);
 
   const handleImportError = useCallback((error: string) => {
@@ -190,7 +199,7 @@ export function ImportAudioDialog({
     cancelImport,
     reset,
   } = useImportAudio({
-    onComplete: handleImportComplete,
+    onComplete: result=>{if(!youtubeActive.current)handleImportComplete(result);},
     onError: handleImportError,
   });
 
@@ -201,12 +210,16 @@ export function ImportAudioDialog({
     prevOpenRef.current = open;
 
     // Only initialize when transitioning from closed (false) to open (true)
-    if (open && !wasOpen) {
+    if (open && !wasOpen && !isProcessingYoutube && !isProcessing) {
       reset();
       resetSelection();
       setTitle('');
       setTitleModifiedByUser(false);
-      setSelectedLang(selectedLanguage || 'auto');
+      const remembered = readImportPreferences("selectors", {language:"",model:"",diarize:true,engine:"",speakers:""});
+      setSelectedLang(remembered.language || selectedLanguage || 'auto');
+      setEnableDiarization(remembered.diarize);
+      setNumSpeakers(remembered.speakers);
+      if(remembered.engine) setSelectedDiarizationEngine(remembered.engine);
       setShowAdvanced(true);
       setTab('file');
       setYoutubeUrl('');
@@ -226,7 +239,10 @@ export function ImportAudioDialog({
       }
 
       setDefaultModelReady(false);
-      void importModelDefault(transcriptModelConfig).then(config => fetchModels(config))
+      void importModelDefault(transcriptModelConfig).then(config => {
+        if(remembered.model) { const split=remembered.model.indexOf(":"); if(split>0) config={provider:remembered.model.slice(0,split),model:remembered.model.slice(split+1)}; }
+        return fetchModels(config);
+      })
         .then(() => setDefaultModelReady(true))
         .catch(error => toast.error('Could not load the post-call model', {description:String(error)}));
     }
@@ -254,6 +270,7 @@ export function ImportAudioDialog({
 
   const handleStartYoutubeImport = async () => {
     if (!youtubeUrl.trim()) return;
+    youtubeActive.current=true;
     setIsProcessingYoutube(true);
     setYoutubeError(null);
     setYoutubeProgress({ stage: 'Starting download...', percent: 5, message: 'Connecting to YouTube...' });
@@ -268,9 +285,12 @@ export function ImportAudioDialog({
         enableDiarization,
         selectedDiarizationEngine,
         Number.isFinite(parsedSpeakers as number) ? parsedSpeakers : null,
+        youtubeProcessing,
       );
+      youtubeActive.current=false;setIsProcessingYoutube(false);
       handleImportComplete(result);
     } catch (err: any) {
+      youtubeActive.current=false;
       setIsProcessingYoutube(false);
       const msg = typeof err === 'string' ? err : (err?.message || String(err) || 'Failed to download and transcribe YouTube video');
       setYoutubeError(msg);
@@ -333,31 +353,17 @@ export function ImportAudioDialog({
       toast.info('Import cancelled');
     }
     if (isProcessingYoutube) {
-      setIsProcessingYoutube(false);
-      toast.info('YouTube process cancelled');
+      const jobs=await invoke<Array<{id:string;label:string}>>('get_background_activity');
+      for(const job of jobs.filter(j=>j.label.startsWith('YouTube import')))await invoke('control_background_activity',{id:job.id,action:'cancel'});
+      toast.info('Cancellation requested; the current processing step may finish first');
     }
     onOpenChange(false);
   };
 
-  // Prevent closing during processing
-  const handleOpenChange = (newOpen: boolean) => {
-    if (!newOpen && isAnyProcessing) {
-      return;
-    }
-    onOpenChange(newOpen);
-  };
-
-  const handleEscapeKeyDown = (event: KeyboardEvent) => {
-    if (isAnyProcessing) {
-      event.preventDefault();
-    }
-  };
-
-  const handleInteractOutside = (event: Event) => {
-    if (isAnyProcessing) {
-      event.preventDefault();
-    }
-  };
+  const minimize=()=>{onOpenChange(false);window.dispatchEvent(new Event('open-background-activity'));};
+  const handleOpenChange=(next:boolean)=>{if(!next&&isAnyProcessing)minimize();else onOpenChange(next);};
+  const handleEscapeKeyDown=()=>{};
+  const handleInteractOutside=()=>{};
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -366,6 +372,7 @@ export function ImportAudioDialog({
         onEscapeKeyDown={handleEscapeKeyDown}
         onInteractOutside={handleInteractOutside}
       >
+        {isAnyProcessing&&<Button variant="outline" size="sm" className="mr-8 self-end" onClick={minimize}>Minimize to background</Button>}
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {isAnyProcessing ? (
@@ -461,7 +468,7 @@ export function ImportAudioDialog({
                             <Globe className="h-4 w-4 text-muted-foreground" />
                             <span className="text-sm font-medium">Language</span>
                           </div>
-                          <Select value={selectedLang} onValueChange={setSelectedLang}>
+                          <Select value={selectedLang} onValueChange={value => {setSelectedLang(value);rememberSelector({language:value});}}>
                             <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
                               <SelectValue placeholder="Select language" />
                             </SelectTrigger>
@@ -496,7 +503,7 @@ export function ImportAudioDialog({
                           </div>
                           <Select
                             value={selectedModelKey}
-                            onValueChange={setSelectedModelKey}
+                            onValueChange={value => {setSelectedModelKey(value);rememberSelector({model:value});}}
                             disabled={loadingModels}
                           >
                             <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
@@ -527,7 +534,7 @@ export function ImportAudioDialog({
                             <input
                               type="checkbox"
                               checked={enableDiarization}
-                              onChange={(e) => setEnableDiarization(e.target.checked)}
+                              onChange={(e) => {setEnableDiarization(e.target.checked);rememberSelector({diarize:e.target.checked});}}
                               className="h-4 w-4 rounded border-af-border text-af-accent focus:ring-af-accent"
                             />
                             <span className="font-medium text-af-text-2">{enableDiarization ? 'Enabled' : 'Disabled'}</span>
@@ -540,7 +547,7 @@ export function ImportAudioDialog({
                               <label className="text-[11px] text-af-text-3 font-medium">Model</label>
                               <Select
                                 value={selectedDiarizationEngine}
-                                onValueChange={setSelectedDiarizationEngine}
+                                onValueChange={value => {setSelectedDiarizationEngine(value);rememberSelector({engine:value});}}
                               >
                                 <SelectTrigger className="h-8 mt-1 text-xs min-w-0 [&>span]:truncate">
                                   <SelectValue placeholder="Diarization engine" />
@@ -567,7 +574,7 @@ export function ImportAudioDialog({
                                   min={1}
                                   max={20}
                                   value={numSpeakers}
-                                  onChange={(e) => setNumSpeakers(e.target.value)}
+                                  onChange={(e) => {setNumSpeakers(e.target.value);rememberSelector({speakers:e.target.value});}}
                                   placeholder="Auto-detect"
                                   className="h-8 mt-1 text-xs min-w-0 [&>span]:truncate"
                                 />
@@ -659,6 +666,12 @@ export function ImportAudioDialog({
                 </div>
               )}
 
+              <div className="space-y-2 text-xs">{([
+                ['summary','Generate AI summary, title and action items'],
+                ['reindex','Index after transcription / summary'],
+                ['indexVideoFrames','Index video frames for videos (enable in Indexing settings first)'],
+                ['useFileDate','Use video upload date as meeting date'],
+              ] as const).map(([key,label])=><label key={key} className="flex items-center gap-2"><input type="checkbox" checked={youtubeProcessing[key]} onChange={e=>setYoutubeProcessing({...youtubeProcessing,[key]:e.target.checked})}/>{label}</label>)}</div>
               {/* Model selector for YouTube */}
               {availableModels.length > 0 && (
                 <div className="space-y-1.5 pt-1">
@@ -668,7 +681,7 @@ export function ImportAudioDialog({
                   </div>
                   <Select
                     value={selectedModelKey}
-                    onValueChange={setSelectedModelKey}
+                    onValueChange={value => {setSelectedModelKey(value);rememberSelector({model:value});}}
                     disabled={loadingModels}
                   >
                     <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
@@ -699,7 +712,7 @@ export function ImportAudioDialog({
                     <input
                       type="checkbox"
                       checked={enableDiarization}
-                      onChange={(e) => setEnableDiarization(e.target.checked)}
+                      onChange={(e) => {setEnableDiarization(e.target.checked);rememberSelector({diarize:e.target.checked});}}
                       className="h-4 w-4 rounded border-af-border text-af-accent focus:ring-af-accent"
                     />
                     <span className="font-medium text-af-text-2">{enableDiarization ? 'Enabled' : 'Disabled'}</span>
@@ -712,7 +725,7 @@ export function ImportAudioDialog({
                       <label className="text-[11px] text-af-text-3 font-medium">Model</label>
                       <Select
                         value={selectedDiarizationEngine}
-                        onValueChange={setSelectedDiarizationEngine}
+                        onValueChange={value => {setSelectedDiarizationEngine(value);rememberSelector({engine:value});}}
                       >
                         <SelectTrigger className="h-8 mt-1 text-xs min-w-0 [&>span]:truncate">
                           <SelectValue placeholder="Diarization engine" />
@@ -739,7 +752,7 @@ export function ImportAudioDialog({
                           min={1}
                           max={20}
                           value={numSpeakers}
-                          onChange={(e) => setNumSpeakers(e.target.value)}
+                          onChange={(e) => {setNumSpeakers(e.target.value);rememberSelector({speakers:e.target.value});}}
                           placeholder="Auto-detect"
                           className="h-8 mt-1 text-xs min-w-0 [&>span]:truncate"
                         />

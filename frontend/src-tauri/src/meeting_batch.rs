@@ -37,7 +37,7 @@ impl Drop for RunningGuard {
         let mut state = job().lock().unwrap();
         state.running = false;
         for row in &mut state.entries {
-            if row.stage != "completed" && row.stage != "failed" {
+            if row.stage != "completed" && row.stage != "failed" && row.stage!="cancelled" {
                 row.stage = "interrupted".into();
             }
         }
@@ -105,14 +105,16 @@ pub async fn start_meeting_batch<R: Runtime>(
                 .collect(),
         };
     }
+    for id in &meeting_ids {crate::activity::reset(&format!("batch:{id}"));}
     tauri::async_runtime::spawn(async move {
         let _running_guard = RunningGuard;
-        for id in meeting_ids {
-            let result = run_meeting(&app, &id, &options).await;
-            match result {
-                Ok(()) => stage(&id, "completed", None),
-                Err(error) => stage(&id, "failed", Some(error)),
-            }
+        let mut pending=meeting_ids;
+        while !pending.is_empty(){
+            let next=pending.iter().position(|id|!crate::activity::paused(&format!("batch:{id}"))||crate::activity::cancelled(&format!("batch:{id}")));
+            let Some(index)=next else{tokio::time::sleep(std::time::Duration::from_millis(200)).await;continue;};
+            let id=pending.remove(index);
+            let result=crate::activity::track_id(format!("batch:{id}"),format!("Batch: {id}"),run_meeting(&app,&id,&options)).await;
+            match result{Ok(())=>stage(&id,"completed",None),Err(error)=>stage(&id,if error.contains("Cancelled by user"){"cancelled"}else{"failed"},Some(error))}
         }
     });
     Ok(())
@@ -136,6 +138,7 @@ pub(crate) async fn run_meeting<R: Runtime>(
     let folder = folder
         .ok_or("Meeting no longer exists")?
         .unwrap_or_default();
+    crate::activity::checkpoint().await.map_err(|e|e.to_string())?;
     if options.transcribe {
         stage(id, "transcribing", None);
         let post = SettingsRepository::get_post_call_transcript_config(pool)
@@ -163,6 +166,7 @@ pub(crate) async fn run_meeting<R: Runtime>(
         )
         .await?;
     }
+    crate::activity::checkpoint().await.map_err(|e|e.to_string())?;
     if options.speakers {
         stage(id, "identifying speakers", None);
         let engine = crate::diarization::get_active_engine();
@@ -183,6 +187,7 @@ pub(crate) async fn run_meeting<R: Runtime>(
         )
         .await?;
     }
+    crate::activity::checkpoint().await.map_err(|e|e.to_string())?;
     if options.summary {
         stage(id, "generating summary", None);
         let model = SettingsRepository::get_model_config(pool)
@@ -259,6 +264,7 @@ pub(crate) async fn run_meeting<R: Runtime>(
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         }
     }
+    crate::activity::checkpoint().await.map_err(|e|e.to_string())?;
     if options.reindex {
         stage(id, "indexing for search", None);
         let settings = crate::embeddings::config::load_settings(pool).await.map_err(|e| e.to_string())?;

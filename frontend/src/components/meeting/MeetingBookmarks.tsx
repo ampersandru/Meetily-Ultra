@@ -28,9 +28,15 @@ export function MeetingBookmarks({ meetingId }: { meetingId: string }) {
   }, [meetingId]);
   const [showBookmarks, setShowBookmarks] = useState(true);
   const [showHighlights, setShowHighlights] = useState(true);
-  const visible = marks.filter(({ kind }) =>
-    kind === "bookmark" ? showBookmarks : showHighlights,
-  );
+  const [query, setQuery] = useState("");
+  const visible = marks.filter((mark) => {
+    if (!(mark.kind === "bookmark" ? showBookmarks : showHighlights))
+      return false;
+    const line = lines.find((l) => l.id === mark.transcriptId);
+    return `${mark.label} ${mark.quote || line?.transcript || ""} ${line?.speaker || ""}`
+      .toLocaleLowerCase()
+      .includes(query.trim().toLocaleLowerCase());
+  });
   useEffect(() => {
     let active = true;
     void loadDocument(meetingId)
@@ -55,6 +61,13 @@ export function MeetingBookmarks({ meetingId }: { meetingId: string }) {
   return (
     <section className="h-full space-y-3 overflow-auto p-4 text-sm">
       <h2 className="font-medium">Bookmarks & highlights</h2>
+      <input
+        aria-label="Search bookmarks and highlights"
+        placeholder="Search bookmarks and highlights"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        className="w-full rounded border border-af-border bg-af-bg p-2"
+      />
       <div className="flex flex-wrap gap-4 text-xs">
         <label>
           <input

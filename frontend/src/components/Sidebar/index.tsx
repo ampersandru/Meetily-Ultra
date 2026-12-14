@@ -12,6 +12,7 @@
  * width and the meeting list.
  */
 
+import { BackgroundActivity } from '@/components/BackgroundActivity';
 import { ImportQueueProgress } from '@/components/ImportAudio/ImportQueueProgress';
 import { BatchProgress } from '@/components/meetings/BatchProgress';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -678,6 +679,7 @@ const Sidebar: React.FC = () => {
         </div>
 
         <div className={cn('shrink-0 max-h-[45vh] overflow-y-auto px-3 py-2 space-y-2', !expanded && 'hidden')}>
+          <BackgroundActivity />
           <ImportQueueProgress />
           <BatchProgress />
         </div>

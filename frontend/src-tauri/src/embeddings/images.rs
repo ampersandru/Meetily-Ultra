@@ -27,6 +27,10 @@ pub async fn enable_image_embeddings(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    prepare_image_backend(app,state,true).await
+}
+pub async fn prepare_image_backend(app:AppHandle,state:State<'_,AppState>,activate:bool)->Result<(),String>{
+    crate::activity::track("Preparing visual embedding models",async {
     let _guard = DOWNLOAD.lock().await;
     let mut current = super::config::load_settings(state.db_manager.pool())
         .await
@@ -54,7 +58,7 @@ pub async fn enable_image_embeddings(
             return Err("Embedding server changed during testing; try again".into());
         }
         current = latest;
-        current.image_embeddings_enabled = true;
+        current.image_embeddings_enabled |= activate;
         current.dimensions = probe.dimensions as i64;
         current.max_context = probe.max_context as i64;
         return super::config::save_settings(state.db_manager.pool(), &current)
@@ -140,10 +144,12 @@ pub async fn enable_image_embeddings(
     if settings.provider != "local" {
         return Err("Embedding provider changed during the download. Projector is saved; enable image indexing again for the current provider.".into());
     }
-    settings.image_embeddings_enabled = true;
+    settings.image_embeddings_enabled |= activate;
     super::config::save_settings(state.db_manager.pool(), &settings)
         .await
         .map_err(|e| e.to_string())
+
+    }).await
 }
 pub struct ImageVector {
     pub id: String,

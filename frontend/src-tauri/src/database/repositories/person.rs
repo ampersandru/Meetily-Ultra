@@ -418,6 +418,20 @@ impl PeopleRepository {
                 ranked.push(RankedResult{score:25,sort_time:created_at.clone(),result:GlobalSearchResult{kind:"notes".into(),id:format!("notes-{meeting_id}"),meeting_id:Some(meeting_id),person_id:None,transcript_id:None,title,snippet:snippet_around(&text,query,220),timestamp:Some(created_at),speaker:None,audio_start_time:None,meeting_count:None,group_id:None,color:None}});
             }
         }
+        if kinds.is_none_or(|k|k.iter().any(|s|s=="bookmark"||s=="highlight")) {
+            let rows:Vec<(String,String,String,String,String,String,String,Option<String>,Option<f64>,String)>=sqlx::query_as("SELECT a.id,a.kind,m.id,m.title,m.created_at,a.transcript_id,a.label,t.speaker,t.audio_start_time,CASE WHEN a.quote!='' THEN a.quote ELSE t.transcript END FROM transcript_annotations a JOIN transcripts t ON t.id=a.transcript_id AND t.meeting_id=a.meeting_id JOIN meetings m ON m.id=a.meeting_id WHERE (lower(a.label) LIKE ? ESCAPE '\\' OR lower(CASE WHEN a.quote!='' THEN a.quote ELSE t.transcript END) LIKE ? ESCAPE '\\') AND (? OR a.kind IN (SELECT value FROM json_each(?))) ORDER BY m.created_at DESC LIMIT ?")
+              .bind(&like_query).bind(&like_query).bind(kinds.is_none()).bind(serde_json::to_string(&kinds.unwrap_or_default()).unwrap_or_default()).bind(limit).fetch_all(pool).await?;
+            for (id,kind,meeting_id,title,created_at,transcript_id,label,speaker,time,text) in rows {
+                ranked.push(RankedResult{score:25,sort_time:created_at.clone(),result:GlobalSearchResult{kind,id,meeting_id:Some(meeting_id),person_id:None,transcript_id:Some(transcript_id),title,snippet:snippet_around(&format!("{label} {text}"),query,220),timestamp:Some(created_at),speaker,audio_start_time:time,meeting_count:None,group_id:None,color:None}});
+            }
+        }
+        if kinds.is_none_or(|k|k.iter().any(|s|s=="bookmark"||s=="highlight")) {
+            let rows:Vec<(String,String,String,String,String,String,String,Option<String>,Option<f64>,String)>=sqlx::query_as("SELECT a.id,a.kind,m.id,m.title,m.created_at,a.transcript_id,a.label,t.speaker,t.audio_start_time,CASE WHEN a.quote!='' THEN a.quote ELSE t.transcript END FROM transcript_annotations a JOIN transcripts t ON t.id=a.transcript_id AND t.meeting_id=a.meeting_id JOIN meetings m ON m.id=a.meeting_id WHERE (lower(a.label) LIKE ? ESCAPE '\\' OR lower(CASE WHEN a.quote!='' THEN a.quote ELSE t.transcript END) LIKE ? ESCAPE '\\') AND (? OR a.kind IN (SELECT value FROM json_each(?))) ORDER BY m.created_at DESC LIMIT ?")
+              .bind(&like_query).bind(&like_query).bind(kinds.is_none()).bind(serde_json::to_string(&kinds.unwrap_or_default()).unwrap_or_default()).bind(limit).fetch_all(pool).await?;
+            for (id,kind,meeting_id,title,created_at,transcript_id,label,speaker,time,text) in rows {
+                ranked.push(RankedResult{score:25,sort_time:created_at.clone(),result:GlobalSearchResult{kind,id,meeting_id:Some(meeting_id),person_id:None,transcript_id:Some(transcript_id),title,snippet:snippet_around(&format!("{label} {text}"),query,220),timestamp:Some(created_at),speaker,audio_start_time:time,meeting_count:None,group_id:None,color:None}});
+            }
+        }
         if let Some(kinds)=kinds {ranked.retain(|r|kinds.contains(&r.result.kind));}
         ranked.sort_by(|a, b| {
             a.score
@@ -1103,29 +1117,35 @@ impl PeopleRepository {
 }
 
 fn semantic_result(hit:crate::embeddings::search::SemanticSearchHit)->Option<GlobalSearchResult> {
-    let kind=match hit.source_type.as_str(){"image"=>"image","notes"=>"notes","summary"=>"summary","transcript"=>"transcript",_=>return None};
-    let id=if kind=="image"{hit.source_id?}else{format!("sem:{}:{}",kind,hit.meeting_id)};
+    let kind=match hit.source_type.as_str(){"image"|"image_ocr"=>"image","video"|"video_ocr"=>"video","notes"=>"notes","summary"=>"summary","transcript"=>"transcript","bookmark"=>"bookmark","highlight"=>"highlight",_=>return None};
+    let id=if ["image","video","bookmark","highlight"].contains(&kind){hit.source_id?}else{format!("sem:{}:{}",kind,hit.meeting_id)};
     Some(GlobalSearchResult{kind:kind.into(),id,meeting_id:Some(hit.meeting_id),person_id:None,transcript_id:None,title:hit.meeting_title,snippet:hit.snippet,timestamp:None,speaker:hit.speaker_label,audio_start_time:hit.audio_start_time,meeting_count:None,group_id:None,color:None})
 }
 fn result_key(item:&GlobalSearchResult)->String {
-    format!("{}:{}",item.kind,if item.kind=="image"{item.id.as_str()}else{item.meeting_id.as_deref().unwrap_or(&item.id)})
+    format!("{}:{}",item.kind,if ["image","video","bookmark","highlight","attachment"].contains(&item.kind.as_str()){item.id.as_str()}else{item.meeting_id.as_deref().unwrap_or(&item.id)})
+}
+fn interleave_search_results(left:Vec<GlobalSearchResult>,right:Vec<GlobalSearchResult>,limit:usize)->Vec<GlobalSearchResult>{
+ let mut out=Vec::new();for rank in 0..limit {if let Some(hit)=left.get(rank){out.push(hit.clone());}if out.len()>=limit{break;}if let Some(hit)=right.get(rank){out.push(hit.clone());}if out.len()>=limit{break;}if rank>=left.len()&&rank>=right.len(){break;}}out
 }
 #[tauri::command]
 pub async fn api_global_search(state:tauri::State<'_,AppState>,query:String,limit:Option<i64>,mode:Option<String>,source_kinds:Option<Vec<String>>)->Result<Vec<GlobalSearchResult>,String> {
-    let allowed=["meeting","action","transcript","summary","person","group","image","notes"];
+    let allowed=["meeting","action","transcript","summary","person","group","image","notes","video","bookmark","highlight","attachment"];
     if source_kinds.as_ref().is_some_and(|k|k.iter().any(|kind|!allowed.contains(&kind.as_str()))) {return Err("Unknown search source type".into());}
     if source_kinds.as_ref().is_some_and(|k|k.is_empty()){return Ok(vec![]);}
     let pool=state.db_manager.pool();let max_results=limit.unwrap_or(40).clamp(1,100) as usize;
     let settings=crate::embeddings::config::load_settings(pool).await.map_err(|e|e.to_string())?;
     let mode=mode.as_deref().unwrap_or(&settings.default_search_mode);
-    let lexical=if mode!="semantic" || !settings.semantic_search_enabled {
+    let attachment_results=if source_kinds.as_ref().is_none_or(|k|k.iter().any(|s|s=="attachment")){crate::attachments::retrieve(pool,&Default::default(),&query,mode,max_results).await.map_err(|e|e.to_string())?.into_iter().map(|h|GlobalSearchResult{kind:"attachment".into(),id:h.id,meeting_id:h.meeting_id,group_id:h.group_id,person_id:None,transcript_id:Some(h.attachment_id),title:h.filename,snippet:format!("{}: {}",h.location,h.text),timestamp:None,speaker:None,audio_start_time:h.time,meeting_count:None,color:None}).collect::<Vec<_>>()}else{vec![]};
+    let mut lexical=if mode!="semantic" || !settings.semantic_search_enabled {
         PeopleRepository::global_search_filtered(pool,&query,Some(max_results as i64),source_kinds.as_deref()).await.map_err(|e|e.to_string())?
     }else{vec![]};
+    if mode!="semantic" {lexical.extend(crate::media_index::keyword_hits(pool,&query,max_results,None,true,source_kinds.as_deref()).await.map_err(|e|e.to_string())?.into_iter().filter_map(semantic_result));lexical.truncate(max_results);}
+    lexical=interleave_search_results(lexical,attachment_results.clone(),max_results);
     if mode=="keyword" || !settings.semantic_search_enabled || query.trim().is_empty(){return Ok(lexical);}
-    let types=source_kinds.as_ref().map(|k|k.iter().filter(|s|["transcript","summary","notes","image"].contains(&s.as_str())).cloned().collect::<Vec<_>>());
+    let types=source_kinds.as_ref().map(|k|k.iter().filter(|s|["transcript","summary","notes","image","video","bookmark","highlight"].contains(&s.as_str())).cloned().collect::<Vec<_>>());
     let semantic=crate::embeddings::search::semantic_search_filtered(pool,&settings,&query,max_results,None,true,types.as_deref()).await;
     let semantic=match semantic {Ok(hits)=>hits.into_iter().filter_map(semantic_result).collect::<Vec<_>>(),Err(e) if mode=="semantic"=>return Err(e.to_string()),Err(_)=>return Ok(lexical)};
-    if mode=="semantic"{return Ok(semantic);}
+    if mode=="semantic"{return Ok(interleave_search_results(semantic,attachment_results,max_results));}
     let mut scores:HashMap<String,f32>=HashMap::new();let mut items=HashMap::new();
     for list in [lexical,semantic] {
         for (rank,item) in list.into_iter().enumerate(){let key=result_key(&item);*scores.entry(key.clone()).or_insert(0.0)+=1.0/(60.0+rank as f32+1.0);items.entry(key).or_insert(item);}
@@ -2386,5 +2406,16 @@ mod tests {
   sqlx::raw_sql("CREATE TABLE people(id TEXT,display_name TEXT,notes TEXT,normalized_name TEXT,updated_at TEXT);CREATE TABLE person_speakers(person_id TEXT,meeting_id TEXT);CREATE TABLE meetings(id TEXT,title TEXT,created_at TEXT,group_id TEXT);CREATE TABLE transcripts(id TEXT,meeting_id TEXT,transcript TEXT,timestamp TEXT,speaker TEXT,audio_start_time REAL);CREATE TABLE summary_processes(meeting_id TEXT,result TEXT);CREATE TABLE groups(id TEXT,name TEXT,color TEXT,normalized_name TEXT);CREATE TABLE action_items(id TEXT,meeting_id TEXT,text TEXT,owner_label TEXT,audio_time REAL,done INTEGER);CREATE TABLE meeting_notes(meeting_id TEXT,notes_markdown TEXT);INSERT INTO meetings VALUES('a','budget','2026',NULL);INSERT INTO people VALUES('p','Budget','', 'budget','2026');INSERT INTO meeting_notes VALUES('a','budget notes');").execute(&pool).await.unwrap();
   let rows=PeopleRepository::global_search_filtered(&pool,"budget",Some(1),Some(&["notes".into()])).await.unwrap();
   assert_eq!(rows.len(),1);assert_eq!(rows[0].kind,"notes");assert!(rows[0].snippet.contains("budget notes"));
+  sqlx::raw_sql("CREATE TABLE transcript_annotations(id TEXT,meeting_id TEXT,transcript_id TEXT,kind TEXT,label TEXT,quote TEXT);INSERT INTO transcripts VALUES('t','a','Doorbell discussion','now','Host',12.5);INSERT INTO transcript_annotations VALUES('mark','a','t','bookmark','Budget decision',''),('highlight','a','t','highlight','Important','Doorbell');").execute(&pool).await.unwrap();
+  let rows=PeopleRepository::global_search_filtered(&pool,"doorbell",Some(1),Some(&["highlight".into()])).await.unwrap();
+  assert_eq!(rows.len(),1);assert_eq!(rows[0].kind,"highlight");assert_eq!(rows[0].transcript_id.as_deref(),Some("t"));assert_eq!(rows[0].audio_start_time,Some(12.5));
+  let rows=PeopleRepository::global_search_filtered(&pool,"decision",Some(1),Some(&["bookmark".into()])).await.unwrap();assert_eq!(rows[0].id,"mark");
+
  }
+}
+
+#[cfg(test)]mod attachment_result_diversity {
+ use super::*;
+ fn result(id:&str,kind:&str)->GlobalSearchResult{GlobalSearchResult{kind:kind.into(),id:id.into(),meeting_id:Some("m".into()),person_id:None,transcript_id:None,title:id.into(),snippet:"excerpt".into(),timestamp:None,speaker:None,audio_start_time:None,meeting_count:None,group_id:None,color:None}}
+ #[test]fn attachments_are_not_appended_after_an_already_full_result_limit(){let meetings=(0..20).map(|n|result(&n.to_string(),"transcript")).collect();let hits=interleave_search_results(meetings,vec![result("file","attachment")],5);assert_eq!(hits.len(),5);assert_eq!(hits[1].kind,"attachment");}
 }

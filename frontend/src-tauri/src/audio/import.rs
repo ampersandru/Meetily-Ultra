@@ -31,6 +31,9 @@ static QUEUED_IMPORT: AtomicBool = AtomicBool::new(false);
 
 /// Global flag to signal cancellation
 static IMPORT_CANCELLED: AtomicBool = AtomicBool::new(false);
+static IMPORT_ACTIVITY: std::sync::Mutex<Option<String>>=std::sync::Mutex::new(None);
+/// Route background cancellation only to the activity that owns the import engine.
+pub fn cancel_import_for_activity(id:&str){let owner=IMPORT_ACTIVITY.lock().unwrap();if owner.as_deref()==Some(id){cancel_import();}}
 
 /// RAII guard for IMPORT_IN_PROGRESS flag
 /// Ensures flag is cleared even if import panics or returns early
@@ -45,12 +48,14 @@ impl ImportGuard {
         {
             return Err("Import already in progress".to_string());
         }
+        *IMPORT_ACTIVITY.lock().unwrap()=crate::activity::current_id();
         Ok(ImportGuard)
     }
 }
 
 impl Drop for ImportGuard {
     fn drop(&mut self) {
+        *IMPORT_ACTIVITY.lock().unwrap()=None;
         QUEUED_IMPORT.store(false, Ordering::SeqCst);
         IMPORT_IN_PROGRESS.store(false, Ordering::SeqCst);
     }
@@ -285,6 +290,10 @@ pub async fn start_import<R: Runtime>(
     )
     .await
 }
+pub async fn start_import_dated<R: Runtime>(app:AppHandle<R>,source_path:String,title:String,language:Option<String>,model:Option<String>,provider:Option<String>,diarize:Option<bool>,diarization_engine:Option<String>,num_speakers:Option<usize>,date:Option<DateTime<Utc>>)->Result<ImportResult>{
+ if crate::import_queue::is_running(){return Err(anyhow!("A batch import owns the engine"));}
+ start_import_internal(app,source_path,title,language,model,provider,diarize,diarization_engine,num_speakers,false,date).await
+}
 pub async fn start_queued_import<R: Runtime>(
     app: AppHandle<R>,
     source_path: String,
@@ -447,7 +456,7 @@ async fn run_import<R: Runtime>(
     emit_progress(&app, "copying", 5, "Creating meeting folder...");
 
     // Check for cancellation
-    if IMPORT_CANCELLED.load(Ordering::SeqCst) {
+    if (IMPORT_CANCELLED.load(Ordering::SeqCst) || crate::activity::cancel_requested()) {
         return Err(anyhow!("Import cancelled"));
     }
 
@@ -485,7 +494,7 @@ async fn run_import<R: Runtime>(
     info!("Saved imported media to: {}", dest_path.display());
 
     // Check for cancellation
-    if IMPORT_CANCELLED.load(Ordering::SeqCst) {
+    if (IMPORT_CANCELLED.load(Ordering::SeqCst) || crate::activity::cancel_requested()) {
         // Cleanup: remove the meeting folder
         let _ = std::fs::remove_dir_all(&meeting_folder);
         return Err(anyhow!("Import cancelled"));
@@ -517,7 +526,7 @@ async fn run_import<R: Runtime>(
     emit_progress(&app, "resampling", 20, "Converting audio format...");
 
     // Check for cancellation
-    if IMPORT_CANCELLED.load(Ordering::SeqCst) {
+    if (IMPORT_CANCELLED.load(Ordering::SeqCst) || crate::activity::cancel_requested()) {
         let _ = std::fs::remove_dir_all(&meeting_folder);
         return Err(anyhow!("Import cancelled"));
     }
@@ -543,7 +552,7 @@ async fn run_import<R: Runtime>(
     emit_progress(&app, "vad", 25, "Detecting speech segments...");
 
     // Check for cancellation
-    if IMPORT_CANCELLED.load(Ordering::SeqCst) {
+    if (IMPORT_CANCELLED.load(Ordering::SeqCst) || crate::activity::cancel_requested()) {
         let _ = std::fs::remove_dir_all(&meeting_folder);
         return Err(anyhow!("Import cancelled"));
     }
@@ -567,7 +576,7 @@ async fn run_import<R: Runtime>(
                         vad_progress, segments_found
                     ),
                 );
-                !IMPORT_CANCELLED.load(Ordering::SeqCst)
+                !(IMPORT_CANCELLED.load(Ordering::SeqCst) || crate::activity::cancel_requested())
             },
         )?;
         Ok::<_,anyhow::Error>(if cohere_short_context { crate::cohere::labs::merge_short(segments,&audio_samples,cohere_window_ms) } else { segments })
@@ -627,7 +636,7 @@ async fn run_import<R: Runtime>(
     }
 
     // Check for cancellation
-    if IMPORT_CANCELLED.load(Ordering::SeqCst) {
+    if (IMPORT_CANCELLED.load(Ordering::SeqCst) || crate::activity::cancel_requested()) {
         let _ = std::fs::remove_dir_all(&meeting_folder);
         return Err(anyhow!("Import cancelled"));
     }
@@ -680,7 +689,8 @@ async fn run_import<R: Runtime>(
     let mut cohere_pending = std::collections::HashMap::new();
 
     for (i, segment) in processable_segments.iter().enumerate() {
-        if IMPORT_CANCELLED.load(Ordering::SeqCst) {
+        crate::activity::checkpoint().await?;
+        if (IMPORT_CANCELLED.load(Ordering::SeqCst) || crate::activity::cancel_requested()) {
             let _ = std::fs::remove_dir_all(&meeting_folder);
             return Err(anyhow!("Import cancelled"));
         }
@@ -770,7 +780,7 @@ async fn run_import<R: Runtime>(
         let count=all_transcripts.len();
         for (index,(text,start,end,words)) in all_transcripts.iter_mut().enumerate() {
             emit_progress(&app,"transcribing",80+(index*4/count.max(1)) as u32,&format!("Aligning Whisper words with Cohere ({}/{})",index+1,count));
-            if IMPORT_CANCELLED.load(Ordering::SeqCst) {return Err(anyhow!("Alignment cancelled"));}
+            if (IMPORT_CANCELLED.load(Ordering::SeqCst) || crate::activity::cancel_requested()) {return Err(anyhow!("Alignment cancelled"));}
             let source=processable_segments.iter().find(|s|s.start_timestamp_ms==*start && s.end_timestamp_ms==*end).ok_or_else(||anyhow!("Missing original alignment audio"))?;
             let mut aligned=Some(aligner.align(source.samples.clone(),language.clone(),text).await.map_err(anyhow::Error::msg)?);
             crate::cohere::offset_words(&mut aligned,*start/1000.0); *words=aligned;
@@ -789,7 +799,7 @@ async fn run_import<R: Runtime>(
     );
 
     // Check for cancellation
-    if IMPORT_CANCELLED.load(Ordering::SeqCst) {
+    if (IMPORT_CANCELLED.load(Ordering::SeqCst) || crate::activity::cancel_requested()) {
         let _ = std::fs::remove_dir_all(&meeting_folder);
         return Err(anyhow!("Import cancelled"));
     }
@@ -887,6 +897,7 @@ async fn run_import<R: Runtime>(
 
 /// Emit progress event
 fn emit_progress<R: Runtime>(app: &AppHandle<R>, stage: &str, progress: u32, message: &str) {
+    crate::activity::report(message,Some(progress as f64));
     let _ = app.emit(
         if QUEUED_IMPORT.load(Ordering::SeqCst) {
             "queue-import-progress"
@@ -1338,7 +1349,7 @@ mod tests {
         assert!(!is_import_in_progress());
 
         cancel_import();
-        assert!(IMPORT_CANCELLED.load(Ordering::SeqCst));
+        assert!((IMPORT_CANCELLED.load(Ordering::SeqCst) || crate::activity::cancel_requested()));
 
         // Reset
         IMPORT_CANCELLED.store(false, Ordering::SeqCst);

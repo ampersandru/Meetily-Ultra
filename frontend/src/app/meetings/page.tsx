@@ -94,6 +94,7 @@ export default function MeetingsPage() {
   const { groups, groupById, people } = useWorkspace();
   const { openImportDialog } = useImportDialog();
 
+  const [page,setPage]=useState(1);
   const [view,setView]=useState({...DEFAULT_MEETINGS_VIEW});
   const [preferencesLoaded,setPreferencesLoaded]=useState(false);
   const [now,setNow]=useState(()=>Date.now());
@@ -189,7 +190,11 @@ export default function MeetingsPage() {
     });
     return list.sort((a,b)=>compareMeetings(a,b,sort));
   }, [meetings, query, groupFilter, personFilter, personMeetings, view, sort, groupById,now,todayKey]);
-  const visible=useMemo(()=>limit==='all'?filtered:filtered.slice(0,limit),[filtered,limit]);
+  const pageCount=limit==='all'?1:Math.max(1,Math.ceil(filtered.length/limit));
+  const currentPage=Math.min(page,pageCount);
+  useEffect(()=>setPage(1),[view]);
+  const visible=useMemo(()=>limit==='all'?filtered:filtered.slice((currentPage-1)*limit,currentPage*limit),[filtered,limit,currentPage]);
+  const pagination=limit!=='all'&&pageCount>1?<nav aria-label="Meeting pages" className="my-4 flex flex-wrap items-center justify-center gap-3 text-xs"><Button size="sm" variant="outline" disabled={currentPage<=1} onClick={()=>setPage(currentPage-1)}>Previous page</Button><span>Page {currentPage} of {pageCount}</span><Button size="sm" variant="outline" disabled={currentPage>=pageCount} onClick={()=>setPage(currentPage+1)}>Next page</Button></nav>:null;
 
   const sections = useMemo(() => {
     if (sort !== 'newest' && sort !== 'oldest') return [{ title: SORT_LABELS[sort], meetings: visible }];
@@ -346,6 +351,7 @@ export default function MeetingsPage() {
           <Select value={sort} onValueChange={value=>setSort(value as MeetingSort)}><SelectTrigger className="h-8 w-36 text-xs" aria-label="Sort meetings"><SelectValue/></SelectTrigger><SelectContent>{Object.entries(SORT_LABELS).map(([value,label])=><SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select></div>
         </div>
 
+        {pagination}
         <div className="mt-5">
           {meetings.length === 0 ? (
             <EmptyState
@@ -430,6 +436,7 @@ export default function MeetingsPage() {
             </>
           )}
         </div>
+        {pagination}
       </div>
 
       {selecting && (

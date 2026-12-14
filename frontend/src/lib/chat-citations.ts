@@ -1,4 +1,7 @@
 export interface ChatSource {
+  attachmentId?:string|null;
+  attachmentChunkId?:string|null;
+  groupId?:string|null;
   meetingId: string;
   meetingTitle: string;
   sourceType: string;
@@ -7,6 +10,7 @@ export interface ChatSource {
   audioStartTime?: number | null;
 }
 export function sourceHref(source: ChatSource): string {
+  if(source.attachmentId){const params=new URLSearchParams({id:source.meetingId||source.groupId||"",attachment:source.attachmentId,section:"attachments"});if(source.attachmentChunkId)params.set("chunk",source.attachmentChunkId);return `${source.meetingId?"/meeting-details":"/groups"}?${params}`;}
   const params = new URLSearchParams({ id: source.meetingId });
   if (source.sourceType === "transcript") {
     if (source.transcriptId) params.set("t", source.transcriptId);

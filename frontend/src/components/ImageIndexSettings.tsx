@@ -2,6 +2,7 @@
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { VisualIndexSettings } from "./VisualIndexSettings";
 import { Images } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
@@ -39,7 +40,7 @@ export function ImageIndexSettings({
         <div>
           <h3 className="flex items-center gap-2 text-[15px] font-semibold">
             <Images className="h-4 w-4 text-af-accent" />
-            Index attached images
+            Image and Video Indexing
           </h3>
           <p className="mt-1 text-[13px] text-af-text-3">
             Include meeting screenshots and attached pictures in semantic
@@ -80,9 +81,9 @@ export function ImageIndexSettings({
       </div>
       {busy && <p role="status" className="text-xs text-af-text-3">Preparing image embeddings{percent==null?'…':` · ${percent}%`}</p>}
       <p className="text-xs text-af-text-3">
-        Reindex existing meetings after enabling. This finds visually related
-        screenshots; it does not add OCR or image descriptions to Ask AI.
+        Reindex existing meetings after enabling these options. OCR adds recognized text; visual matches do not create image descriptions.
       </p>
+      <VisualIndexSettings embedded />
     </section>
   );
 }

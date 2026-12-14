@@ -7,13 +7,14 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import {
   ArrowLeft,
   CalendarClock,
   MoreHorizontal,
+  FolderOpen,
   Mic,
   Pencil,
   Plus,
@@ -37,9 +38,14 @@ import {
 import { ActionItemsList } from '@/components/actions/ActionItemsList';
 import { ChatThread } from '@/components/chat/ChatThread';
 import { openGroupEditor } from '@/components/groups/GroupEditor';
+import { AttachmentsPanel } from '@/components/AttachmentsPanel';
+import { GroupSearch } from './GroupSearch';
+import { GroupLayout } from './GroupLayout';
+import { GroupBookmarks } from './GroupBookmarks';
 import { AddMeetingsDialog } from '@/components/groups/AddMeetingsDialog';
 import {
   announceChange,
+  openGroupLocalFolder,
   deleteGroup,
   getGroup,
   getMeetingNotes,
@@ -84,6 +90,7 @@ async function groupContext(detail: GroupDetail, openItems: ActionItem[]): Promi
 
 export function GroupDetailView({ groupId }: { groupId: string }) {
   const router = useRouter();
+  const focusAttachment=useSearchParams().get("attachment");
   const { meetings } = useSidebar();
   const [detail, setDetail] = useState<GroupDetail | null>(null);
   const [missing, setMissing] = useState(false);
@@ -163,7 +170,7 @@ export function GroupDetailView({ groupId }: { groupId: string }) {
     if (!detail) throw new Error('The group is still loading.');
     const key = `${detail.id}:${detail.meetings.map((meeting) => meeting.meetingId).join(',')}:${openItems?.length ?? 0}`;
     if (contextCache.current?.key !== key) contextCache.current = { key, text: await groupContext(detail, openItems ?? []) };
-    if (!contextCache.current.text.trim()) throw new Error('This group has no meetings to read yet.');
+
     const guidance = [
       `The context is a series of meetings in the group "${detail.name}", newest first, with their summaries, notes and the group's open action items. Name the meeting and date when you rely on one.`,
       history.length
@@ -172,7 +179,7 @@ export function GroupDetailView({ groupId }: { groupId: string }) {
     ]
       .filter(Boolean)
       .join('\n\n');
-    return invoke<string>('ask_live_assistant', { question, transcriptContext: contextCache.current.text, persona: guidance });
+    return invoke<string>('ask_group_attachments', { groupId, question, transcriptContext: contextCache.current.text, persona: guidance });
   };
 
   return (
@@ -216,6 +223,7 @@ export function GroupDetailView({ groupId }: { groupId: string }) {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-52">
+                <DropdownMenuItem onSelect={()=>{void openGroupLocalFolder(groupId).catch(error=>toast.error("Could not open group folder",{description:String(error)}));}}><FolderOpen/>Open Group Local Folder</DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setAdding(true)}>
                   <Plus />
                   Add meetings…
@@ -229,8 +237,8 @@ export function GroupDetailView({ groupId }: { groupId: string }) {
           </div>
         </header>
 
-        {detail && (
-          <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-af-border bg-af-panel-2/50 px-4 py-3 text-[13px]">
+        <GroupLayout key={groupId} groupId={groupId} focusId={focusAttachment?"attachments":undefined} focusKey={focusAttachment} widgets={[
+          {id:'schedule',title:'Time',content:detail ? (<div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-af-border bg-af-panel-2/50 px-4 py-3 text-[13px]">
             <CalendarClock className="h-4 w-4 text-af-text-3" />
             {schedule ? (
               <>
@@ -265,12 +273,10 @@ export function GroupDetailView({ groupId }: { groupId: string }) {
                 </button>
               </>
             )}
-          </div>
-        )}
-
-        <div className="mt-5 grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
-          <div className="flex min-w-0 flex-col gap-4">
-            <Panel
+          </div>) : <Skeleton className="h-16"/>},
+          {id:'search',title:'Search',content:<GroupSearch groupId={groupId}/>},
+          {id:'bookmarks',title:'Bookmarks and Highlights',content:<GroupBookmarks groupId={groupId}/>},
+          {id:'open',title:'Still open',content:(<Panel
               title="Still open"
               action={openItems && openItems.length > 0 ? <span className="text-xs tabular-nums text-af-text-4">{openItems.length}</span> : undefined}
             >
@@ -281,9 +287,8 @@ export function GroupDetailView({ groupId }: { groupId: string }) {
               ) : (
                 <ActionItemsList items={openItems} onItemsChange={setOpenItems} className="-mx-2" />
               )}
-            </Panel>
-
-            <Panel
+            </Panel>)},
+          {id:'meetings',title:'Meetings',content:(<Panel
               title="Meetings"
               action={
                 <Button size="xs" variant="ghost" onClick={() => setAdding(true)} disabled={!detail}>
@@ -326,11 +331,8 @@ export function GroupDetailView({ groupId }: { groupId: string }) {
                   })}
                 </ul>
               )}
-            </Panel>
-          </div>
-
-          <div className="flex min-w-0 flex-col gap-4">
-            <Panel title="People">
+            </Panel>)},
+          {id:'people',title:'People',content:(<Panel title="People">
               {!detail ? (
                 <Skeleton className="h-16" />
               ) : members.length === 0 ? (
@@ -353,22 +355,22 @@ export function GroupDetailView({ groupId }: { groupId: string }) {
                   ))}
                 </ul>
               )}
-            </Panel>
-
-            <Panel title="Ask about this group" className="flex h-[26rem] flex-col p-0 pt-4 [&>header]:px-4">
+            </Panel>)},
+          {id:'ask',title:'Ask AI',content:(<Panel title="Ask about this group" className="flex h-[26rem] flex-col p-0 pt-4 [&>header]:px-4">
               <ChatThread
                 historyKey={`group:${groupId}`}
                 ask={ask}
                 compact
                 emptyTitle="Ask across its meetings"
-                emptyHint="Answers use the group's recent summaries, notes and open action items."
+                emptyHint="Answers use the group's meetings and selected indexed attachments."
                 suggestions={['What happened last time?', 'What is still open?', 'What have we decided so far?']}
                 placeholder="Ask about this group…"
                 className="min-h-0 flex-1"
               />
-            </Panel>
-          </div>
-        </div>
+            </Panel>)},
+          {id:'attachments',title:'Attachments',content:<AttachmentsPanel groupId={groupId}/>},
+        ]}/>
+
       </div>
 
       {detail && <AddMeetingsDialog open={adding} onOpenChange={setAdding} group={{ id: detail.id, name: detail.name }} />}

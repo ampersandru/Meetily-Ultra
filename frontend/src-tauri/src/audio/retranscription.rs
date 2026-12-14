@@ -294,6 +294,7 @@ async fn run_retranscription<R: Runtime>(
     provider: Option<String>,
     vocabulary: Option<String>,
 ) -> Result<RetranscriptionResult> {
+    crate::activity::track(format!("Post-call transcription: {meeting_id}"), async {
     let folder_path = PathBuf::from(&meeting_folder_path);
     let audio_path = find_audio_file(&folder_path)?;
     let sources = find_retranscription_sources(&folder_path, &audio_path);
@@ -523,6 +524,7 @@ async fn run_retranscription<R: Runtime>(
     let mut cohere_pending = std::collections::HashMap::new();
 
     for (i, (segment, speaker_hint)) in processable_segments.iter().enumerate() {
+        crate::activity::checkpoint().await?;
         // Check for cancellation before each segment
         if RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst) {
             return Err(anyhow!("Retranscription cancelled"));
@@ -708,6 +710,7 @@ async fn run_retranscription<R: Runtime>(
         return Err(anyhow!("Retranscription cancelled"));
     }
 
+    crate::activity::checkpoint().await?;
     emit_progress(&app, &meeting_id, "saving", 80, "Saving transcripts...");
 
     // Save to database
@@ -880,6 +883,8 @@ async fn run_retranscription<R: Runtime>(
         duration_seconds,
         language,
     })
+
+    }).await
 }
 
 /// Emit progress event
@@ -890,6 +895,7 @@ fn emit_progress<R: Runtime>(
     progress: u32,
     message: &str,
 ) {
+    crate::activity::report(message,Some(progress as f64));
     let _ = app.emit(
         "retranscription-progress",
         RetranscriptionProgress {

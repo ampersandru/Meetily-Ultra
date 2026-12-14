@@ -21,6 +21,8 @@ export function MeetingIndexDetails({
     [data, setData] = useState<any>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const [queued,setQueued]=useState(false);
+  useEffect(()=>{let active=true;const poll=()=>void invoke<string[]>("get_indexing_meetings").then(ids=>{if(active)setQueued(ids.includes(meetingId));}).catch(()=>{});poll();const timer=setInterval(poll,1000);return()=>{active=false;clearInterval(timer);};},[meetingId]);
   const activeMeeting = useRef(meetingId);
   activeMeeting.current = meetingId;
   useEffect(() => {
@@ -112,7 +114,7 @@ export function MeetingIndexDetails({
               </details>
               <p className="text-xs text-af-text-3">
                 Only listed sources were vectorized. Recent edits may require
-                reindexing. Audio/images are not embedded.
+                reindexing. Images and video frames appear as their own listed sources when enabled.
               </p>
             </div>
           )}
@@ -122,7 +124,7 @@ export function MeetingIndexDetails({
             </p>
           )}
           <Button
-            disabled={busy}
+            disabled={busy||queued}
             onClick={() =>
               void (async () => {
                 setBusy(true);
@@ -140,7 +142,7 @@ export function MeetingIndexDetails({
               })()
             }
           >
-            {busy ? "Reindexing…" : "Reindex this meeting"}
+            {busy||queued ? "Indexing queued / running…" : "Reindex this meeting"}
           </Button>
         </DialogContent>
       </Dialog>

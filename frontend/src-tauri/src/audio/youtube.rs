@@ -3,7 +3,7 @@ use log::{debug, info};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use tauri::{AppHandle, Emitter, Runtime};
+use tauri::{AppHandle, Emitter, Runtime, Manager};
 use which::which;
 
 #[cfg(not(windows))]
@@ -21,6 +21,7 @@ pub struct YouTubeVideoInfo {
     pub duration_seconds: f64,
     pub thumbnail: Option<String>,
     pub description: Option<String>,
+    pub upload_date: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -184,6 +185,7 @@ pub async fn fetch_youtube_info<R: Runtime>(
         duration_seconds,
         thumbnail,
         description,
+        upload_date: val.get("upload_date").and_then(|v|v.as_str()).map(str::to_string),
     })
 }
 
@@ -207,53 +209,35 @@ pub async fn download_youtube_video<R: Runtime>(
     let output_template = target_dir.join("youtube_video.%(ext)s");
     let output_template_str = output_template.to_string_lossy().to_string();
 
-    let output = tokio::task::spawn_blocking({
-        let path = ytdlp_path.clone();
-        let target_url = url.to_string();
-        let tmpl = output_template_str.clone();
-        move || {
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                const CREATE_NO_WINDOW: u32 = 0x08000000;
-                Command::new(path)
-                    .args([
-                        "-f",
-                        "b[ext=mp4]/bv*[ext=mp4]+ba[ext=m4a]/b",
-                        "--merge-output-format",
-                        "mp4",
-                        "-o",
-                        &tmpl,
-                        "--no-playlist",
-                        &target_url,
-                    ])
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .output()
+    // Pause by terminating this owned downloader and resume its partial file with
+    // yt-dlp --continue. Never suspend a shared inference/SQLite worker thread.
+    loop {
+      crate::activity::checkpoint().await?;
+      let mut command=tokio::process::Command::new(&ytdlp_path);
+      command.args(["-f","b[ext=mp4]/bv*[ext=mp4]+ba[ext=m4a]/b","--merge-output-format","mp4","-o",&output_template_str,"--no-playlist","--continue","--newline","--progress-template","download:ULTRA:%(progress._percent_str)s",url]).kill_on_drop(true).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+      #[cfg(windows)]command.creation_flags(0x08000000);
+      #[cfg(unix)]{use std::os::unix::process::CommandExt;command.as_std_mut().process_group(0);}
+      let mut child=command.spawn()?;let pid=child.id();
+      use tokio::io::AsyncBufReadExt;
+      let mut lines=tokio::io::BufReader::new(child.stdout.take().ok_or_else(||anyhow!("Downloader stdout missing"))?).lines();
+      let stderr=child.stderr.take().ok_or_else(||anyhow!("Downloader stderr missing"))?;
+      let errors=tokio::spawn(async move{let mut lines=tokio::io::BufReader::new(stderr).lines();let mut tail=String::new();while let Ok(Some(line))=lines.next_line().await{tail.push_str(&line);if tail.len()>4000{tail=tail.chars().rev().take(2000).collect::<String>().chars().rev().collect();}}tail});
+      let mut interrupted=false;
+      loop {
+        tokio::select!{
+          line=lines.next_line()=>{match line?{Some(line)=>{if let Some(raw)=line.strip_prefix("ULTRA:"){if let Ok(percent)=raw.trim().trim_end_matches('%').trim().parse::<f64>(){crate::activity::report("Downloading YouTube video",Some(percent));}}},None=>break}},
+          _=tokio::time::sleep(std::time::Duration::from_millis(200))=>{
+            if crate::activity::cancel_requested()||crate::activity::pause_requested(){
+              #[cfg(windows)]if let Some(pid)=pid{let mut kill=tokio::process::Command::new("taskkill.exe");kill.args(["/PID",&pid.to_string(),"/T","/F"]).creation_flags(0x08000000);let _=kill.output().await;}
+              #[cfg(unix)]if let Some(pid)=pid{unsafe{libc::kill(-(pid as i32),libc::SIGKILL);}}
+              let _=child.kill().await;interrupted=true;break;
             }
-            #[cfg(not(windows))]
-            {
-                Command::new(path)
-                    .args([
-                        "-f",
-                        "b[ext=mp4]/bv*[ext=mp4]+ba[ext=m4a]/b",
-                        "--merge-output-format",
-                        "mp4",
-                        "-o",
-                        &tmpl,
-                        "--no-playlist",
-                        &target_url,
-                    ])
-                    .output()
-            }
+          }
         }
-    })
-    .await
-    .map_err(|e| anyhow!("Download task join error: {}", e))?
-    .map_err(|e| anyhow!("Failed to run yt-dlp download: {}", e))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(anyhow!("Failed to download YouTube video: {}", stderr.trim()));
+      }
+      let status=child.wait().await?;let errors=errors.await.unwrap_or_default();
+      if interrupted{crate::activity::checkpoint().await?;continue;}
+      if !status.success(){return Err(anyhow!("YouTube download failed: {errors}"));}break;
     }
 
     // Locate the downloaded file
@@ -305,7 +289,11 @@ pub async fn transcribe_youtube_url_command<R: Runtime>(
     diarize: Option<bool>,
     diarization_engine: Option<String>,
     num_speakers: Option<usize>,
+    processing: Option<crate::import_queue::Options>,
 ) -> Result<crate::audio::import::ImportResult, String> {
+    // Keep the IPC future small: nested transcription/summary/indexing state can
+    // otherwise exhaust the Windows worker stack while Tauri moves it to Tokio.
+    Box::pin(crate::activity::track(format!("YouTube import: {url}"), async {
     let app_clone = app.clone();
     let url_clone = url.clone();
 
@@ -314,16 +302,16 @@ pub async fn transcribe_youtube_url_command<R: Runtime>(
         return Err("Another import is already in progress".to_string());
     }
 
-    // 1. Fetch info for title if not provided
-    let video_title = match title {
-        Some(t) if !t.trim().is_empty() => t.trim().to_string(),
-        _ => {
-            let info = fetch_youtube_info(&app, &url_clone)
-                .await
-                .map_err(|e| format!("Could not fetch video info: {}", e))?;
-            info.title
-        }
-    };
+    let activity=crate::activity::start("YouTube import");
+    let options=processing.unwrap_or_default();
+    let info=fetch_youtube_info(&app,&url_clone).await.map_err(|e|e.to_string())?;
+    let video_title=title.filter(|t|!t.trim().is_empty()).unwrap_or(info.title);
+    let date=if options.use_file_date {
+      let raw=info.upload_date.as_deref().ok_or("YouTube did not provide an upload date")?;
+      Some(chrono::NaiveDate::parse_from_str(raw,"%Y%m%d").map_err(|e|e.to_string())?.and_hms_opt(0,0,0).unwrap().and_local_timezone(chrono::Local).earliest().ok_or("Upload date has no valid local midnight")?.with_timezone(&chrono::Utc))
+    }else{None};
+    crate::activity::checkpoint().await.map_err(|e|e.to_string())?;
+    activity.stage("Downloading video");
 
     // 2. Download video to temporary folder
     let temp_dir = tempfile::tempdir().map_err(|e| format!("Failed to create temp dir: {}", e))?;
@@ -331,9 +319,10 @@ pub async fn transcribe_youtube_url_command<R: Runtime>(
         .await
         .map_err(|e| format!("Download error: {}", e))?;
 
+    crate::activity::checkpoint().await.map_err(|e|e.to_string())?;
     // 3. Delegate to start_import
-    let result = crate::audio::import::start_import(
-        app_clone,
+    let result = Box::pin(crate::audio::import::start_import_dated(
+        app_clone.clone(),
         video_file.to_string_lossy().to_string(),
         video_title,
         language,
@@ -342,9 +331,38 @@ pub async fn transcribe_youtube_url_command<R: Runtime>(
         diarize,
         diarization_engine,
         num_speakers,
-    )
+        date,
+    ))
     .await
     .map_err(|e| format!("Import failed: {}", e))?;
 
+    let pool=app.state::<crate::state::AppState>().db_manager.pool().clone();
+    crate::media_index::set_meeting_video(&pool,&result.meeting_id,options.index_video_frames).await.map_err(|e|e.to_string())?;
+    if options.index_video_frames && !crate::media_index::load(&pool).await.map_err(|e|e.to_string())?.video_enabled {return Err("Transcription saved; enable video indexing in Indexing settings and reindex the meeting".into());}
+    crate::activity::checkpoint().await.map_err(|e|e.to_string())?;
+    if options.summary || options.reindex || options.index_video_frames {
+      activity.stage("Summary / indexing");
+      Box::pin(crate::meeting_batch::run_meeting(&app_clone,&result.meeting_id,&crate::meeting_batch::BatchOptions{transcribe:false,speakers:false,summary:options.summary,reindex:options.reindex||options.index_video_frames})).await?;
+    }
     Ok(result)
+
+    })).await
+}
+
+#[cfg(test)]
+mod stack_tests {
+    use super::*;
+    // Inspect the real IPC future type without constructing an AppHandle or
+    // starting downloads/inference. This catches state growth at the spawn boundary.
+    fn command_future_size<F: std::future::Future>(
+        _: fn(AppHandle<tauri::Wry>, String, Option<String>, Option<String>,
+            Option<String>, Option<String>, Option<bool>, Option<String>,
+            Option<usize>, Option<crate::import_queue::Options>) -> F,
+    ) -> usize { std::mem::size_of::<F>() }
+
+    #[test]
+    fn youtube_ipc_future_stays_within_worker_stack_budget() {
+        let bytes=command_future_size(transcribe_youtube_url_command::<tauri::Wry>);
+        assert!(bytes < 64 * 1024, "YouTube IPC future is {bytes} bytes");
+    }
 }

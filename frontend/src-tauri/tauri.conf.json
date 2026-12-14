@@ -1,7 +1,7 @@
 {
     "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
     "productName": "Meetily Ultra",
-    "version": "0.4.1",
+    "version": "0.4.2",
     "identifier": "com.ampersandru.meetily-ultra",
     "build": {
         "frontendDist": "../out",
@@ -114,6 +114,8 @@
             "cohere-helper/*",
             "templates/*.json",
             "resources/diarization/*",
+            "resources/ocr/*",
+            "resources/document-indexing/*",
             "runtime-deps/*",
             "installer-variants/*"
         ],

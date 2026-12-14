@@ -12,6 +12,7 @@ import { Toaster, toast } from 'sonner'
 import { X } from 'lucide-react'
 import "sonner/dist/styles.css"
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { attachmentDropHref, attachmentDropTarget, routeFileDrop } from '@/lib/attachment-drop';
 import { usePathname, useRouter } from 'next/navigation'
 import { launchRecording, requestRecordingStop } from '@/lib/recording-launch'
 import { listen, UnlistenFn } from '@tauri-apps/api/event'
@@ -170,6 +171,7 @@ export default function RootLayout({
 
   // Import audio state
   const [showDropOverlay, setShowDropOverlay] = useState(false)
+  const [dropAttachmentKind,setDropAttachmentKind]=useState<"meeting"|"group"|undefined>(undefined)
   const [showImportDialog, setShowImportDialog] = useState(false)
   const [importFilePath, setImportFilePath] = useState<string | null>(null)
   const [importFilePaths,setImportFilePaths]=useState<string[]>([])
@@ -396,8 +398,16 @@ export default function RootLayout({
 
   // Handle file drop for audio import
   const handleFileDrop = useCallback((paths: string[]) => {
-    if(paths.length){setImportFilePath(null);setImportFilePaths(paths);setShowImportDialog(true);}
-  }, []);
+    void routeFileDrop(paths,window.location,async(target,files)=>{
+      await invoke("add_attachments",{meetingId:target.meetingId,groupId:target.groupId,paths:files});
+      window.dispatchEvent(new Event("ultra-attachments-changed"));
+      const href=attachmentDropHref(target,window.location);
+      if(href)router.push(href);
+
+      toast.success("Files attached",{description:"Indexing starts automatically for enabled attachment types."});
+    },files=>{setImportFilePath(null);setImportFilePaths(files);setShowImportDialog(true);})
+      .catch(error=>toast.error("Could not attach files",{description:String(error)}));
+  }, [router]);
 
   // Listen for drag-drop events
   useEffect(() => {
@@ -409,6 +419,7 @@ export default function RootLayout({
     const setupListeners = async () => {
       // Dragging a file over the window shows the import overlay.
       const unlistenDragEnter = await listen('tauri://drag-enter', () => {
+        setDropAttachmentKind(attachmentDropTarget(window.location.pathname,window.location.search)?.kind);
         setShowDropOverlay(true);
       });
       if (cleanedUpRef.current) {
@@ -546,7 +557,7 @@ export default function RootLayout({
                                   </div>
                                 )}
                                 {/* Import audio overlay and dialog */}
-                                <ImportDropOverlay visible={showDropOverlay} />
+                                <ImportDropOverlay visible={showDropOverlay} attachmentKind={dropAttachmentKind} />
                                 <ConditionalImportDialog
                                   showImportDialog={showImportDialog}
                                   handleImportDialogClose={handleImportDialogClose}

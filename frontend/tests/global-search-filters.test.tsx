@@ -2,6 +2,7 @@ import React from "react";
 import { act, create } from "react-test-renderer";
 import { test, expect, mock } from "bun:test";
 const calls: any[] = [];
+const navigations:string[]=[];
 const events = new EventTarget();
 (globalThis as any).window = {
   addEventListener: events.addEventListener.bind(events),
@@ -10,7 +11,7 @@ const events = new EventTarget();
   clearTimeout,
 };
 mock.module("next/navigation", () => ({
-  useRouter: () => ({ push: () => {} }),
+  useRouter: () => ({ push: (url:string) => navigations.push(url) }),
   usePathname: () => "/",
 }));
 mock.module("@tauri-apps/api/core", () => ({
@@ -19,6 +20,7 @@ mock.module("@tauri-apps/api/core", () => ({
     if (name === "get_embedding_settings")
       return { defaultSearchMode: "hybrid" };
     return [
+      {kind:"video",id:"frame",meetingId:"m",title:"Video",snippet:"Frame",audioStartTime:12.34},
       {
         kind: "image",
         id: "pic",
@@ -30,6 +32,7 @@ mock.module("@tauri-apps/api/core", () => ({
     ];
   },
 }));
+mock.module("@/components/SearchVideoPreview",()=>({SearchVideoPreview:({frameId}:any)=><span data-frame-id={frameId}/>}));
 mock.module("@/components/SearchImagePreview", () => ({
   SearchImagePreview: ({ imageId }: any) => <span data-image-id={imageId} />,
 }));
@@ -90,7 +93,8 @@ test("all sources start selected, vector image hits render independently, and fi
     root.root
       .findAllByType("input")
       .filter((n: any) => n.props.type === "checkbox");
-  expect(boxes()).toHaveLength(8);
+  expect(boxes()).toHaveLength(12);
+  expect(boxes().map((n:any)=>n.parent.children.join(" ")).join(" ")).toContain("Bookmarks");
   expect(boxes().every((n: any) => n.props.checked)).toBe(true);
   await act(async () =>
     root.root
@@ -101,6 +105,12 @@ test("all sources start selected, vector image hits render independently, and fi
     await new Promise((r) => setTimeout(r, 280));
   });
   expect(root.root.findAllByProps({ "data-image-id": "pic" })).toHaveLength(1);
+  expect(root.root.findAllByProps({"data-frame-id":"frame"})).toHaveLength(1);
+  await act(async()=>root.root.findByProps({'data-value':'video-frame'}).props.onClick());
+  await act(async()=>{await new Promise(r=>setTimeout(r,150));});
+  expect(navigations.at(-1)).toContain('ts=12.34');expect(navigations.at(-1)).toContain('play=1');
+  await act(async()=>{events.dispatchEvent(new Event('open-global-search'));});
+  await act(async()=>root.root.findByProps({'aria-label':'Query'}).props.onChange({target:{value:'budget'}}));
   await act(async () =>
     boxes()[7].props.onChange({ target: { checked: false } }),
   );
@@ -112,5 +122,14 @@ test("all sources start selected, vector image hits render independently, and fi
       .sourceKinds,
   ).not.toContain("image");
   expect(root.root.findAllByProps({ "data-image-id": "pic" })).toHaveLength(0);
+  await act(async()=>root.root.findByProps({"aria-label":"Select no search types"}).props.onClick());
+  expect(boxes().every((n:any)=>!n.props.checked)).toBe(true);
+  await act(async()=>{await new Promise(r=>setTimeout(r,280));});
+  expect(calls.filter(([name])=>name==="api_global_search").at(-1)[1].sourceKinds).toEqual([]);
+  expect(root.root.findAllByProps({"data-frame-id":"frame"})).toHaveLength(0);
+  await act(async()=>root.root.findByProps({"aria-label":"Select all search types"}).props.onClick());
+  expect(boxes().every((n:any)=>n.props.checked)).toBe(true);
+  await act(async()=>{await new Promise(r=>setTimeout(r,280));});
+  expect(calls.filter(([name])=>name==="api_global_search").at(-1)[1].sourceKinds).toHaveLength(12);
   await act(async () => root.unmount());
 });

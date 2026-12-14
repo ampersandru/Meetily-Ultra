@@ -34,6 +34,7 @@ const doc = {
   ],
 };
 mock.module("@tauri-apps/api/core", () => ({
+  convertFileSrc:(path:string)=>path,
   invoke: async (name: string, args: any) => {
     calls.push([name, args]);
     if (name === "cohere_get_available_models") return [];

@@ -413,12 +413,13 @@ function MeetingDetailsContent() {
     );
   }
 
-  return <PageContent
+  return <PageContent key={meetingId}
     meeting={meetingDetails}
     summaryData={meetingSummary}
     summaryUserEdited={summaryUserEdited}
     focusTranscriptId={focusTranscriptId}
     focusTime={focusTime}
+    autoPlayFocus={searchParams.get("play")==="1"}
     isPostCallRecording={source === 'recording'}
     shouldAutoGenerate={shouldAutoGenerate}
     onAutoGenerateComplete={() => setShouldAutoGenerate(false)}

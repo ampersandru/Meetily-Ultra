@@ -5,3 +5,5 @@ pub mod provider;
 pub mod search;
 
 pub mod images;
+
+pub mod ranking;

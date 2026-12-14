@@ -694,6 +694,7 @@ pub async fn download_diarization_models<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     engine: Option<String>,
 ) -> Result<(), String> {
+    crate::activity::track("Downloading speaker detection models",async {
     let target = engine.unwrap_or_else(get_active_engine);
     let _optional_guard = if target == "nemotron" { Some(crate::optional_models::operation("nemotron")?) } else { None };
     if !matches!(target.as_str(), "pyannote" | "nemotron") { return Err("Unknown diarization engine".into()); }
@@ -713,6 +714,8 @@ pub async fn download_diarization_models<R: tauri::Runtime>(
         let _ = app.emit("diarization-engine-changed", "nemotron");
     }
     Ok(())
+
+    }).await
 }
 
 /// Rename every transcript segment belonging to one speaker in a meeting.
@@ -998,6 +1001,7 @@ pub async fn diarize_meeting<R: tauri::Runtime>(
     threshold: Option<f32>,
     engine: Option<String>,
 ) -> Result<MeetingDiarizationResult, String> {
+    crate::activity::track(format!("Speaker identification: {meeting_id}"), async {
     let _operation_guard = operation_guard().await;
     let pool = state.db_manager.pool();
     let selected_engine = engine.unwrap_or_else(get_active_engine);
@@ -1605,6 +1609,8 @@ pub async fn diarize_meeting<R: tauri::Runtime>(
         labeled: assignments.len(),
         assignments,
     })
+
+    }).await
 }
 
 async fn persist_speaker_labels(

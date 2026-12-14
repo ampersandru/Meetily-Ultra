@@ -4,10 +4,11 @@ import { getAudioFormatsDisplayList } from '@/constants/audioFormats';
 
 interface ImportDropOverlayProps {
   visible: boolean;
+  attachmentKind?: "meeting" | "group";
 }
 
 /** Shown while an audio file is dragged over the window. */
-export function ImportDropOverlay({ visible }: ImportDropOverlayProps) {
+export function ImportDropOverlay({ visible, attachmentKind }: ImportDropOverlayProps) {
   if (!visible) return null;
 
   return (
@@ -16,8 +17,8 @@ export function ImportDropOverlay({ visible }: ImportDropOverlayProps) {
         <span className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-af-accent/[0.12] text-af-accent">
           <Upload className="h-7 w-7" />
         </span>
-        <p className="text-lg font-semibold text-af-text">Drop to import this recording</p>
-        <p className="mt-1.5 text-sm text-af-text-3">{getAudioFormatsDisplayList()}</p>
+        <p className="text-lg font-semibold text-af-text">{attachmentKind ? `Drop to attach files to this ${attachmentKind}` : "Drop to import this recording"}</p>
+        <p className="mt-1.5 text-sm text-af-text-3">{attachmentKind ? "Documents, images and videos · automatically indexes enabled file types" : getAudioFormatsDisplayList()}</p>
       </div>
     </div>
   );
