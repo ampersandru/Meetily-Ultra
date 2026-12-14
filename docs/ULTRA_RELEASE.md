@@ -95,3 +95,16 @@ Both lacked a manifest. Windows then loaded default Common Controls v5 and faile
 before the Rust test runner started (0xC0000139). Retrying or changing GPU use cannot
 correct that missing activation metadata. Do not copy a system DLL into the bundle
 or skip native regressions to work around it.
+
+
+### Hosted v0.4.2 follow-up qualification
+The owned Windows native-test staging directory also contains the target's bundled
+FFmpeg as ffmpeg.exe. Relocating only app_lib.exe had hidden the decoder from
+current_exe()-relative lookup on clean hosted runners; developer PATH installations
+masked that gap locally. The test launcher executes the staged decoder's version
+check before running all import/media/checkpoint regressions. Tests are retained.
+The YouTube process-group cancellation code declares libc under cfg(unix), matching
+its macOS/Linux call sites; Windows continues to use taskkill. macOS compilation
+is qualified by the hosted rebuild rather than a Windows-only native check.
+
+Local qualification: all 517 native tests passed with the staged FFmpeg copy (16 opt-in tests ignored), including the four previously failing media tests. Both macOS targets require the new hosted compile run for platform qualification.

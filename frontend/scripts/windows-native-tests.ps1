@@ -73,6 +73,13 @@ function Invoke-UltraNativeTests {
     Copy-Item -LiteralPath $executable -Destination $prepared
     Set-UltraNativeTestManifest $prepared
     if($CompileOnly){return}
+    # Relocating the harness changes current_exe(). Tests must discover the same
+    # bundled decoder as the application, without relying on a developer's PATH.
+    $sidecar=Join-Path $PSScriptRoot "../src-tauri/binaries/ffmpeg-$Target.exe"
+    if(-not(Test-Path -LiteralPath $sidecar)){throw "Bundled test FFmpeg is missing: $sidecar"}
+    Copy-Item -LiteralPath $sidecar -Destination (Join-Path $stage 'ffmpeg.exe')
+    & (Join-Path $stage 'ffmpeg.exe') -version | Select-Object -First 1 | Write-Host
+    if($LASTEXITCODE -ne 0){throw 'Staged test FFmpeg cannot execute'}
     & $prepared @TestArgs
     if($LASTEXITCODE -ne 0){throw "Native regression executable failed with exit code $LASTEXITCODE"}
   } finally {
