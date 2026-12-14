@@ -95,3 +95,16 @@ Reordering uses the target's original position so moving downward works as well 
 upward. Focused handles also support Up/Down arrows. Pointer and keyboard tests
 cover persisted ordering. Inactive meeting-panel tabs retain accessible names and
 tooltips but show only icons; the selected tab shows its title to fit narrow panels.
+
+
+### Durable layout preferences
+Layouts now load from `group-layouts.json` in Tauri's application settings store,
+with one key per group. Existing WebView localStorage layouts migrate when no
+native value exists. Hydration must finish before writes or attachment-focus
+expansion; serialized explicit saves prevent older resize writes from overwriting
+newer state. Done waits for disk saving and stays in edit mode with an error if
+saving fails. The Done/Edit control follows visibility controls at the right edge.
+Still open defaults to a 420px maximum scrollable content height; explicit user
+resizes override that cap. Tests clear WebView storage before remounting to verify
+native-store restoration, group isolation, focus after hydration and the cap.
+Installed-app restart behavior still requires manual qualification.

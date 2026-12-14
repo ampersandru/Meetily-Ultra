@@ -1,7 +1,9 @@
 import React from "react";
 import { act, create } from "react-test-renderer";
-import { expect, test } from "bun:test";
+import { expect, test, mock } from "bun:test";
 const storage = new Map<string, string>();
+const disk = new Map<string, unknown>();
+mock.module("@tauri-apps/plugin-store",()=>({load:async()=>({get:async(key:string)=>disk.get(key),set:async(key:string,value:unknown)=>{disk.set(key,JSON.parse(JSON.stringify(value)));},save:async()=>{}})}));
 (globalThis as any).localStorage = {
   getItem: (key: string) => storage.get(key) ?? null,
   setItem: (key: string, value: string) => storage.set(key, value),
@@ -44,6 +46,7 @@ test("group layout persists reorder, width, collapse and visibility independentl
     root.root.findByProps({ "aria-label": "Hide Beta" }).props.onClick(),
   );
   await act(async () => root.unmount());
+  storage.clear(); // Simulate a fresh WebView: the native store must restore it.
   await act(async () => {
     root = create(<GroupLayout groupId="g" widgets={widgets} />);
   });
@@ -51,7 +54,7 @@ test("group layout persists reorder, width, collapse and visibility independentl
     root.root.findAllByProps({ "aria-label": "Beta layout box" }),
   ).toHaveLength(0);
   expect(root.root.findByProps({ "aria-label": "Expand Alpha" })).toBeDefined();
-  const saved = JSON.parse(storage.get("meetily:group-layout:g")!);
+  const saved = disk.get("meetily:group-layout:g") as any;
   expect(saved[0].id).toBe("b");
   expect(saved[1].columns).toBe(6);
   await act(async () => root.unmount());
@@ -94,3 +97,19 @@ test("following an attachment source reveals its hidden group widget", async () 
 });
 
 test("keyboard reordering moves the first widget down past its neighbor",async()=>{let root:any;await act(async()=>{root=create(<GroupLayout groupId="down" widgets={widgets}/>)});await act(async()=>root.root.findAllByType('button').find((n:any)=>n.children.includes('Edit layout')).props.onClick());await act(async()=>root.root.findByProps({'aria-label':'Move Alpha'}).props.onKeyDown({key:'ArrowDown',preventDefault(){}}));expect(root.root.findAllByType('section').map((n:any)=>n.props['aria-label'])).toEqual(['Beta layout box','Alpha layout box']);await act(async()=>root.unmount());});
+
+
+test("Still open is capped by default and Done is the last toolbar control",async()=>{
+ let root:any;
+ await act(async()=>{root=create(<GroupLayout groupId="cap" widgets={[{id:"open",title:"Still open",content:<p>Many actions</p>},...widgets]}/>)});
+ const section=root.root.findByProps({"aria-label":"Still open layout box"});
+ expect(section.findAllByType("div").some((n:any)=>n.props.style?.maxHeight===420)).toBe(true);
+ await act(async()=>root.root.findAllByType("button").find((n:any)=>n.children.includes("Edit layout")).props.onClick());
+ const done=root.root.findAllByType("button").find((n:any)=>n.children.includes("Done editing layout"));
+ expect(done.props.className).toContain("ml-auto");
+ const controls=done.parent.children.filter((n:any)=>typeof n!=="string");
+ expect(controls[controls.length-1]).toBe(done);
+ await act(async()=>done.props.onClick());
+ expect(disk.get("meetily:group-layout:cap")).toBeDefined();
+ await act(async()=>root.unmount());
+});

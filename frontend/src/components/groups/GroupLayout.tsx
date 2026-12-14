@@ -7,6 +7,8 @@ import {
   X,
   MoveDiagonal,
 } from "lucide-react";
+import { readGroupLayout, writeGroupLayout } from "@/lib/group-layout-storage";
+
 type Widget = { id: string; title: string; content: ReactNode };
 const defaultColumns = (id: string) =>
   ["open", "meetings"].includes(id)
@@ -37,9 +39,10 @@ export function GroupLayout({
   const [layout, setLayout] = useState<Placement[]>(() =>
     widgets.map((w) => ({ id: w.id, columns: defaultColumns(w.id) })),
   );
-  const [ready, setReady] = useState(false),
+  const [ready, setReady] = useState<string|null>(null),
     [edit, setEdit] = useState(false),
     [wide, setWide] = useState(false);
+  const [saveError,setSaveError]=useState("");
   const grid = useRef<HTMLDivElement>(null);
   const [dragging,setDragging]=useState<string|null>(null);
   const moving=useRef<{id:string;x:number;y:number;lastTarget?:string}|null>(null);
@@ -51,8 +54,11 @@ export function GroupLayout({
     height: number;
   } | null>(null);
   useEffect(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(key) || "[]");
+    let cancelled=false;
+    setReady(null);
+    void (async()=>{try {
+      const saved = await readGroupLayout(key);
+      if(cancelled)return;
       if (Array.isArray(saved)) {
         const ids = new Set(widgets.map((w) => w.id));
         const seen = new Set<string>();
@@ -77,14 +83,16 @@ export function GroupLayout({
             .map((w) => ({ id: w.id, columns: defaultColumns(w.id) })),
         ]);
       }
-    } catch {}
-    setReady(true);
+    } catch {if(!cancelled)setSaveError("Could not load the saved layout. Changes will not overwrite it.");return;}
+    setReady(key);
+    })();
+    return ()=>{cancelled=true;};
   }, [key]);
   useEffect(() => {
-    if (ready)
-      try {
-        localStorage.setItem(key, JSON.stringify(layout));
-      } catch {}
+    if(ready!==key)return;
+    let cancelled=false;
+    void writeGroupLayout(key,layout).then(()=>{if(!cancelled)setSaveError("");}).catch(()=>{if(!cancelled)setSaveError("Could not save the layout. Try Done editing layout again.");});
+    return ()=>{cancelled=true;};
   }, [key, ready, layout]);
   useEffect(() => {
     if (!grid.current) return;
@@ -114,7 +122,7 @@ export function GroupLayout({
     return () => observer.disconnect();
   }, [layout.map((p) => `${p.id}:${p.hidden}:${p.collapsed}`).join(",")]);
   useEffect(() => {
-    if (!focusId) return;
+    if (!focusId || ready!==key) return;
     setLayout((old) =>
       old.map((p) =>
         p.id === focusId ? { ...p, hidden: false, collapsed: false } : p,
@@ -126,7 +134,7 @@ export function GroupLayout({
         ?.scrollIntoView({ block: "start" }),
     );
     return () => cancelAnimationFrame(frame);
-  }, [focusId,focusKey]);
+  }, [focusId,focusKey,ready,key]);
   const update = (id: string, patch: Partial<Placement>) =>
     setLayout((old) => old.map((p) => (p.id === id ? { ...p, ...patch } : p)));
   // Native Windows file-drop handling intercepts HTML5 dragging. Pointer capture
@@ -137,12 +145,6 @@ export function GroupLayout({
   return (
     <div className="mt-5 space-y-3">
       <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
-        <button
-          className="rounded border border-af-border px-2 py-1"
-          onClick={() => setEdit(!edit)}
-        >
-          {edit ? "Done editing layout" : "Edit layout"}
-        </button>
         {edit && (
           <>
             <button
@@ -169,7 +171,15 @@ export function GroupLayout({
             ))}
           </>
         )}
+        <button
+          className="ml-auto shrink-0 rounded border border-af-border px-2 py-1"
+          disabled={ready!==key}
+          onClick={async () => {if(!edit){setEdit(true);return;}try{await writeGroupLayout(key,layout);setSaveError("");setEdit(false);}catch{setSaveError("Could not save the layout. Please try again.");}}}
+        >
+          {edit ? "Done editing layout" : "Edit layout"}
+        </button>
       </div>
+      {saveError&&<p role="alert" className="text-xs text-red-600">{saveError}</p>}
       <div
         ref={grid}
         onPointerMove={event=>{const drag=moving.current;if(!drag||Math.hypot(event.clientX-drag.x,event.clientY-drag.y)<8)return;const target=(document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-widget-id]') as HTMLElement|null)?.dataset.widgetId;if(target&&target!==drag.id&&target!==drag.lastTarget){drag.lastTarget=target;moveWidget(drag.id,target);}}}
@@ -255,7 +265,7 @@ export function GroupLayout({
                 {!p.collapsed && (
                   <div
                     className={`min-w-0 overflow-auto [&>*]:min-h-0 ${p.height ? "[&>*]:h-full" : ""}`}
-                    style={p.height ? { height: p.height } : undefined}
+                    style={p.height ? { height: p.height } : p.id==="open" ? {maxHeight:420} : undefined}
                   >
                     {widget.content}
                   </div>
