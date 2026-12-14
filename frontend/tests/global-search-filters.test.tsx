@@ -122,5 +122,14 @@ test("all sources start selected, vector image hits render independently, and fi
       .sourceKinds,
   ).not.toContain("image");
   expect(root.root.findAllByProps({ "data-image-id": "pic" })).toHaveLength(0);
+  await act(async()=>root.root.findByProps({"aria-label":"Select no search types"}).props.onClick());
+  expect(boxes().every((n:any)=>!n.props.checked)).toBe(true);
+  await act(async()=>{await new Promise(r=>setTimeout(r,280));});
+  expect(calls.filter(([name])=>name==="api_global_search").at(-1)[1].sourceKinds).toEqual([]);
+  expect(root.root.findAllByProps({"data-frame-id":"frame"})).toHaveLength(0);
+  await act(async()=>root.root.findByProps({"aria-label":"Select all search types"}).props.onClick());
+  expect(boxes().every((n:any)=>n.props.checked)).toBe(true);
+  await act(async()=>{await new Promise(r=>setTimeout(r,280));});
+  expect(calls.filter(([name])=>name==="api_global_search").at(-1)[1].sourceKinds).toHaveLength(12);
   await act(async () => root.unmount());
 });

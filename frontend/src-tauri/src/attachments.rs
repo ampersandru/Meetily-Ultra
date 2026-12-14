@@ -227,6 +227,7 @@ pub async fn add_attachments(
     state: State<'_, AppState>,
     meeting_id: Option<String>,
     group_id: Option<String>,
+    paths: Option<Vec<String>>,
 ) -> Result<Vec<Attachment>, String> {
     let pool = state.db_manager.pool().clone();
     let (scope, owner) = match (&meeting_id, &group_id) {
@@ -255,7 +256,9 @@ pub async fn add_attachments(
     if !owner.map_err(|e| e.to_string())? {
         return Err("Attachment owner no longer exists".into());
     }
-    let paths = tokio::task::spawn_blocking(move || {
+    // Native dropped paths use the same owner validation, managed copy and durable
+    // auto-index admission as the picker; no second WebView-owned queue is created.
+    let paths = if let Some(paths)=paths {paths} else {tokio::task::spawn_blocking(move || {
         app.dialog()
             .file()
             .blocking_pick_files()
@@ -265,7 +268,7 @@ pub async fn add_attachments(
             .collect::<Vec<_>>()
     })
     .await
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())?};
     if paths.len() > 100 {
         return Err("Choose at most 100 attachments per upload".into());
     }

@@ -83,11 +83,14 @@ export function AttachmentsPanel({
   useEffect(() => {
     active.current = true;
     void load();
+    const refresh=()=>void load();
+    window.addEventListener("ultra-attachments-changed",refresh);
     const timer = setInterval(() => void load(), 2000);
     return () => {
       active.current = false;
       version.current++;
       clearInterval(timer);
+      window.removeEventListener("ultra-attachments-changed",refresh);
     };
   }, [load]);
   const view = useCallback(async (id: string) => {

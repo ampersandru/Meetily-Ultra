@@ -25,7 +25,7 @@ let rows = [
     status: "indexed",
   },
 ];
-(globalThis as any).window = { confirm: () => true };
+(globalThis as any).window = Object.assign(new EventTarget(),{ confirm: () => true });
 mock.module("@tauri-apps/api/core", () => ({
   convertFileSrc: (v: string) => v,
   invoke: async (name: string, args: any) => {

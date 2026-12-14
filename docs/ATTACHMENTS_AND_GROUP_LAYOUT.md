@@ -165,3 +165,24 @@ The pinned renderer requires Rust 1.92+; release workflows already use 1.97.1.
 Reference: https://docs.rs/hayro/0.10.0/hayro/ .
 
 Executed qualification: Document Indexing UI checks and TypeScript passed. Native CUDA suite passed 513 checks serially (16 opt-in tests ignored), including the real generated two-page render/text fixture. The initial parallel run passed 511 checks but two existing MCP socket tests reported Windows connection resets; both passed in the serial rerun. No installer build or physical GPU inference test was run for this addition.
+
+
+### Context-aware attachment drops
+The single root Tauri drop listener resolves the current URL at drop time. Meeting
+and group detail routes send all dropped paths to `add_attachments`; All meetings
+and other routes retain recording import. The native command accepts optional paths
+or opens the existing picker when omitted. Both paths validate the same owner,
+regular-file/size/count limits and UUID-owned storage, then admit auto-index work
+natively according to Document/Image/Video Indexing opt-ins. Dropping does not enable
+remote uploads or download models behind disabled settings. The overlay names the
+attachment destination, failures never fall through to new meeting import, and an
+attachment-change event refreshes the destination panel immediately. Route tests
+cover both owners, static-export paths, multi-file drops and failed upload isolation.
+Physical native drag/drop and installer verification remain manual checks.
+
+Global search's source filter also provides Select All and Select None. Both
+update the same sourceKinds state used by native retrieval and visible results;
+Select None sends an explicit empty filter rather than falling back to all types.
+The global-search test covers both bulk selections and their native arguments.
+
+Executed qualification: five targeted frontend checks and TypeScript passed. Native CUDA suite passed 513 tests serially with 16 opt-in tests ignored. No installer build or physical drag/drop test was performed for this update.

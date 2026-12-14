@@ -428,6 +428,11 @@ export default function GlobalSearchDialog() {
       </div>
 
       <div aria-label="Search sources" className="flex flex-wrap gap-x-3 gap-y-2 border-b border-af-border px-4 py-2 text-xs">
+        <div className="flex w-full items-center gap-3">
+          <span className="mr-auto text-af-text-3">Search types</span>
+          <button type="button" aria-label="Select all search types" className="text-af-accent hover:underline" onClick={()=>setSourceKinds(RESULT_GROUPS.map(group=>group.kind))}>Select All</button>
+          <button type="button" aria-label="Select no search types" className="text-af-accent hover:underline" onClick={()=>setSourceKinds([])}>Select None</button>
+        </div>
         {RESULT_GROUPS.map(({kind,heading})=><label key={kind} className="flex items-center gap-1"><input type="checkbox" checked={sourceKinds.includes(kind)} onChange={e=>setSourceKinds(old=>e.target.checked?[...old,kind]:old.filter(k=>k!==kind))}/>{{meeting:'Meetings',action:'Action Items',transcript:'Transcript',summary:'Summary',person:'People',group:'Groups',image:'Images',video:'Video',notes:'Notes',bookmark:'Bookmarks',highlight:'Highlights',attachment:'Attachments'}[kind]??heading}</label>)}
         {searchMode==='keyword' && sourceKinds.includes('image') && <p className="w-full text-af-text-3">Image matches use Hybrid or Semantic search.</p>}
       </div>
