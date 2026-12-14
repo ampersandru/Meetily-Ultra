@@ -22,3 +22,11 @@ test("source offsets and word timings survive grouping and streaming",()=>{
 });
 
 test("display rows can span pauses while respecting the minute cap",()=>{expect(mergeTranscriptTurns([row("a",0,2),row("b",8,10)],Infinity,60)).toHaveLength(1);expect(mergeTranscriptTurns([row("a",0,2),row("b",61,63)],Infinity,60)).toHaveLength(2);});
+
+test("overlapping ASR windows stay together without shrinking row duration",()=>{
+ const turns=mergeTranscriptTurns([row("a",16,34),row("b",32,36),row("c",35,35.5),row("d",37,44)],Infinity,60);
+ expect(turns).toHaveLength(1);expect(turns[0].endTime).toBe(44);
+ expect(turns[0].parts.map(p=>[p.timestamp,p.endTime])).toEqual([[16,34],[32,36],[35,35.5],[37,44]]);
+ expect(mergeTranscriptTurns([row("a",0,59),row("b",58,62)],Infinity,60)).toHaveLength(2);
+ expect(mergeTranscriptTurns([row("a",5,10),row("b",4,8)],Infinity,60)).toHaveLength(2);
+});

@@ -12,8 +12,11 @@ export function mergeTranscriptTurns(segments: TranscriptPart[], maxGapSecs=2.5,
   for(const segment of segments){
     const last=out[out.length-1];
     const gap=last ? segment.timestamp-(last.endTime??last.timestamp) : Infinity;
-    const end=segment.endTime??segment.timestamp;
-    if(last&&!last.imagesAfter?.length&&speakerKey(last.speaker)===speakerKey(segment.speaker)&&gap>=0&&gap<=maxGapSecs&&end-last.timestamp<=maxDurationSecs){
+    const end=Math.max(last?.endTime??last?.timestamp??segment.timestamp,segment.endTime??segment.timestamp);
+    // ASR windows may overlap even for consecutive speech. Order by start,
+    // rather than requiring the next window to begin after the prior end.
+    const chronological=!last||segment.timestamp>=last.parts[last.parts.length-1].timestamp;
+    if(last&&!last.imagesAfter?.length&&speakerKey(last.speaker)===speakerKey(segment.speaker)&&chronological&&gap<=maxGapSecs&&end-last.timestamp<=maxDurationSecs){
       const separator=/\s$/.test(last.text)||/^\s/.test(segment.text)?"":" ";
       last.parts.push({...segment,separatorBefore:separator});
       last.text+=separator+segment.text;

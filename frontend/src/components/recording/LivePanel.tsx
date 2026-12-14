@@ -204,7 +204,7 @@ export function LivePanel({
   return (
     <Tabs value={tab} onValueChange={(value) => onTabChange(value as LivePanelTab)} className="flex h-full min-h-0 flex-col">
       <div className="shrink-0 border-b border-af-border px-3 py-2.5">
-        <TabsList className="flex w-full gap-1">
+        <TabsList className="inline-flex w-fit max-w-full gap-1">
           {([
             ['speakers','Speakers',Users],['notes','Notes',NotebookPen],
             ['bookmarks','Bookmarks',Bookmark],['ask','Ask AI',Sparkles],['search','Search',Search],
