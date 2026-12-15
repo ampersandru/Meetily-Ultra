@@ -53,3 +53,15 @@ export function persistForwardSpeaker(id: string, channel: string, sequence: num
   edits.forward = [...(edits.forward ?? []).filter(edit => edit.channel !== channel || edit.sequence !== sequence), { channel, sequence, name: name.trim() }];
   localStorage.setItem(key(id), JSON.stringify(edits));
 }
+
+/** Explicit edits, not a model-provided name, authorize automatic enrollment. */
+export function speakerConfirmationLookup(id:string|null):(sequence:number,source?:string,channel?:string)=>boolean {
+ if(!id)return ()=>false;
+ // Parse once for a render/save batch, not once per historical transcript row.
+ const edits=read(id);
+ return (sequence,source,channel)=>Object.hasOwn(edits.turns,String(sequence)) || !!edits.forward?.some(e=>e.channel===channel&&sequence>=e.sequence)
+   || !!source&&Object.hasOwn(edits.aliases,source);
+}
+export function speakerWasConfirmed(id:string|null,sequence:number,source?:string,channel?:string):boolean {
+ return speakerConfirmationLookup(id)(sequence,source,channel);
+}

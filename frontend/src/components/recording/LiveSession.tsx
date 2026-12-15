@@ -1,4 +1,7 @@
 'use client';
+import {activeSpeakerMeeting,speakerConfirmationLookup} from '@/lib/live-speaker-edits';
+import {invoke} from '@tauri-apps/api/core';
+import {LiveTranscriptionStatus} from './LiveTranscriptionStatus';
 import {addLiveAnnotation,readLiveAnnotations} from '@/lib/live-annotations';
 import {ANNOTATIONS_CHANGED,type Annotation} from '@/lib/transcript-editor';
 
@@ -31,7 +34,7 @@ import { formatClock } from '@/lib/dates';
 import type { LiveLine } from '@/lib/live-context';
 import { useLabs } from '@/hooks/useLabs';
 import { isDuplicatedMicCaption, previewHasFinalTurn } from '@/lib/nearLiveCaptions';
-import { speakerKey, replaceSpeakerComponent } from '@/utils/speakerUtils';
+import { isUserSpeaker, speakerKey, replaceSpeakerComponent } from '@/utils/speakerUtils';
 
 const PANEL_KEY = 'af-live-panel-open';
 const PANEL_WIDTH = 340;
@@ -219,6 +222,7 @@ export function LiveSession({
   };
 
   const segments = useMemo(() => {
+    const confirmed=speakerConfirmationLookup(activeSpeakerMeeting());
     const saved = transcripts.map((t) => ({
       id: t.id,
       timestamp: t.audio_start_time ?? 0,
@@ -227,6 +231,7 @@ export function LiveSession({
       confidence: t.confidence,
       speaker: t.speaker,
       speakerChannel: t.speaker_channel,
+      automaticSpeakerMatch: !!t.speaker_channel&&t.speaker!==t.speaker_channel&&!isUserSpeaker(t.speaker)&&!confirmed(t.sequence_id??-1,t.raw_speaker??t.speaker,t.speaker_channel),
       words: t.words,
     }));
     return saved;
@@ -322,6 +327,7 @@ export function LiveSession({
           </div>
         </header>
 
+        <LiveTranscriptionStatus/>
         <div className="relative min-h-0 flex-1">
           <VirtualizedTranscriptView
             segments={segments}
@@ -421,7 +427,11 @@ export function LiveSession({
           const target = to.trim() || genericLabel();
           if (scope === 'future' && identity?.transcriptId) await separateSpeaker(identity.transcriptId, target);
           else if (scope === 'line' && identity?.transcriptId) reassignSegment(identity.transcriptId, replaceSpeakerComponent(identity.speaker, from, target));
-          else renameSpeaker(from, target);
+          else {
+            const channel=transcripts.find(t=>t.id===identity?.transcriptId)?.speaker_channel;
+            if(channel){await invoke('detach_live_voice_match',{speakerChannel:channel});renameSpeaker(channel,target);}
+            renameSpeaker(from,target);
+          }
         }}
         onMerge={(source, target) => mergeSpeakers(source, target)}
         colorIndexOf={(label) => colorIndices.get(speakerKey(label))}

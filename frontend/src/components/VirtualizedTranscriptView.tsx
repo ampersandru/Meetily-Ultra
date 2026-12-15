@@ -222,6 +222,7 @@ const TurnRow = memo(function TurnRow({
               ) : (
                 <span className={cn('text-xs font-semibold', speakerColor(speaker, colorIndex))}>{label}</span>
               )}
+              {turn.parts.some(p=>p.automaticSpeakerMatch)&&<span className="text-[9px] text-af-text-4" title="Automatic voice match — confirm or correct this name before learning">Auto</span>}
               {!turn.provisional && !turn.displayOnlySpeakerTurn && !onSpeakerClick && onMergeSpeaker && (
                 <button
                   type="button"

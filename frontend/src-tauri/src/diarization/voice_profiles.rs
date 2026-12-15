@@ -153,6 +153,8 @@ struct LiveMatcher {
     pending: HashMap<String, Vec<f32>>,
     pending_end: HashMap<String, f64>,
     validated_end: HashMap<String, f64>,
+    decisions: HashMap<String, LiveIdentity>,
+    rejected: HashMap<String, std::collections::HashSet<String>>,
     blocked: std::collections::HashSet<String>,
 }
 
@@ -164,7 +166,7 @@ pub fn start_live_matcher() -> Result<()> {
     let profiles = load_for_matching()?;
     if profiles.is_empty() { return Ok(()); }
     let models = DiarizationModels::load(&super::diarization_model_dir())?;
-    *guard = Some(LiveMatcher { models, profiles, evidence: HashMap::new(), pending: HashMap::new(), pending_end: HashMap::new(), validated_end: HashMap::new(), blocked: Default::default() });
+    *guard = Some(LiveMatcher { models, profiles, evidence: HashMap::new(), pending: HashMap::new(), pending_end: HashMap::new(), validated_end: HashMap::new(), decisions: HashMap::new(), rejected: HashMap::new(), blocked: Default::default() });
     Ok(())
 }
 
@@ -176,11 +178,13 @@ pub fn stop_live_matcher() {
 pub fn name_live_nemotron_turn(label: &str, samples: &[f32], start_seconds: f64) -> Option<String> {
     // Only diarizer-confirmed single-speaker ranges are biometric evidence.
     let ranges = super::live_nemotron::clear_audio_ranges(label, start_seconds, samples.len());
-    if ranges.is_empty() { return None; }
+    let no_clear=ranges.is_empty();
     let mut guard = LIVE_MATCHER.lock().ok()?;
     let matcher = guard.as_mut()?;
     if matcher.blocked.contains(label) { return None; }
+    if no_clear {let state=matcher.decisions.entry(label.into()).or_default();state.unvalidated_samples=state.unvalidated_samples.saturating_add(samples.len());}
     for (first, last) in ranges.into_iter().take(MATCH_TURNS) {
+        let Some((first,last))=fresh_live_range(first,last,start_seconds,matcher.pending_end.get(label).copied()) else {continue;};
         let start = start_seconds + first as f64 / 16_000.0;
         let end = start_seconds + last as f64 / 16_000.0;
         let pending = matcher.pending.entry(label.to_string()).or_default();
@@ -188,6 +192,7 @@ pub fn name_live_nemotron_turn(label: &str, samples: &[f32], start_seconds: f64)
             if end <= *previous_end { continue; } // Never count replayed/out-of-order audio twice.
             if start < *previous_end - 0.001 || start > *previous_end + 0.25 { pending.clear(); }
         }
+        let state=matcher.decisions.entry(label.into()).or_default();state.unvalidated_samples=state.unvalidated_samples.saturating_add(last-first);
         append_live_profile_audio(pending, &samples[first..last]);
         matcher.pending_end.insert(label.to_string(), end);
         if pending.len() < 32_000 { continue; }
@@ -195,18 +200,57 @@ pub fn name_live_nemotron_turn(label: &str, samples: &[f32], start_seconds: f64)
         match matcher.models.embed(&audio).ok().and_then(normalized_vector) {
             Some(vector) => {
                 let evidence=matcher.evidence.entry(label.to_string()).or_default();
-                update_live_evidence(evidence,vector,&matcher.profiles);
+                push_match_evidence(evidence,vector);
+                let rejected=matcher.rejected.get(label);
+                let eligible:Vec<_>=matcher.profiles.iter().filter(|p|!rejected.is_some_and(|ids|ids.contains(&p.person_id))).cloned().collect();
+                advance_live_identity(matcher.decisions.entry(label.into()).or_default(),evidence,&eligible);
                 matcher.validated_end.insert(label.to_string(),end);
             },
             None => log::debug!("Named voice matching: unusable sample for {label}"),
         }
     }
-    // Short chunks can borrow only recently validated evidence, never a name
-    // from an earlier turn indefinitely while no new usable sample is produced.
-    let validated=*matcher.validated_end.get(label)?;
-    if start_seconds + samples.len() as f64 / 16_000.0 - validated > 2.0 { return None; }
-    let vectors = matcher.evidence.get(label)?;
-    confirmed_match(vectors, &matcher.profiles).map(|profile| profile.name.clone())
+    let decision=matcher.decisions.get_mut(label)?;
+    // Count active speech without usable biometric samples, not wall time: a
+    // silent channel can return later without losing its identity. Once withdrawn, this channel stays review-only.
+    if decision.unvalidated_samples>8*16_000{decision.person_id=None;decision.review_only=true;}
+    let person=decision.person_id.as_ref()?;
+    matcher.profiles.iter().find(|p|&p.person_id==person).map(|p|p.name.clone())
+}
+
+/// Retain only samples newer than the previous exclusive end. Partial ASR
+/// window overlap must not become a second independent biometric observation.
+fn fresh_live_range(first:usize,last:usize,start_seconds:f64,previous_end:Option<f64>)->Option<(usize,usize)>{
+    let first=previous_end.map(|end|first.max(((end-start_seconds)*16_000.0).round().max(0.0) as usize)).unwrap_or(first);
+    (first<last).then_some((first,last))
+}
+#[derive(Default)]
+struct LiveIdentity {person_id:Option<String>,contradictions:usize,review_only:bool,unvalidated_samples:usize}
+fn advance_live_identity(state:&mut LiveIdentity,vectors:&[Vec<f32>],profiles:&[VoiceProfile]) {
+    state.unvalidated_samples=0;
+    if state.review_only{return;}
+    if let Some(person)=state.person_id.as_ref(){
+        if vectors.last().and_then(|v|best_match(v,profiles)).is_some_and(|p|&p.person_id==person){state.contradictions=0;}
+        else{state.contradictions+=1;if state.contradictions>=3{state.person_id=None;state.review_only=true;}}
+        return;
+    }
+    // Initial automatic names need at least four independent windows; shorter
+    // evidence remains a review suggestion. A withdrawn name never auto-binds again.
+    if vectors.len()<4{return;}
+    if let Some(candidate)=confirmed_match(vectors,profiles){
+        if vectors.iter().rev().take(4).all(|v|best_match(v,profiles).is_some_and(|p|p.person_id==candidate.person_id)){
+            state.person_id=Some(candidate.person_id.clone());state.contradictions=0;
+        }
+    }
+}
+#[tauri::command]
+pub fn reject_live_voice_candidate(speaker:String,person_id:String)->Result<(),String>{
+    if !speaker.starts_with("Speaker "){return Err("Choose a remote speaker channel".into());}
+    let mut lock=LIVE_MATCHER.lock().map_err(|e|e.to_string())?;
+    let Some(m)=lock.as_mut() else {drop(lock);super::online::detach_voice_match(&speaker);return Ok(());};
+    m.rejected.entry(speaker.clone()).or_default().insert(person_id.clone());
+    let state=m.decisions.entry(speaker).or_default();
+    if state.person_id.as_ref()==Some(&person_id){state.person_id=None;state.review_only=true;}
+    Ok(())
 }
 
 fn update_live_evidence(evidence: &mut Vec<Vec<f32>>, vector: Vec<f32>, profiles: &[VoiceProfile]) {
@@ -409,6 +453,29 @@ fn automatic_update_allowed(person_id: &str, share: &VoiceSource, profiles: &[Vo
         || best_match(&share.sum, profiles).is_some_and(|profile| profile.person_id == person_id)
 }
 
+#[derive(Clone,serde::Deserialize)]
+pub struct ConfirmedRange {pub speaker:String,pub start:f64,pub end:f64}
+pub async fn confirmation_ranges(pool:&SqlitePool,meeting:&str)->Result<Vec<(String,f64,f64)>,String>{
+    sqlx::query("CREATE TABLE IF NOT EXISTS voice_name_confirmations(meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,speaker TEXT NOT NULL,start REAL NOT NULL,end REAL NOT NULL,PRIMARY KEY(meeting_id,speaker,start,end))").execute(pool).await.map_err(|e|e.to_string())?;
+    sqlx::query_as("SELECT speaker,start,end FROM voice_name_confirmations WHERE meeting_id=?").bind(meeting).fetch_all(pool).await.map_err(|e|e.to_string())
+}
+pub fn range_confirmed(ranges:&[(String,f64,f64)],speaker:&str,start:f64,end:f64)->bool{
+    ranges.iter().any(|(name,a,b)|name==speaker&&start>=a-0.05&&end<=b+0.05&&end>start)
+}
+pub async fn save_confirmations(pool:&SqlitePool,meeting:&str,ranges:&[ConfirmedRange])->Result<(),String>{
+    confirmation_ranges(pool,meeting).await?;
+    // Sentinel records provenance support even when every name was automatic.
+    sqlx::query("INSERT OR IGNORE INTO voice_name_confirmations VALUES(?,'',0,0)").bind(meeting).execute(pool).await.map_err(|e|e.to_string())?;
+    for r in ranges.iter().take(25000){
+      if !r.start.is_finite()||!r.end.is_finite()||r.start<0.0||r.end<=r.start||!crate::database::repositories::person::is_person_name(&r.speaker){continue;}
+      sqlx::query("INSERT OR IGNORE INTO voice_name_confirmations VALUES(?,?,?,?)").bind(meeting).bind(&r.speaker).bind(r.start).bind(r.end).execute(pool).await.map_err(|e|e.to_string())?;
+    }Ok(())
+}
+pub async fn confirm_saved_name(pool:&SqlitePool,meeting:&str,speaker:&str,id:Option<&str>)->Result<(),String>{
+    let rows:Vec<(Option<f64>,Option<f64>)>=sqlx::query_as("SELECT audio_start_time,audio_end_time FROM transcripts WHERE meeting_id=? AND speaker=? AND (? IS NULL OR id=?)").bind(meeting).bind(speaker).bind(id).bind(id).fetch_all(pool).await.map_err(|e|e.to_string())?;
+    let ranges=rows.into_iter().filter_map(|(a,b)|Some(ConfirmedRange{speaker:speaker.into(),start:a?,end:b?})).collect::<Vec<_>>();save_confirmations(pool,meeting,&ranges).await
+}
+
 /// Native ownership keeps enrollment alive after navigation. At most eight
 /// jobs may wait/run, with one enrollment at a time; capture never does inference.
 pub fn auto_save_named_voices<R: tauri::Runtime>(app: tauri::AppHandle<R>, pool: SqlitePool, meeting_id: String, speaker: Option<String>) {
@@ -430,11 +497,12 @@ pub fn auto_save_named_voices<R: tauri::Runtime>(app: tauri::AppHandle<R>, pool:
         // for enrollment, never halfway through post-call transcript replacement.
         let _labels = super::operation_guard().await;
         let result: Result<(), String> = async {
+            let confirmations=confirmation_ranges(&pool,&meeting_id).await?;
             let named: Vec<(String, String)> = sqlx::query_as(
                 "SELECT ps.person_id, ps.speaker_label FROM person_speakers ps WHERE ps.meeting_id = ? AND (? IS NULL OR ps.speaker_label = ?) AND EXISTS (SELECT 1 FROM transcripts t WHERE t.meeting_id = ps.meeting_id AND t.speaker = ps.speaker_label)"
             ).bind(&meeting_id).bind(&speaker).bind(&speaker).fetch_all(&pool).await.map_err(|error| error.to_string())?;
             for (person_id, label) in named {
-                if !crate::database::repositories::person::is_person_name(&label) { continue; }
+                if !crate::database::repositories::person::is_person_name(&label)||!confirmations.iter().any(|(name,_,_)|name==&label) { continue; }
                 let _ = app.emit("voice-profile-auto-save-result", serde_json::json!({"name": label, "personId": person_id, "status": "learning"}));
                 let enrollment: Result<String, String> = async {
                     let (_, name, share) = meeting_share_limit(&pool, &meeting_id, &label, get_voice_profiles_auto_samples() as usize, true).await.map_err(String::from)?;
@@ -602,7 +670,8 @@ pub async fn get_possible_voice_match(state: tauri::State<'_, crate::state::AppS
         if let Ok(guard) = LIVE_MATCHER.try_lock() {
             if let Some(matcher) = guard.as_ref() {
                 if matcher.blocked.contains(&speaker) { return Ok(None); }
-                return Ok(matcher.evidence.get(&speaker).and_then(|vectors| possible_match(vectors, &matcher.profiles)));
+                let eligible:Vec<_>=matcher.profiles.iter().filter(|p|!matcher.rejected.get(&speaker).is_some_and(|ids|ids.contains(&p.person_id))).cloned().collect();
+                return Ok(matcher.evidence.get(&speaker).and_then(|vectors|possible_match(vectors,&eligible)));
             }
         }
         return Ok(super::online::possible_voice_match(&speaker));
@@ -803,6 +872,17 @@ async fn meeting_share_limit(
     let rows: Vec<(String, Option<f64>, Option<f64>)> = sqlx::query_as(
         "SELECT COALESCE(speaker, ''), audio_start_time, audio_end_time FROM transcripts WHERE meeting_id = ? ORDER BY audio_start_time",
     ).bind(meeting_id).fetch_all(pool).await.map_err(failed)?;
+    let rows=if automatic {
+        let confirmed=confirmation_ranges(pool,meeting_id).await.map_err(Meeting)?;
+        // Only explicitly confirmed intervals are eligible. Other speakers still
+        // participate in overlap exclusion; model aliases alone grant no consent.
+        rows.into_iter().flat_map(|(label,a,b)|{
+          if label!=speaker{return vec![(label,a,b)];}
+          confirmed.iter().filter(|(name,_,_)|name==speaker).filter_map(|(_,s,e)|{
+            let start=a?.max(*s);let end=b?.min(*e);(end>start).then(||(label.clone(),Some(start),Some(end)))
+          }).collect()
+        }).collect()
+    }else{rows};
     let clear = enrollment_windows(&rows, speaker);
     let turns = spread(&clear, limit);
     let no_clear_turn = || Meeting(format!(
@@ -1249,6 +1329,31 @@ mod tests {
         assert!(automatic_samples_allowed("new",&[alice.embedding.clone(),alice.embedding.clone()],&[]));
     }
 
+    #[test]
+    fn live_decisions_ignore_brief_uncertainty_then_withdraw_once(){
+      let alice=voice("p1","Alice");let profiles=vec![alice.clone()];let mut unknown=vec![0.0;128];unknown[2]=1.0;
+      let mut state=LiveIdentity::default();let mut evidence=vec![];
+      for _ in 0..3 {push_match_evidence(&mut evidence,alice.embedding.clone());advance_live_identity(&mut state,&evidence,&profiles);assert!(state.person_id.is_none());}
+      push_match_evidence(&mut evidence,alice.embedding.clone());advance_live_identity(&mut state,&evidence,&profiles);assert_eq!(state.person_id.as_deref(),Some("p1"));
+      for i in 0..3 {push_match_evidence(&mut evidence,unknown.clone());advance_live_identity(&mut state,&evidence,&profiles);if i<2{assert_eq!(state.person_id.as_deref(),Some("p1"));}}
+      assert!(state.person_id.is_none());assert!(state.review_only);
+      for _ in 0..8{push_match_evidence(&mut evidence,alice.embedding.clone());advance_live_identity(&mut state,&evidence,&profiles);}
+      assert!(state.person_id.is_none());
+    }
+    #[tokio::test]
+    async fn only_explicit_intervals_authorize_automatic_learning(){
+      let pool=sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+      sqlx::query("CREATE TABLE meetings(id TEXT PRIMARY KEY)").execute(&pool).await.unwrap();sqlx::query("INSERT INTO meetings VALUES('m')").execute(&pool).await.unwrap();
+      save_confirmations(&pool,"m",&[]).await.unwrap();let ranges=confirmation_ranges(&pool,"m").await.unwrap();assert!(!range_confirmed(&ranges,"Alice",0.0,4.0));
+      save_confirmations(&pool,"m",&[ConfirmedRange{speaker:"Alice".into(),start:4.0,end:8.0}]).await.unwrap();let ranges=confirmation_ranges(&pool,"m").await.unwrap();assert!(range_confirmed(&ranges,"Alice",4.1,7.9));assert!(!range_confirmed(&ranges,"Alice",0.0,8.0));assert!(!range_confirmed(&ranges,"Bob",4.0,8.0));
+    }
+    #[test]
+    fn live_biometric_windows_exclude_replayed_and_partial_overlap(){
+      assert_eq!(fresh_live_range(0,32000,10.0,None),Some((0,32000)));
+      assert_eq!(fresh_live_range(0,32000,10.0,Some(12.0)),None);
+      assert_eq!(fresh_live_range(0,32000,11.0,Some(12.0)),Some((16000,32000)));
+      assert_eq!(fresh_live_range(0,32000,13.0,Some(12.0)),Some((0,32000)));
+    }
     #[test]
     fn matching_requires_margin_and_correct_dimension() {
         let mut vector = vec![0.0; 128]; vector[0] = 1.0;

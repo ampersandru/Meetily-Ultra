@@ -184,3 +184,33 @@ Edited-segment forced alignment is an explicit meeting editor operation owned by
 `meeting_tools.rs`; see [TRANSCRIPT_WORKSPACE.md](TRANSCRIPT_WORKSPACE.md) for its
 35-second bound, source text/timestamp preservation, lifecycle/CAS guards and the
 public-fixture RTX 5080 qualification. It does not enable any Labs toggle globally.
+
+## Live recovery and bounded queue (December 2026)
+The serial worker owns recovery through `cohere/live.rs`, independently of any
+WebView promise. A helper failure triggers one exact-model reload and one retry
+of the retained audio chunk. After another failure, native status remains paused
+and LiveTranscriptionStatus offers Restart transcription without ending capture.
+A restart processes the held chunk before later speech; there is no model fallback.
+The nonblocking dispatcher holds at most 64 pending chunks. Overflow is reported
+as recording-relative gaps, never as successfully transcribed speech. Recovery
+from files requires audio saving to have been enabled. Up to 32
+recent ranges are shown; a bounded metadata-only live-transcription-gaps.jsonl
+records gaps. The existing inference audit now includes bounded error details.
+Live tails under 100 ms return AudioTooShort before touching the helper (including
+the observed 85 ms failure). Other failures still use normal recovery.
+Stop closes input, releases a worker waiting for manual recovery, and cancels
+a recovery reload/retry in flight. Unprocessed speech is reported for recovery
+from saved audio. Ordinary startup/inference retain their 180/120-second timeouts; queued audio does not survive exit.
+Regression coverage includes queue overflow/order, restart/stop signaling, one
+reload/one retry orchestration, the short-tail guard and persistent recorder UI.
+The optional actual-helper fault test needs a pinned model and explicit private
+16 kHz speech WAV; it kills the process, reloads the same model and checks speech.
+
+Qualification for this change: 527 native CUDA-harness tests passed, 17 optional
+tests skipped; 84 frontend test files passed in isolation and TypeScript passed.
+The optional actual-helper fault test ran separately on an RTX 5080 with pinned
+Nano Q8_0 and a private approximately four-second 16 kHz speech fixture. It killed
+the helper, observed the closed-pipe error, reloaded the same model with a new
+process ID, rejected the 85 ms tail without unloading, and transcribed speech
+successfully on CUDA0. This establishes helper/provider recovery, not a complete
+installed-app live capture fault replay. No private fixture/profile was committed.
