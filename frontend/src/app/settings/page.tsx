@@ -14,6 +14,7 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { useImportDialog } from '@/contexts/ImportDialogContext';
 import { Button } from '@/components/ui/button';
 import { PreferenceSettings } from '@/components/PreferenceSettings';
+import { ServerConnectionSettings } from '@/components/ServerConnectionSettings';
 import { RecordingSettings } from '@/components/RecordingSettings';
 import { TranscriptSettings } from '@/components/TranscriptSettings';
 import { DiarizationSettings } from '@/components/DiarizationSettings';
@@ -155,7 +156,7 @@ function SettingsInner() {
             <p className="mt-1 text-sm text-af-text-3">{section.description}</p>
           </header>
           <div className="af-settings space-y-5">
-            {active === 'general' && <PreferenceSettings />}
+            {active === 'general' && <><ServerConnectionSettings /><PreferenceSettings /></>}
             {active === 'recording' && (
               <>
                 <RecordingSettings />

@@ -23,6 +23,12 @@ This is an orientation map for contributors and coding agents, not a substitute
 for reading the owning code. The map describes this branch's implementation;
 release availability and qualification are separate facts documented below.
 
+Headless Docker hosting, connected clients, browser capture and server inference
+are planned in [SERVER_CLIENT_PLAN.md](SERVER_CLIENT_PLAN.md). The initial
+multi-user authentication API and native address/login settings are owned by
+[SERVER_AUTH_FOUNDATION.md](SERVER_AUTH_FOUNDATION.md); meeting hosting and remote
+processing remain unimplemented.
+
 ## 1. Keep these three responsibilities separate
 
 | Responsibility | Owner | Meaning |

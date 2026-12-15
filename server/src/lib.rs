@@ -1,0 +1,398 @@
+use argon2::{password_hash::SaltString, Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
+use axum::{
+    extract::{DefaultBodyLimit, Path, State},
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use rand::{rngs::OsRng, RngCore};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use sqlx::{
+    sqlite::{SqliteConnectOptions, SqlitePoolOptions},
+    Row, SqlitePool,
+};
+use std::{
+    path::Path as FilePath,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use tokio::sync::Semaphore;
+use uuid::Uuid;
+
+const SESSION_SECONDS: i64 = 12 * 60 * 60;
+
+#[derive(Clone)]
+pub struct App {
+    db: SqlitePool,
+    // Blocking hash tasks retain permits even when their HTTP request is canceled.
+    hashes: Arc<Semaphore>,
+    login_budget: Arc<Mutex<(Instant, u32)>>,
+    dummy_hash: Arc<String>,
+}
+
+#[derive(Debug)]
+pub struct ApiError(StatusCode, &'static str);
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(serde_json::json!({"error":self.1}))).into_response()
+    }
+}
+fn internal(_: impl std::fmt::Display) -> ApiError {
+    // Never expose database paths, credentials or provider configuration in errors.
+    ApiError(StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
+}
+fn unauthorized() -> ApiError {
+    ApiError(StatusCode::UNAUTHORIZED, "invalid_credentials_or_session")
+}
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct User {
+    pub id: String,
+    pub username: String,
+    pub role: String,
+    pub disabled: bool,
+}
+fn user(row: &sqlx::sqlite::SqliteRow) -> User {
+    User {
+        id: row.get("id"),
+        username: row.get("username"),
+        role: row.get("role"),
+        disabled: row.get("disabled"),
+    }
+}
+#[derive(Deserialize)]
+struct Credentials {
+    username: String,
+    password: String,
+}
+#[derive(Deserialize)]
+struct CreateUser {
+    username: String,
+    password: String,
+    role: String,
+}
+
+fn username(value: &str) -> Result<String, ApiError> {
+    let value = value.trim().to_ascii_lowercase();
+    if !(3..=64).contains(&value.len())
+        || !value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+    {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_username"));
+    }
+    Ok(value)
+}
+fn password(value: &str) -> Result<(), ApiError> {
+    if !(12..=1024).contains(&value.len()) {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "password_must_be_12_to_1024_bytes",
+        ));
+    }
+    Ok(())
+}
+
+impl App {
+    pub async fn open(path: &FilePath) -> Result<Self, ApiError> {
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(true)
+            .foreign_keys(true)
+            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+            .busy_timeout(Duration::from_secs(5));
+        let db = SqlitePoolOptions::new()
+            .max_connections(4)
+            .connect_with(options)
+            .await
+            .map_err(internal)?;
+        sqlx::raw_sql(include_str!("schema.sql"))
+            .execute(&db)
+            .await
+            .map_err(internal)?;
+        let dummy_hash = tokio::task::spawn_blocking(|| {
+            Argon2::default()
+                .hash_password(
+                    b"unusable-dummy-password",
+                    &SaltString::generate(&mut OsRng),
+                )
+                .map(|h| h.to_string())
+                .map_err(internal)
+        })
+        .await
+        .map_err(internal)??;
+        Ok(Self {
+            db,
+            hashes: Arc::new(Semaphore::new(2)),
+            login_budget: Arc::new(Mutex::new((Instant::now(), 0))),
+            dummy_hash: Arc::new(dummy_hash),
+        })
+    }
+    pub async fn close(&self) {
+        self.db.close().await;
+    }
+    pub async fn has_users(&self) -> Result<bool, ApiError> {
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users)")
+            .fetch_one(&self.db)
+            .await
+            .map_err(internal)
+    }
+    /// Startup only. No public HTTP bootstrap endpoint or default credentials.
+    pub async fn bootstrap(&self, name: &str, secret: String) -> Result<(), ApiError> {
+        let name = username(name)?;
+        password(&secret)?;
+        let hash = self.hash(secret).await?;
+        // Single-statement first-user check prevents concurrent bootstrap admins.
+        sqlx::query("INSERT INTO users (id, username, password_hash, role) SELECT ?, ?, ?, 'admin' WHERE NOT EXISTS (SELECT 1 FROM users)")
+            .bind(Uuid::new_v4().to_string()).bind(name).bind(hash).execute(&self.db).await.map_err(internal)?;
+        Ok(())
+    }
+    async fn hash(&self, secret: String) -> Result<String, ApiError> {
+        let permit = self
+            .hashes
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| ApiError(StatusCode::TOO_MANY_REQUESTS, "authentication_busy"))?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            Argon2::default()
+                .hash_password(secret.as_bytes(), &SaltString::generate(&mut OsRng))
+                .map(|h| h.to_string())
+                .map_err(internal)
+        })
+        .await
+        .map_err(internal)?
+    }
+    async fn authenticate(&self, headers: &HeaderMap) -> Result<(User, String), ApiError> {
+        let token = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.strip_prefix("Bearer "))
+            .filter(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+            .ok_or_else(unauthorized)?;
+        let digest = hex::encode(Sha256::digest(token.as_bytes()));
+        let row = sqlx::query("SELECT u.id, u.username, u.role, u.disabled FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled = 0")
+            .bind(&digest).bind(now()).fetch_optional(&self.db).await.map_err(internal)?.ok_or_else(unauthorized)?;
+        Ok((user(&row), digest))
+    }
+    async fn admin(&self, headers: &HeaderMap) -> Result<User, ApiError> {
+        let (user, _) = self.authenticate(headers).await?;
+        if user.role != "admin" {
+            return Err(ApiError(StatusCode::FORBIDDEN, "admin_required"));
+        }
+        Ok(user)
+    }
+    fn allow_login(&self) -> Result<(), ApiError> {
+        // Bounded global budget does not trust client-supplied forwarding headers.
+        let mut budget = self.login_budget.lock().map_err(internal)?;
+        if budget.0.elapsed() >= Duration::from_secs(60) {
+            *budget = (Instant::now(), 0);
+        }
+        if budget.1 >= 30 {
+            return Err(ApiError(
+                StatusCode::TOO_MANY_REQUESTS,
+                "login_rate_limited",
+            ));
+        }
+        budget.1 += 1;
+        Ok(())
+    }
+}
+
+pub fn router(app: App) -> Router {
+    Router::new()
+        .route(
+            "/healthz",
+            get(|| async { Json(serde_json::json!({"status":"ok"})) }),
+        )
+        .route("/api/v1/session", post(login).delete(logout))
+        .route("/api/v1/me", get(me))
+        .route("/api/v1/capabilities", get(capabilities))
+        .route("/api/v1/users", get(list_users).post(create_user))
+        .route("/api/v1/users/{id}/disable", post(disable_user))
+        .layer(DefaultBodyLimit::max(16 * 1024))
+        .layer(axum::middleware::map_response(
+            |mut response: Response| async {
+                response
+                    .headers_mut()
+                    .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+                response
+                    .headers_mut()
+                    .insert("x-content-type-options", "nosniff".parse().unwrap());
+                response
+            },
+        ))
+        .with_state(app)
+}
+
+async fn login(
+    State(app): State<App>,
+    Json(input): Json<Credentials>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    app.allow_login()?;
+    if input.password.len() > 1024 {
+        return Err(unauthorized());
+    }
+    let name = username(&input.username).unwrap_or_default();
+    let row = sqlx::query(
+        "SELECT id, username, role, disabled, password_hash FROM users WHERE username = ?",
+    )
+    .bind(name)
+    .fetch_optional(&app.db)
+    .await
+    .map_err(internal)?;
+    let hash: String = row
+        .as_ref()
+        .map(|r| r.get("password_hash"))
+        .unwrap_or_else(|| (*app.dummy_hash).clone());
+    let permit = app
+        .hashes
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| ApiError(StatusCode::TOO_MANY_REQUESTS, "authentication_busy"))?;
+    let valid = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        PasswordHash::new(&hash)
+            .map(|h| {
+                Argon2::default()
+                    .verify_password(input.password.as_bytes(), &h)
+                    .is_ok()
+            })
+            .unwrap_or(false)
+    })
+    .await
+    .map_err(internal)?;
+    let user = row
+        .as_ref()
+        .map(user)
+        .filter(|u| valid && !u.disabled)
+        .ok_or_else(unauthorized)?;
+    let mut bytes = [0; 32];
+    OsRng.fill_bytes(&mut bytes);
+    let token = hex::encode(bytes);
+    let expires_at = now() + SESSION_SECONDS;
+    let mut tx = app.db.begin().await.map_err(internal)?;
+    sqlx::query("DELETE FROM sessions WHERE expires_at <= ?")
+        .bind(now())
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    // Keep at most ten sessions per account, including this new session.
+    sqlx::query("DELETE FROM sessions WHERE user_id = ? AND token_hash NOT IN (SELECT token_hash FROM sessions WHERE user_id = ? ORDER BY expires_at DESC LIMIT 9)")
+        .bind(&user.id).bind(&user.id).execute(&mut *tx).await.map_err(internal)?;
+    sqlx::query("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
+        .bind(hex::encode(Sha256::digest(token.as_bytes())))
+        .bind(&user.id)
+        .bind(expires_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    Ok(Json(
+        serde_json::json!({"user":user,"token":token,"expires_at":expires_at}),
+    ))
+}
+async fn logout(State(app): State<App>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
+    let (_, digest) = app.authenticate(&headers).await?;
+    sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
+        .bind(digest)
+        .execute(&app.db)
+        .await
+        .map_err(internal)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Json<User>, ApiError> {
+    Ok(Json(app.authenticate(&headers).await?.0))
+}
+async fn capabilities(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    Ok(Json(
+        serde_json::json!({"api_version":1,"library_scope":format!("user:{}",user.id),
+        "features":{"multi_user":true,"user_admin":user.role == "admin","remote_library":false,"uploads":false,"remote_transcription":false}}),
+    ))
+}
+async fn list_users(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<User>>, ApiError> {
+    app.admin(&headers).await?;
+    let rows =
+        sqlx::query("SELECT id, username, role, disabled FROM users ORDER BY username LIMIT 1000")
+            .fetch_all(&app.db)
+            .await
+            .map_err(internal)?;
+    Ok(Json(rows.iter().map(user).collect()))
+}
+async fn create_user(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(input): Json<CreateUser>,
+) -> Result<(StatusCode, Json<User>), ApiError> {
+    app.admin(&headers).await?;
+    let name = username(&input.username)?;
+    password(&input.password)?;
+    if !["admin", "member"].contains(&input.role.as_str()) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_role"));
+    }
+    let hash = app.hash(input.password).await?;
+    let user = User {
+        id: Uuid::new_v4().to_string(),
+        username: name,
+        role: input.role,
+        disabled: false,
+    };
+    sqlx::query("INSERT INTO users (id, username, password_hash, role) VALUES (?, ?, ?, ?)")
+        .bind(&user.id)
+        .bind(&user.username)
+        .bind(hash)
+        .bind(&user.role)
+        .execute(&app.db)
+        .await
+        .map_err(|e| {
+            if e.as_database_error()
+                .is_some_and(|e| e.is_unique_violation())
+            {
+                ApiError(StatusCode::CONFLICT, "username_exists")
+            } else {
+                internal(e)
+            }
+        })?;
+    Ok((StatusCode::CREATED, Json(user)))
+}
+async fn disable_user(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let admin = app.admin(&headers).await?;
+    if id == admin.id {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "cannot_disable_self"));
+    }
+    let mut tx = app.db.begin().await.map_err(internal)?;
+    let result = sqlx::query("UPDATE users SET disabled = 1 WHERE id = ?")
+        .bind(&id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    if result.rows_affected() == 0 {
+        return Err(ApiError(StatusCode::NOT_FOUND, "user_not_found"));
+    }
+    sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    Ok(StatusCode::NO_CONTENT)
+}

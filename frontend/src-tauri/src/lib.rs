@@ -39,6 +39,7 @@ pub mod app_update;
 pub mod audio;
 pub mod claude_cli;
 pub mod config;
+mod server_connection;
 pub mod cohere;
 pub mod console_utils;
 pub mod crash_report;
@@ -673,6 +674,12 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            server_connection::connect_meetily_server,
+            server_connection::get_meetily_server_connection,
+            server_connection::disconnect_meetily_server,
+            server_connection::list_meetily_server_users,
+            server_connection::create_meetily_server_user,
+            server_connection::disable_meetily_server_user,
             attachments::search_group_content, attachments::get_attachment_details, attachments::list_attachments, attachments::add_attachments, attachments::attachment_batch, attachments::set_attachment_selection, attachments::open_attachment, attachments::open_group_local_folder, attachments::attachment_preview, attachments::get_document_index_settings, attachments::save_document_index_settings, attachments::get_pdf_page_image_settings, attachments::save_pdf_page_image_settings, attachments::search_attachments, attachments::ask_group_attachments,
             media_index::get_visual_index_settings, media_index::save_visual_index_settings,
             media_index::download_ocr_models, media_index::visual_tool_status, media_index::uninstall_visual_tool,
