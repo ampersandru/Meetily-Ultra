@@ -633,3 +633,6 @@ integration qualification are recorded in [PR3_NATIVE_BUILD.md](PR3_NATIVE_BUILD
 [TRANSCRIPT_WORKSPACE.md](TRANSCRIPT_WORKSPACE.md) owns canonical transcript edits,
 original snapshots, bounded undo/redo, find/replace, bookmarks/highlights, source-
 aware translation invalidation and the persistent serial file-import queue.
+
+Legacy text decoding and the non-destructive live Guest display toggle are owned by
+[LEGACY_TEXT_AND_LIVE_FILTER.md](LEGACY_TEXT_AND_LIVE_FILTER.md).

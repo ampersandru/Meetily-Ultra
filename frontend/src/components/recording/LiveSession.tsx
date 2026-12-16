@@ -1,4 +1,5 @@
 'use client';
+import {visibleLiveTurns} from '@/lib/live-transcript-filter';
 import {activeSpeakerMeeting,speakerConfirmationLookup} from '@/lib/live-speaker-edits';
 import {invoke} from '@tauri-apps/api/core';
 import {LiveTranscriptionStatus} from './LiveTranscriptionStatus';
@@ -74,6 +75,7 @@ export function LiveSession({
   const [pendingGroup, chooseGroup] = usePendingGroup();
   const elapsed = useRecordingClock();
   const { labs } = useLabs();
+  const [hideGuest,setHideGuest]=useState(false);
   const [previews, setPreviews] = useState<Partial<Record<PreviewCaption['source'], PreviewCaption>>>({});
   const finalizedUntil = useRef({ microphone: -Infinity, system: -Infinity });
   const previewExpiry = useRef<Partial<Record<PreviewCaption['source'], ReturnType<typeof setTimeout>>>>({});
@@ -328,9 +330,10 @@ export function LiveSession({
         </header>
 
         <LiveTranscriptionStatus/>
+        <label className="flex shrink-0 items-center gap-2 border-b border-af-border px-5 py-2 text-xs text-af-text-3" title="Display only. Guest turns remain in the saved transcript and exports."><input type="checkbox" checked={hideGuest} onChange={e=>setHideGuest(e.target.checked)}/>Hide Guest turns in live transcript</label>
         <div className="relative min-h-0 flex-1">
           <VirtualizedTranscriptView
-            segments={segments}
+            segments={visibleLiveTurns(segments,hideGuest)}
             annotations={liveMarks}
             onAnnotate={async(mark)=>{const row=transcripts.find(t=>t.id===mark.transcriptId);if(!row)throw new Error('Wait for the final transcript segment');addLiveAnnotation(mark,row.audio_start_time??0,row.text);setLiveMarks(readLiveAnnotations().map(m=>m.annotation));}}
             nearLiveCaptions={labs.nearLiveCaptions}
