@@ -3,7 +3,8 @@
 Experimental Cohere Transcribe 2 / Nano integration, quantized model management,
 live/batch interfaces, helper ownership and qualification are documented in
 [COHERE_TRANSCRIPTION.md](COHERE_TRANSCRIPTION.md). Read it before changing that engine.
-That note also owns the selectable engine/download UI, exact configured-versus-loaded
+That note also owns worker-held live recovery (`cohere/live.rs`), bounded queue
+and gap reporting, the recorder Restart control, and the selectable engine/download UI, exact configured-versus-loaded
 Local AI status, content-free inference audit, batch-only 25-second VAD windows,
 and preservation of existing same-meeting speaker boundaries during retranscription.
 Timed transcript rendering matches tokens to canonical text in `lib/timed-transcript-text.ts`;
@@ -632,3 +633,6 @@ integration qualification are recorded in [PR3_NATIVE_BUILD.md](PR3_NATIVE_BUILD
 [TRANSCRIPT_WORKSPACE.md](TRANSCRIPT_WORKSPACE.md) owns canonical transcript edits,
 original snapshots, bounded undo/redo, find/replace, bookmarks/highlights, source-
 aware translation invalidation and the persistent serial file-import queue.
+
+Legacy text decoding and the non-destructive live Guest display toggle are owned by
+[LEGACY_TEXT_AND_LIVE_FILTER.md](LEGACY_TEXT_AND_LIVE_FILTER.md).

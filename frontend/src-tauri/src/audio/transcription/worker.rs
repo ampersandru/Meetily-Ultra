@@ -206,7 +206,7 @@ pub fn start_transcription_task<R: Runtime>(
 
         // Create parallel workers for faster processing while preserving ALL chunks
         const NUM_WORKERS: usize = 1; // Serial processing ensures transcripts emit in chronological order
-        let (work_sender, work_receiver) = tokio::sync::mpsc::unbounded_channel::<AudioChunk>();
+        let (work_sender, work_receiver) = tokio::sync::mpsc::channel::<AudioChunk>(crate::cohere::live::QUEUE_CAPACITY);
         let work_receiver = Arc::new(tokio::sync::Mutex::new(work_receiver));
 
         // Track completion: AtomicU64 for chunks queued, AtomicU64 for chunks completed
@@ -306,6 +306,8 @@ pub fn start_transcription_task<R: Runtime>(
                     warn!("⚠️ Worker {} pre-validation: {} model not loaded - chunks may be skipped", worker_id, engine_name);
                 }
 
+                let recoverable=matches!(&engine_clone,TranscriptionEngine::Provider(p) if p.supports_recovery());
+                if recoverable {crate::cohere::live::begin(&app_clone,current_model.clone());}
                 loop {
                     // Try to get a chunk to process
                     let chunk = {
@@ -339,7 +341,7 @@ pub fn start_transcription_task<R: Runtime>(
                             }
 
                             // Check if model is still loaded before processing
-                            if !engine_clone.is_model_loaded().await {
+                            if !recoverable && !engine_clone.is_model_loaded().await {
                                 warn!("⚠️ Worker {}: Model unloaded, but continuing to preserve chunk {}", worker_id, chunk.chunk_id);
                                 // Still count as completed even if we can't process
                                 chunks_completed_clone.fetch_add(1, Ordering::SeqCst);
@@ -403,10 +405,8 @@ pub fn start_transcription_task<R: Runtime>(
                             };
 
                             // Transcribe with provider-agnostic approach
-                            match transcribe_chunk_with_provider(
-                                &engine_clone,
-                                chunk,
-                            vocabulary_clone.as_deref(),
+                            match transcribe_live_chunk(
+                                &app_clone, &engine_clone, chunk, vocabulary_clone.as_deref(), &input_finished_clone
                             )
                             .await
                             {
@@ -525,6 +525,7 @@ pub fn start_transcription_task<R: Runtime>(
                                         }
                                         _ => {
                                             warn!("Worker {}: Transcription failed: {}", worker_id, e);
+                                            if recoverable {crate::cohere::live::gap(&app_clone,chunk_timestamp,chunk_timestamp+chunk_duration,&e.to_string());}
                                             let _ = app_clone.emit("transcription-warning", e.to_string());
                                         }
                                     }
@@ -598,6 +599,7 @@ pub fn start_transcription_task<R: Runtime>(
                     }
                 }
 
+                if recoverable {crate::cohere::live::publish(&app_clone,"idle",None);}
                 info!("👷 Worker {} completed", worker_id);
             });
 
@@ -613,9 +615,13 @@ pub fn start_transcription_task<R: Runtime>(
                 chunk.chunk_id, queued
             );
 
-            if let Err(_) = work_sender.send(chunk) {
-                error!("❌ Failed to send chunk to workers - this should not happen!");
-                break;
+            if let Err(error) = work_sender.try_send(chunk) {
+                let reason=if matches!(&error,tokio::sync::mpsc::error::TrySendError::Closed(_)){"Live transcription worker unavailable; recover this range from saved audio"}else{"Live transcription queue full; recover this range from saved audio"};
+                let dropped=error.into_inner();
+                let start=dropped.timestamp;let end=start+dropped.data.len() as f64/dropped.sample_rate as f64;
+                chunks_completed.fetch_add(1,Ordering::SeqCst);
+                crate::cohere::live::gap(&app,start,end,reason);
+                let _=app.emit("transcription-warning","Live transcription queue full. Recording continues; a transcription gap was recorded.");
             }
         }
 
@@ -686,6 +692,27 @@ pub fn start_transcription_task<R: Runtime>(
 
         info!("✅ Parallel transcription task completed - all workers finished, ready for model unload");
     })
+}
+
+/// The serial worker retains the failed chunk. Recovery never changes the
+/// provider/model, and queued audio remains bounded while awaiting the user.
+async fn transcribe_live_chunk<R:Runtime>(app:&AppHandle<R>,engine:&TranscriptionEngine,chunk:AudioChunk,vocabulary:Option<&str>,finished:&AtomicBool)
+ ->std::result::Result<(String,Option<f32>,bool,Option<Vec<crate::database::models::WordTiming>>),TranscriptionError>{
+ let provider=match engine{TranscriptionEngine::Provider(p) if p.supports_recovery()=>p,_=>return transcribe_chunk_with_provider(engine,chunk,vocabulary).await};
+ if finished.load(Ordering::SeqCst)&&crate::cohere::live::paused(){return Err(TranscriptionError::EngineFailed("Recording ended before transcription recovered; use saved audio".into()));}
+ let first=if provider.is_model_loaded().await{transcribe_chunk_with_provider(engine,chunk.clone(),vocabulary).await}else{Err(TranscriptionError::ModelNotLoaded)};
+ if !matches!(&first,Err(TranscriptionError::EngineFailed(_)|TranscriptionError::ModelNotLoaded)){return first;}
+ loop{
+   crate::cohere::live::publish(app,"recovering",None);
+   let retried=tokio::select!{
+     result=crate::cohere::live::recover_then(provider.recover(),||transcribe_chunk_with_provider(engine,chunk.clone(),vocabulary))=>result,
+     _=crate::cohere::live::wait_finished(finished)=>return Err(TranscriptionError::EngineFailed("Recording ended during Cohere recovery; recover pending speech from saved audio".into())),
+   };
+   match retried {
+     Ok(row)=>{crate::cohere::live::publish(app,"ready",None);return Ok(row)},
+     Err(e)=>{crate::cohere::live::publish(app,"paused",Some(e.to_string()));if !crate::cohere::live::wait_restart(finished).await{return Err(e);}}
+   }
+ }
 }
 
 /// Transcribe audio chunk using the appropriate provider (Whisper, Parakeet, or trait-based)
