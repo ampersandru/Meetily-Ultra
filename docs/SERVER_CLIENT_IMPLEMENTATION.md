@@ -140,3 +140,11 @@ keeping the durable remote-ID receipt. See SERVER_SHARED_UI.md and
 MEETING_FILE_DELETION.md for interfaces, tests and remaining limits. Neither the
 running installed Test client nor the Unraid deployment is updated merely by
 merging this source change. Rebuild both to qualify this phase end to end.
+
+The next workspace slice is [SERVER_WORKSPACE_PARITY.md](SERVER_WORKSPACE_PARITY.md).
+It adds owner-scoped contacts/templates/preferences, keyword Ask AI/search,
+plain-text attachment operations, read-only MCP, protected remembered sessions,
+post-call summary ownership fixes and connected native Local AI inventory. Native
+Nemotron naming still reads local WeSpeaker profiles; server profile synchronization
+and remote voice inference are not implemented. Its verification/remaining limits
+supersede the earlier missing-feature and memory-only-session statements above.

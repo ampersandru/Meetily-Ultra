@@ -147,7 +147,7 @@ export function AttachmentsPanel({
       if (kind === "delete") setDetails(null);
       await load();
       if (kind === "index")
-        toast.success("Selected attachments queued for indexing");
+        toast.success(librarySession()?"Selected text attachments indexed":"Selected attachments queued for indexing");
     } catch (e) {
       setError(String(e));
     } finally {

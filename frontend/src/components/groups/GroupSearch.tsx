@@ -1,10 +1,11 @@
 "use client";
+import {isRemoteLibrary} from '@/lib/library-session';
 import { useEffect, useState } from "react";
 import { invoke } from "@/lib/desktop-api";
 import Link from "next/link";
 export function GroupSearch({ groupId }: { groupId: string }) {
   const [query, setQuery] = useState(""),
-    [mode, setMode] = useState("hybrid"),
+    [mode, setMode] = useState(isRemoteLibrary()?"keyword":"hybrid"),
     [hits, setHits] = useState<
       Array<{ title: string; text: string; href: string; kind: string }>
     >([]),
@@ -43,7 +44,7 @@ export function GroupSearch({ groupId }: { groupId: string }) {
         className="w-full rounded border border-af-border bg-af-bg p-2"
       />
       <div role="group" aria-label="Group search method" className="flex gap-2">
-        {["hybrid", "semantic", "keyword"].map((m) => (
+        {(isRemoteLibrary()?["keyword"]:["hybrid", "semantic", "keyword"]).map((m) => (
           <button
             key={m}
             aria-pressed={m === mode}

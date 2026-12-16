@@ -424,6 +424,7 @@ function MeetingDetailsContent() {
     focusTime={focusTime}
     autoPlayFocus={searchParams.get("play")==="1"}
     isPostCallRecording={source === 'recording'}
+    autoSummaryPolicyReady={summaryLoaded && (hasCheckedAutoGen || !!meetingSummary || source !== 'recording')}
     shouldAutoGenerate={shouldAutoGenerate}
     onAutoGenerateComplete={() => setShouldAutoGenerate(false)}
     onSummaryReady={(summary) => setMeetingSummary(summary)}

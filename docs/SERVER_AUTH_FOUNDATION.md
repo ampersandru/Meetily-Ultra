@@ -144,3 +144,15 @@ used pnpm 11.9.0 with the frozen lockfile. The Docker daemon was unavailable her
 container build/start/restore qualification is delegated to the added CI job and
 is not claimed as passed. A full Tauri application build and physical desktop
 sign-in have not been run for this slice.
+
+## Follow-up: protected remembered sessions and integration tokens
+
+The workspace parity slice optionally remembers native sessions using Windows
+DPAPI, macOS Keychain or Linux Secret Service, isolated by install data root.
+Passwords never persist and there is no plaintext fallback. Native restoration
+revalidates identity/capabilities without redirects. Remembered sessions expire
+in 30 days; ordinary logins retain the original 12-hour lifetime. Sign-out records
+opt-out and clears/revokes the session. MCP tokens are separately owner-scoped,
+revocable, endpoint-restricted and cannot call general REST/admin APIs. See
+[SERVER_WORKSPACE_PARITY.md](SERVER_WORKSPACE_PARITY.md) for the current contract
+and platform qualification limits; the initial-slice account above is historical.

@@ -7,6 +7,7 @@ export interface PostCallView {
   meetingId: string;
   meetingFolderPath?: string | null;
   enabled: boolean;
+  requestSummary?: boolean;
   onRefetchTranscripts?: () => Promise<void>;
   onComplete: () => void;
 }
@@ -46,7 +47,7 @@ export function PostCallJobsProvider({ children }: { children: React.ReactNode }
   return <Context.Provider value={{ attach }}>
     {children}
     {job && <PostCallProcessingWorker key={`post-call-job:${job.meetingId}`}
-      enabled meetingId={job.meetingId} meetingFolderPath={job.meetingFolderPath}
+      enabled requestSummary={job.requestSummary} meetingId={job.meetingId} meetingFolderPath={job.meetingFolderPath}
       onRefetchTranscripts={async () => {
         const view = views.current.get(job.meetingId);
         if (view?.onRefetchTranscripts) await view.onRefetchTranscripts();

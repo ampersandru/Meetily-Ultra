@@ -38,9 +38,9 @@ const refreshA = mock(async () => {});
 const refreshB = mock(async () => {});
 const completeA = mock(() => {});
 const completeB = mock(() => {});
-function App({ page = 'a', enabled = true }: { page?: string; enabled?: boolean }) {
+function App({ page = 'a', enabled = true, requestSummary = false }: { page?: string; enabled?: boolean; requestSummary?: boolean }) {
   return <PostCallJobsProvider>{page !== 'settings' && <PostCallProcessingDialog
-    enabled={enabled} meetingId={page} meetingFolderPath={`/${page}`}
+    enabled={enabled} requestSummary={requestSummary} meetingId={page} meetingFolderPath={`/${page}`}
     onRefetchTranscripts={page === 'a' ? refreshA : refreshB}
     onComplete={page === 'a' ? completeA : completeB} />}</PostCallJobsProvider>;
 }
@@ -126,9 +126,20 @@ test('remote post-call queues native ownership and skips local inference and sum
   remoteTarget=true;
   try{
     await act(async()=>{root=create(<App/>);});
-    expect(calls).toContainEqual(['complete_meetily_post_call',{meetingId:'a'}]);
+    expect(calls).toContainEqual(['complete_meetily_post_call',{meetingId:'a',requestSummary:false}]);
     expect(calls.some(([name])=>['start_retranscription_command','diarize_meeting'].includes(name))).toBe(false);
     expect(storage.get('post-call-summary-started:a')).toBe('server');
     expect(completeA).toHaveBeenCalledTimes(1);
   }finally{remoteTarget=false;}
+});
+
+test('server handoff waits for policy admission and pins the resolved summary request',async()=>{
+ remoteTarget=true;
+ try{
+  await act(async()=>{root=create(<App enabled={false} requestSummary={false}/>);});
+  expect(calls.some(([name])=>name==='complete_meetily_post_call')).toBe(false);
+  await act(async()=>root.update(<App enabled requestSummary/>));
+  expect(calls).toContainEqual(['complete_meetily_post_call',{meetingId:'a',requestSummary:true}]);
+  expect(completeA).toHaveBeenCalledTimes(1);
+ }finally{remoteTarget=false;}
 });

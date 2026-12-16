@@ -89,7 +89,7 @@ pub(crate) async fn owned(app: &App, owner: &str, id: &str) -> Result<Meeting, A
         assets: assets.iter().map(asset).collect(),
     })
 }
-async fn own_asset(app: &App, owner: &str, id: &str) -> Result<Asset, ApiError> {
+pub(crate) async fn own_asset(app: &App, owner: &str, id: &str) -> Result<Asset, ApiError> {
     let row=sqlx::query("SELECT a.* FROM library_assets a LEFT JOIN library_meetings m ON m.id=a.meeting_id LEFT JOIN library_groups g ON g.id=a.group_id WHERE a.id=? AND (m.owner_id=? AND m.deleted=0 OR g.owner_id=?)")
         .bind(id).bind(owner).bind(owner).fetch_optional(&app.db).await.map_err(internal)?.ok_or_else(missing)?;
     Ok(asset(&row))
@@ -167,6 +167,7 @@ fn validate(input: &ImportMeeting) -> Result<(), ApiError> {
             || a.name.len() > 255
             || a.name.contains(['/', '\\', '\r', '\n', '\0'])
             || ![
+                "recording_metadata",
                 "audio",
                 "microphone",
                 "system",
@@ -526,6 +527,22 @@ async fn finalize_meeting(
             };
             sqlx::query("INSERT INTO processing_jobs (id,owner_id,meeting_id,kind,provider,revision,state,error,created_at) VALUES (?,?,?,'stt',?,?,?,?,?)").bind(Uuid::new_v4().to_string()).bind(&user.id).bind(&id).bind(provider.unwrap_or_else(||"{}".into())).bind(meeting.revision).bind(state).bind(error).bind(crate::now()).execute(&app.db).await.map_err(internal)?;
         }
+    }
+    if meeting
+        .content
+        .metadata
+        .get("remote_post")
+        .and_then(|v| v.as_bool())
+        != Some(true)
+        && meeting
+            .content
+            .metadata
+            .get("remote_summary")
+            .and_then(|v| v.as_bool())
+            == Some(true)
+    {
+        crate::processing::queue_automatic(&app, &user.id, &id, "summary", meeting.revision)
+            .await?;
     }
     Ok(Json(owned(&app, &user.id, &id).await?))
 }

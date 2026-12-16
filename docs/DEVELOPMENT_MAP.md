@@ -649,3 +649,9 @@ routing, browser theme/display preferences, server summary/index execution and t
 native media decode retry. `server_transfer_cleanup.rs` owns opt-in exact-file
 cleanup after verified upload; see [MEETING_FILE_DELETION.md](MEETING_FILE_DELETION.md)
 for consent pinning, durable receipts, ownership checks and remaining limits.
+
+[SERVER_WORKSPACE_PARITY.md](SERVER_WORKSPACE_PARITY.md) owns server workspace
+commands/settings, keyword retrieval, text attachment indexing, remembered login,
+read-only MCP, the post-call summary handoff/retry gate and native Local AI
+inventory while connected. It also documents Nemotron/WeSpeaker profile ownership
+and the still-missing account-scoped biometric synchronization boundary.

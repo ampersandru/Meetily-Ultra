@@ -91,3 +91,18 @@ CREATE TABLE IF NOT EXISTS library_group_details (
     group_id TEXT PRIMARY KEY REFERENCES library_groups(id) ON DELETE CASCADE,
     metadata TEXT NOT NULL DEFAULT '{}'
 );
+
+CREATE TABLE IF NOT EXISTS workspace_documents (
+ owner_id TEXT NOT NULL REFERENCES users(id), kind TEXT NOT NULL, id TEXT NOT NULL,
+ payload TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
+ PRIMARY KEY(owner_id,kind,id)
+);
+CREATE TABLE IF NOT EXISTS attachment_indexes (
+ asset_id TEXT PRIMARY KEY REFERENCES library_assets(id) ON DELETE CASCADE,
+ owner_id TEXT NOT NULL REFERENCES users(id), text TEXT NOT NULL,
+ enabled INTEGER NOT NULL DEFAULT 0, indexed_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS integration_tokens (
+ token_hash TEXT PRIMARY KEY REFERENCES sessions(token_hash) ON DELETE CASCADE,
+ owner_id TEXT NOT NULL REFERENCES users(id), label TEXT NOT NULL
+);

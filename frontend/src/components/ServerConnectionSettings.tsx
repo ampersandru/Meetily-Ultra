@@ -11,6 +11,7 @@ const buttonClass = 'rounded-lg border border-af-border px-3 py-2 text-sm text-a
 
 export function ServerConnectionSettings() {
   const router=useRouter();
+  const [remember,setRemember]=useState(false);
   const [address, setAddress] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -56,7 +57,7 @@ export function ServerConnectionSettings() {
     const secret = password;
     setPassword('');
     void run(async () => {
-      const session = await serverConnection.connect(address, username, secret);
+      const session = await serverConnection.connect(address, username, secret, remember);
       if (!mounted.current) return;
       setConnection(session); setUsers([]);
       await activateServer(session);
@@ -93,7 +94,7 @@ export function ServerConnectionSettings() {
       {connection ? (
         <>
           <p role="status" className="text-sm text-af-text-2">Signed in as {connection.user.username} ({connection.user.role}) at {connection.address}</p>
-          <p className="text-xs text-af-text-3">The session stays in this app process. Sign in again after restarting Meetily.</p>
+          <p className="text-xs text-af-text-3">Remembered sessions restore automatically using this device’s protected credential store. Sign out removes the saved session.</p>
           <button type="button" className={buttonClass} disabled={busy} onClick={()=>router.push('/server')}>Open server library</button>
           <button type="button" className={buttonClass} disabled={busy} onClick={() => { void run(async () => {
             try { await serverConnection.disconnect();
@@ -135,7 +136,7 @@ export function ServerConnectionSettings() {
           <input id="meetily-server-username" className={inputClass} autoComplete="username" maxLength={64} value={username} onChange={(event) => setUsername(event.target.value)} disabled={busy} required />
           <label className="block text-sm text-af-text-2" htmlFor="meetily-server-password">Password</label>
           <input id="meetily-server-password" className={inputClass} type="password" autoComplete="current-password" maxLength={1024} value={password} onChange={(event) => setPassword(event.target.value)} disabled={busy} required />
-          <button className={buttonClass} type="submit" disabled={busy}>{busy ? 'Checking connection…' : 'Sign in'}</button>
+          <label className="flex gap-2 text-sm"><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/>Remember login on this device</label><button className={buttonClass} type="submit" disabled={busy}>{busy ? 'Checking connection…' : 'Sign in'}</button>
         </form>
       )}
     </section>

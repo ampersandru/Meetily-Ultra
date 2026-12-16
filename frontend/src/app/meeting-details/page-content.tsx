@@ -1,4 +1,6 @@
 "use client";
+import {attemptAutomaticSummary} from '@/lib/auto-summary';
+import {isRemoteLibrary,isLocalCapture} from '@/lib/library-session';
 import {addAnnotation,ANNOTATIONS_CHANGED,TRANSCRIPT_CHANGED,type Annotation} from '@/lib/transcript-editor';
 
 /**
@@ -77,7 +79,7 @@ const TRANSLATION_LANGUAGES = [
 
 // Page remounts join the same backend-start attempt. Only accepted attempts are
 // persisted in sessionStorage below; failed preflight attempts remain retryable.
-const autoSummaryInFlight = new Map<string, Promise<boolean>>();
+
 const NOTES_WIDTH_KEY = 'af-meeting-notes-width';
 const TRANSCRIPT_MIN = 340;
 const DOCUMENT_MIN = 380;
@@ -93,6 +95,7 @@ export default function PageContent({
   summaryUserEdited = false,
   isPostCallRecording = false,
   shouldAutoGenerate = false,
+  autoSummaryPolicyReady = true,
   onAutoGenerateComplete,
   onSummaryReady,
   onMeetingUpdated,
@@ -112,6 +115,7 @@ export default function PageContent({
   summaryUserEdited?: boolean;
   isPostCallRecording?: boolean;
   shouldAutoGenerate?: boolean;
+  autoSummaryPolicyReady?: boolean;
   onAutoGenerateComplete?: () => void;
   onSummaryReady?: (summary: Summary) => void;
   onMeetingUpdated?: () => Promise<void>;
@@ -365,32 +369,15 @@ export default function PageContent({
       if (!shouldAutoGenerate || meetingData.transcripts.length === 0) return;
       if (isPostCallRecording && postCallDoneFor !== meeting.id) return;
       if (isPostCallRecording) {
-        const key = `post-call-summary-started:${meeting.id}`;
-        if (sessionStorage.getItem(key)) {
-          onAutoGenerateComplete?.();
-          return;
-        }
-        let attempt = autoSummaryInFlight.get(meeting.id);
-        if (!attempt) {
-          attempt = summaryGeneration.handleGenerateSummary('');
-          autoSummaryInFlight.set(meeting.id, attempt);
-        }
-        let accepted = false;
         try {
-          accepted = await attempt;
-        } finally {
-          if (autoSummaryInFlight.get(meeting.id) === attempt) autoSummaryInFlight.delete(meeting.id);
-        }
-        if (accepted) {
-          sessionStorage.setItem(key, 'started');
-          onAutoGenerateComplete?.();
-        }
+          await attemptAutomaticSummary(meeting.id,()=>summaryGeneration.handleGenerateSummary(''),isRemoteLibrary()&&isLocalCapture(meeting.id));
+        } finally { onAutoGenerateComplete?.(); }
         return;
       }
       await summaryGeneration.handleGenerateSummary('');
       onAutoGenerateComplete?.();
     };
-    void run();
+    void run().catch(error=>console.error('Automatic summary attempt stopped',error));
   }, [
     labsReady,
     shouldAutoGenerate,
@@ -842,7 +829,10 @@ export default function PageContent({
         onExport={copyOperations.handleExportMeeting}
       />
       <PostCallProcessingDialog
-        enabled={isPostCallRecording}
+        // Do not pin the initial false placeholder before the page has resolved
+        // its automatic-summary policy and configured executor.
+        enabled={isPostCallRecording && autoSummaryPolicyReady}
+        requestSummary={!!shouldAutoGenerate}
         meetingId={meeting.id}
         meetingFolderPath={meeting.folder_path}
         onRefetchTranscripts={onRefetchTranscripts}

@@ -201,12 +201,14 @@ async function runRetranscription({
 
 export function PostCallProcessingWorker({
   enabled,
+  requestSummary = false,
   meetingId,
   meetingFolderPath,
   onRefetchTranscripts,
   onComplete,
 }: {
   enabled: boolean;
+  requestSummary?: boolean;
   meetingId: string;
   meetingFolderPath?: string | null;
   onRefetchTranscripts?: () => Promise<void>;
@@ -247,7 +249,7 @@ export function PostCallProcessingWorker({
     void invoke<{post:string}|null>('get_meetily_post_call_target',{meetingId}).then(async target=>{
       if(!active)return;
       if(target?.post==='server'){
-        await invoke('complete_meetily_post_call',{meetingId});
+        await invoke('complete_meetily_post_call',{meetingId,requestSummary});
         if(!active)return;
         sessionStorage.setItem(storageKey,'completed');
         sessionStorage.setItem(`post-call-summary-started:${meetingId}`,'server');
@@ -257,8 +259,12 @@ export function PostCallProcessingWorker({
     return()=>{active=false;initializedMeetingRef.current=null;};
   }, [enabled, meetingId, storageKey]);
 
-  const completeWorkflow = () => {
-    void invoke('complete_meetily_post_call',{meetingId}).catch(error=>toast.error('Automatic upload preparation failed',{description:String(error)}));
+  const handoff = async () => {
+    const queued=await invoke<boolean>('complete_meetily_post_call',{meetingId,requestSummary});
+    if(queued)sessionStorage.setItem(`post-call-summary-started:${meetingId}`,'server');
+  };
+  const completeWorkflow = async () => {
+    await handoff();
     sessionStorage.setItem(storageKey, 'completed');
     setStage('idle');
     toast.success('Post-call processing complete', {
@@ -291,7 +297,7 @@ export function PostCallProcessingWorker({
     await invoke('diarize_meeting', { meetingId, numSpeakers: count });
     checkCancelled();
     await refreshTranscript('post-diarization-refresh');
-    completeWorkflow();
+    await completeWorkflow();
   };
 
   const runWorkflow = async (count: number | null) => {
@@ -356,7 +362,7 @@ export function PostCallProcessingWorker({
         await identifySpeakers(count);
       } else if (failedStage === 'post-diarization-refresh') {
         await refreshTranscript('post-diarization-refresh');
-        completeWorkflow();
+        await completeWorkflow();
       } else {
         skippedEnhancementRef.current = false;
         await runWorkflow(count);
@@ -377,9 +383,9 @@ export function PostCallProcessingWorker({
     try {
       skippedEnhancementRef.current = true;
       await refreshTranscript('post-diarization-refresh');
+      await handoff();
       sessionStorage.setItem(storageKey, 'completed');
       setStage('idle');
-      void invoke('complete_meetily_post_call',{meetingId}).catch(error=>toast.error('Automatic upload preparation failed',{description:String(error)}));
       onComplete();
       toast.info('Using the live transcript', {
         description: 'Keeping the currently saved transcript without further processing.',

@@ -63,6 +63,7 @@ pub async fn get_meetily_post_call_target(
 }
 #[tauri::command]
 pub async fn complete_meetily_post_call(
+    request_summary: Option<bool>,
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     meeting_id: String,
@@ -80,6 +81,7 @@ pub async fn complete_meetily_post_call(
         if target.post == "server" {
             manifest.content.metadata["remote_post"] = Value::Bool(true);
         }
+        manifest.content.metadata["remote_summary"] = json!(request_summary.unwrap_or(false));
         let originals = files.clone();
         let transfer = queue().enqueue(target.destination, manifest, files).await?;
         if target.delete_after_upload {
@@ -334,7 +336,7 @@ async fn snapshot(
                 } else if name.starts_with("audio.") {
                     "audio"
                 } else {
-                    "attachment"
+                    "recording_metadata"
                 };
                 files.push(LocalAsset {
                     key: name.into(),

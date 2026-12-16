@@ -13,7 +13,8 @@ export const connectionScope = (session:ServerConnection) => `${session.address}
 
 export async function browserRequest<T>(path:string,method='GET',body?:unknown,user?:string):Promise<T>{
   const response=await fetch(`/${path}`,{method,credentials:'same-origin',headers:{'x-meetily-csrf':'1',...(user?{'x-meetily-user':user}:{}),...(body instanceof Blob?{}:{'content-type':'application/json'})},body:body===undefined?undefined:body instanceof Blob?body:JSON.stringify(body)});
-  if(!response.ok)throw new Error(response.status===401?'Session expired or account changed. Sign in again.':response.status===409?'This resource changed. Refresh before trying again.':`Server request failed (${response.status}).`);
+  if(!response.ok){const detail=await response.json().catch(()=>null);throw new Error(response.status===401?'Session expired or account changed. Sign in again.':response.status===409?'This resource changed. Refresh before trying again.':`Server request failed (${response.status})${detail?.error?`: ${detail.error}`:''}.`);}
+
   return (response.status===204?null:await response.json()) as T;
 }
 export const serverApi={
@@ -34,8 +35,8 @@ export const serverApi={
       return {address:`${location.origin}/`,user,capabilities,expires_at:0};
     }catch(error){if(String(error).includes('Session expired'))return null;throw error;}
   },
-  async login(address:string,username:string,password:string):Promise<ServerConnection>{
-    if(isNative())return serverConnection.connect(address,username,password);
+  async login(address:string,username:string,password:string,remember=false):Promise<ServerConnection>{
+    if(isNative())return serverConnection.connect(address,username,password,remember);
     await browserRequest('api/v1/browser/session','POST',{username,password});
     const session=await this.status();if(!session)throw new Error('Sign in failed.');return session;
   },

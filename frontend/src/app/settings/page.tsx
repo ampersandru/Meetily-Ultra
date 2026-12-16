@@ -8,6 +8,7 @@
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import {isRemoteLibrary,librarySession} from '@/lib/library-session';
 import {serverApi} from '@/lib/server-api';
+import {ServerVoiceSettings,ServerModelSection,ServerDisplaySettings,ServerMcpSettings} from '@/components/server/ServerSettings';
 import {ServerModels} from '@/components/server/ServerModels';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { invoke } from '@/lib/desktop-api';
@@ -89,7 +90,7 @@ function SettingsInner() {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
-  const helper=params.get('helper')==='1'||isRemoteLibrary();
+  const helper=isRemoteLibrary();
   const session=librarySession();
   const serverRequest=useCallback(<T,>(path:string,method='GET',body?:unknown)=>serverApi.request<T>(session!,path,method,body),[session]);
   const { transcriptModelConfig, setTranscriptModelConfig } = useConfig();
@@ -134,7 +135,7 @@ function SettingsInner() {
       <nav aria-label="Settings sections" className="w-60 shrink-0 overflow-y-auto border-r border-af-border px-3 pb-6 pt-8">
         <h1 className="px-3 text-lg font-semibold tracking-tight text-af-text">Settings</h1>
         <ul className="mt-4 space-y-0.5">
-          {SECTIONS.filter(section=>!helper||['general','recording','transcription','detection','search','labs','about'].includes(section.id)).map(({ id, label, hint, icon: Icon }) => {
+          {SECTIONS.filter(section=>!helper||['general','recording','transcription','detection','search','voices','summaries','local','labs','about'].includes(section.id)).map(({ id, label, hint, icon: Icon }) => {
             const selected = id === active;
             return (
               <li key={id}>
@@ -166,7 +167,7 @@ function SettingsInner() {
             <p className="mt-1 text-sm text-af-text-3">{section.description}</p>
           </header>
           <div className="af-settings space-y-5">
-            {active === 'general' && <><ServerConnectionSettings /><ClientModeSettings /><HostServerSettings />{session?.user.role==='admin'&&<ServerModels request={serverRequest}/>}<PreferenceSettings /></>}
+            {active === 'general' && <><ServerConnectionSettings /><ClientModeSettings /><HostServerSettings />{helper?<ServerDisplaySettings/>:<PreferenceSettings />}</>}
             {active === 'recording' && (
               <>
                 <RecordingSettings />{helper&&<TransferCleanupSettings/>}
@@ -177,25 +178,25 @@ function SettingsInner() {
             {active === 'transcription' && (
               <>
                 <ClientModeSettings />
+                {helper&&<ServerModelSection task="stt"/>}
                 <TranscriptSettings transcriptModelConfig={transcriptModelConfig} setTranscriptModelConfig={setTranscriptModelConfig} />
                 <DiarizationSettings />
                 <OptionalModelDownloads allowUninstall />
               </>
             )}
-            {active === 'summaries' && <SummaryModelSettings />}
+            {active === 'summaries' && (helper?<ServerModelSection task="summary"/>:<SummaryModelSettings />)}
             {active === 'search' && (
               <>
-                {helper?<ServerIndexSettings/>:<SearchSettings />}
+                {helper?<><ServerModelSection task="embed"/><ServerIndexSettings/></>:<SearchSettings />}
               </>
             )}
             {active === 'detection' && <MeetingDetectionSettings />}
             {active === 'local' && (
               <>
-                <LocalStackStatus />
-                <McpServerSettings />
+                <LocalStackStatus />{helper?<ServerMcpSettings/>:<McpServerSettings />}
               </>
             )}
-            {active === 'voices' && <VoiceProfilesSettings />}
+            {active === 'voices' && (helper?<ServerVoiceSettings/>:<VoiceProfilesSettings />)}
             {active === 'labs' && <LabsSettings />}
             {active === 'about' && <AboutSettings />}
           </div>

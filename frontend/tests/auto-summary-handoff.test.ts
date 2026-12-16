@@ -1,0 +1,7 @@
+import {beforeEach,expect,test} from 'bun:test';
+const values=new Map<string,string>();Object.assign(globalThis,{sessionStorage:{getItem:(k:string)=>values.get(k)??null,setItem:(k:string,v:string)=>values.set(k,v)}});
+const {attemptAutomaticSummary}=await import('../src/lib/auto-summary');
+beforeEach(()=>values.clear());
+test('failed automatic summary cannot become a rerender retry loop',async()=>{let calls=0;const generate=async()=>{calls++;return false;};for(let render=0;render<30;render++)await attemptAutomaticSummary('failed',generate);expect(calls).toBe(1);expect(values.get('post-call-summary-started:failed')).toBe('failed');});
+test('concurrent effects share one request',async()=>{let calls=0;let finish!:(value:boolean)=>void;const generate=()=>{calls++;return new Promise<boolean>(resolve=>finish=resolve);};const first=attemptAutomaticSummary('concurrent',generate);const second=attemptAutomaticSummary('concurrent',generate);await Promise.resolve();finish(true);expect(await first).toBe(true);expect(await second).toBe(true);expect(calls).toBe(1);});
+test('server handoff suppresses local execution across rerenders',async()=>{let calls=0;const generate=async()=>{calls++;throw new Error('local LLM must not run');};await attemptAutomaticSummary('server',generate,true);await attemptAutomaticSummary('server',generate);expect(calls).toBe(0);expect(values.get('post-call-summary-started:server')).toBe('server');});

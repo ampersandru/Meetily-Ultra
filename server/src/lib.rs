@@ -25,6 +25,7 @@ use uuid::Uuid;
 mod library;
 pub mod processing;
 pub mod runtime;
+pub mod workspace;
 
 const SESSION_SECONDS: i64 = 12 * 60 * 60;
 
@@ -80,6 +81,8 @@ fn user(row: &sqlx::sqlite::SqliteRow) -> User {
 }
 #[derive(Deserialize)]
 struct Credentials {
+    #[serde(default)]
+    remember: bool,
     username: String,
     password: String,
 }
@@ -262,6 +265,11 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/me/password", post(change_password))
         .merge(library::routes())
         .merge(processing::routes())
+        .merge(workspace::routes())
+        .layer(axum::middleware::from_fn_with_state(
+            app.clone(),
+            workspace::integration_scope,
+        ))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .layer(axum::middleware::from_fn(browser_csrf))
         .layer(axum::middleware::map_response(
@@ -352,6 +360,7 @@ async fn login(
     Json(input): Json<Credentials>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     app.allow_login()?;
+    let remember = input.remember;
     if input.password.len() > 1024 {
         return Err(unauthorized());
     }
@@ -392,7 +401,12 @@ async fn login(
     let mut bytes = [0; 32];
     OsRng.fill_bytes(&mut bytes);
     let token = hex::encode(bytes);
-    let expires_at = now() + SESSION_SECONDS;
+    let expires_at = now()
+        + if remember {
+            30 * 86400
+        } else {
+            SESSION_SECONDS
+        };
     let mut tx = app.db.begin().await.map_err(internal)?;
     sqlx::query("DELETE FROM sessions WHERE expires_at <= ?")
         .bind(now())

@@ -41,6 +41,12 @@ struct Login {
     token: String,
     expires_at: i64,
 }
+// Native-only material: never expose this structure through an IPC command.
+#[derive(Serialize, Deserialize)]
+pub struct SavedSession {
+    pub connection: Connection,
+    pub token: String,
+}
 #[derive(Clone)]
 struct Session {
     connection: Connection,
@@ -268,11 +274,81 @@ impl Client {
         }
         decode_limit(response, 8 * 1024 * 1024).await
     }
+    pub async fn connect_remembered(
+        &self,
+        address: &str,
+        username: String,
+        password: String,
+        remember: bool,
+    ) -> Result<Connection, String> {
+        self.connect_inner(address, username, password, remember)
+            .await
+    }
+    pub async fn saved_session(&self) -> Result<SavedSession, String> {
+        let guard = self.session.lock().await;
+        let session = guard.as_ref().ok_or("Sign in first")?;
+        Ok(SavedSession {
+            connection: session.connection.clone(),
+            token: session.token.clone(),
+        })
+    }
+    pub async fn restore_session(&self, saved: SavedSession) -> Result<Connection, String> {
+        let address = normalize_address(&saved.connection.address)?;
+        let http = reqwest::Client::builder()
+            .redirect(Policy::none())
+            .timeout(Duration::from_secs(15))
+            .connect_timeout(Duration::from_secs(5))
+            .build()
+            .map_err(network)?;
+        let user: User = decode(
+            http.get(format!("{address}api/v1/me"))
+                .bearer_auth(&saved.token)
+                .send()
+                .await
+                .map_err(network)?,
+        )
+        .await?;
+        if user.id != saved.connection.user.id || user.disabled {
+            return Err("Saved server account changed. Sign in again.".into());
+        }
+        let capabilities: Capabilities = decode(
+            http.get(format!("{address}api/v1/capabilities"))
+                .bearer_auth(&saved.token)
+                .send()
+                .await
+                .map_err(network)?,
+        )
+        .await?;
+        if capabilities.api_version != 1 || !capabilities.features.multi_user {
+            return Err("Saved server is incompatible".into());
+        }
+        let connection = Connection {
+            address,
+            user,
+            capabilities,
+            expires_at: saved.connection.expires_at,
+        };
+        *self.session.lock().await = Some(Session {
+            connection: connection.clone(),
+            token: saved.token,
+            http,
+        });
+        Ok(connection)
+    }
     pub async fn connect(
         &self,
         address: &str,
         username: String,
         password: String,
+    ) -> Result<Connection, String> {
+        self.connect_inner(address, username, password, false).await
+    }
+    async fn connect_inner(
+        &self,
+        address: &str,
+        username: String,
+        password: String,
+        remember: bool,
     ) -> Result<Connection, String> {
         let address = normalize_address(address)?;
         let mut current = self.session.lock().await;
@@ -285,7 +361,7 @@ impl Client {
         // No redirects: credentials must never follow a server-selected destination.
         let login: Login = decode(
             http.post(format!("{address}api/v1/session"))
-                .json(&serde_json::json!({"username":username,"password":password}))
+                .json(&serde_json::json!({"username":username,"password":password,"remember":remember}))
                 .send()
                 .await
                 .map_err(network)?,

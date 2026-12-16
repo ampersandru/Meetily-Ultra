@@ -1,4 +1,5 @@
 'use client';
+import {isRemoteLibrary} from '@/lib/library-session';
 
 /**
  * The command bar (Ctrl/Cmd+K, the sidebar search box, and the home page
@@ -117,7 +118,7 @@ export default function GlobalSearchDialog() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [sourceKinds, setSourceKinds] = useState<string[]>(RESULT_GROUPS.map(group=>group.kind));
-  const [searchMode, setSearchMode] = useState<SearchMode>('hybrid');
+  const [searchMode, setSearchMode] = useState<SearchMode>(isRemoteLibrary()?'keyword':'hybrid');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -402,7 +403,7 @@ export default function GlobalSearchDialog() {
                 { id: 'keyword', label: 'Keyword' },
                 { id: 'semantic', label: 'Semantic' },
               ] as const
-            ).map((opt) => (
+            ).filter(opt=>!isRemoteLibrary()||opt.id==='keyword').map((opt) => (
               <button
                 key={opt.id}
                 type="button"

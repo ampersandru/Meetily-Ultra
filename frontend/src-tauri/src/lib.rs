@@ -40,6 +40,7 @@ pub mod audio;
 pub mod claude_cli;
 pub mod config;
 mod server_connection;
+mod server_credentials;
 mod server_transfer;
 mod server_transfer_cleanup;
 mod server_options;
@@ -621,7 +622,9 @@ pub fn run() {
             {
                 let handle = _app.handle().clone();
                 tauri::async_runtime::spawn(async move {
-                    let state = handle.state::<state::AppState>();
+                    // First-launch onboarding may not have created AppState yet.
+                    // There are no saved MCP settings to auto-start in that case.
+                    let Some(state) = handle.try_state::<state::AppState>() else { return; };
                     let pool = state.db_manager.pool().clone();
                     if let Ok(settings) = mcp::config::load_settings(&pool).await {
                         if settings.enabled {

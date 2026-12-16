@@ -30,7 +30,7 @@ test('address and login use native IPC, secrets clear, only public profile is sa
   await act(async()=>{root=create(<ServerConnectionSettings/>);});
   await fill('meetily-server-address','https://meetily.example.com');await fill('meetily-server-username','admin');await fill('meetily-server-password','test-private-password');
   await submit();
-  expect(calls).toContainEqual(['connect_meetily_server',{address:'https://meetily.example.com',username:'admin',password:'test-private-password'}]);
+  expect(calls).toContainEqual(['connect_meetily_server',{address:'https://meetily.example.com',username:'admin',password:'test-private-password',remember:false}]);
   expect([...stored.values()]).toEqual([JSON.stringify({address:admin.address,username:'admin'})]);
   expect(JSON.stringify(root.toJSON())).not.toContain('test-private-password');
   expect(JSON.stringify(root.toJSON())).toContain('Native audio capture stays on this computer.');
@@ -59,4 +59,13 @@ test('member session never exposes account administration',async()=>{
   expect(calls.some(([command])=>command==='list_meetily_server_users')).toBe(false);
   expect(root.root.findAllByType('select')).toHaveLength(0);
   expect(JSON.stringify(root.toJSON())).not.toContain('Server users');
+});
+
+test('remember login is opt-in and never writes passwords to WebView storage',async()=>{
+ await act(async()=>{root=create(<ServerConnectionSettings/>);});
+ const remember=root.root.findAllByType('input').find(node=>node.props.type==='checkbox')!;
+ expect(remember.props.checked).toBe(false);await act(async()=>remember.props.onChange({target:{checked:true}}));
+ await fill('meetily-server-password','test-private-password');await submit();
+ expect(calls.find(([name])=>name==='connect_meetily_server')?.[1].remember).toBe(true);
+ expect(JSON.stringify([...stored.values()])).not.toContain('test-private-password');
 });

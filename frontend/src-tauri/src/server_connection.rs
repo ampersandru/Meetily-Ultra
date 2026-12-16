@@ -2,6 +2,7 @@
 use meetily_server_client::{Client, Connection, User};
 use once_cell::sync::Lazy;
 
+static RESTORE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub(crate) static CLIENT: Lazy<Client> = Lazy::new(Client::default);
 
 #[tauri::command]
@@ -9,16 +10,46 @@ pub async fn connect_meetily_server(
     address: String,
     username: String,
     password: String,
+    remember: Option<bool>,
 ) -> Result<Connection, String> {
+    let _restore = RESTORE.lock().await;
     if crate::audio::recording_commands::is_capture_busy() {
         return Err("Finish recording before changing server accounts.".into());
     }
-    let connection = CLIENT.connect(&address, username, password).await?;
+    let connection = CLIENT
+        .connect_remembered(&address, username, password, remember.unwrap_or(false))
+        .await?;
+    let saved = if remember.unwrap_or(false) {
+        Some(CLIENT.saved_session().await?)
+    } else {
+        None
+    };
+    tokio::task::spawn_blocking(move || match saved {
+        Some(saved) => crate::server_credentials::save(&saved),
+        None => crate::server_credentials::clear(),
+    })
+    .await
+    .map_err(|_| "Cannot update remembered login")??;
     crate::server_transfer::resume();
     Ok(connection)
 }
 #[tauri::command]
 pub async fn get_meetily_server_connection() -> Result<Option<Connection>, String> {
+    let _restore = RESTORE.lock().await;
+    if CLIENT.identity().await.is_none() {
+        let saved = tokio::task::spawn_blocking(crate::server_credentials::load)
+            .await
+            .map_err(|_| "Cannot restore remembered login")??;
+        if let Some(saved) = saved {
+            if let Err(error) = CLIENT.restore_session(saved).await {
+                if error.contains("session expired") || error.contains("account changed") {
+                    let _ = tokio::task::spawn_blocking(crate::server_credentials::clear).await;
+                }
+                return Err(error);
+            }
+            crate::server_transfer::resume();
+        }
+    }
     CLIENT.status().await
 }
 #[tauri::command]
@@ -32,10 +63,16 @@ pub async fn upload_meetily_asset_chunk(
 }
 #[tauri::command]
 pub async fn disconnect_meetily_server() -> Result<(), String> {
+    let _restore = RESTORE.lock().await;
     if crate::audio::recording_commands::is_capture_busy() {
         return Err("Finish recording before signing out.".into());
     }
-    CLIENT.disconnect().await
+    let cleared = tokio::task::spawn_blocking(crate::server_credentials::clear)
+        .await
+        .map_err(|_| "Cannot clear remembered login")?;
+    let disconnected = CLIENT.disconnect().await;
+    cleared?;
+    disconnected
 }
 
 #[tauri::command]

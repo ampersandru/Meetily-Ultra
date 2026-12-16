@@ -166,3 +166,7 @@ ignored by default. Default server tests passed (16 total), including provider
 metadata permissions, bounded options and upload-payload release. These use
 synthetic data. Real model inference, installed-client playback/capture and macOS/
 Linux runtime qualification have not been rerun for this phase.
+
+The next parity slice is documented in [SERVER_WORKSPACE_PARITY.md](SERVER_WORKSPACE_PARITY.md).
+It supersedes the memory-only login and missing contact/keyword/annotation/template
+statements above, while keeping the remaining semantic/voice/runtime limits explicit.

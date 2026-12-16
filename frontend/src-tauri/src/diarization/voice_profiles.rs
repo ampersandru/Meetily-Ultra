@@ -557,6 +557,13 @@ fn save(profiles: &[VoiceProfile]) -> Result<()> {
     Ok(())
 }
 
+/// Status reads must not wait behind a matcher performing inference.
+pub fn matching_models_loaded() -> Option<bool> {
+    let live = LIVE_MATCHER.try_lock().ok()?;
+    let enrollment = ENROLL_MODELS.try_lock().ok()?;
+    Some(live.is_some() || enrollment.is_some())
+}
+
 pub fn load_for_matching() -> Result<Vec<VoiceProfile>> {
     if !enabled() { return Ok(Vec::new()); }
     let _guard = PROFILE_WRITE.lock().map_err(|_| anyhow::anyhow!("Voice profile lock poisoned"))?;
