@@ -1,3 +1,8 @@
+> Historical authentication slice. The current implementation, verification and
+> remaining scope are documented in [SERVER_CLIENT_IMPLEMENTATION.md](SERVER_CLIENT_IMPLEMENTATION.md).
+> Statements below about unavailable library/browser/inference features describe
+> the initial commit, not the current draft.
+
 # Server authentication foundation
 
 This is the first slice of [SERVER_CLIENT_PLAN.md](SERVER_CLIENT_PLAN.md), not the

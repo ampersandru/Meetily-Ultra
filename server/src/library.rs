@@ -1,0 +1,743 @@
+use crate::{internal, ApiError, App};
+use axum::{
+    body::{Body, Bytes},
+    extract::{DefaultBodyLimit, Path, Query, State},
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post, put},
+    Json, Router,
+};
+use meetily_server_client::library::{
+    Asset, AssetPlan, EditMeeting, Group, ImportMeeting, Meeting, MeetingPage,
+};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use sqlx::Row;
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use uuid::Uuid;
+
+const CHUNK: usize = 4 * 1024 * 1024;
+const USER_QUOTA: i64 = 50 * 1024 * 1024 * 1024;
+fn bad() -> ApiError {
+    ApiError(StatusCode::BAD_REQUEST, "invalid_library_request")
+}
+fn missing() -> ApiError {
+    ApiError(StatusCode::NOT_FOUND, "resource_not_found")
+}
+fn conflict() -> ApiError {
+    ApiError(StatusCode::CONFLICT, "revision_or_upload_conflict")
+}
+
+pub fn routes() -> Router<App> {
+    Router::new()
+        .route("/api/v1/meetings", get(list).post(import))
+        .route("/api/v1/trash", get(list_trash))
+        .route("/api/v1/trash/{id}/restore", post(restore_trash))
+        .route("/api/v1/meetings/{id}", get(detail).put(edit).delete(trash))
+        .route("/api/v1/meetings/{id}/finalize", post(finalize_meeting))
+        .route("/api/v1/groups", get(groups).post(create_group))
+        .route("/api/v1/groups/{id}", get(group_detail))
+        .route("/api/v1/groups/{id}/assets", post(group_asset))
+        .route("/api/v1/meetings/{id}/assets", post(meeting_asset))
+        .route("/api/v1/assets/{id}/chunks", put(chunk))
+        .route("/api/v1/assets/{id}/finalize", post(finalize_asset))
+        .route("/api/v1/assets/{id}/content", get(content))
+        .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
+}
+
+fn asset(row: &sqlx::sqlite::SqliteRow) -> Asset {
+    Asset {
+        id: row.get("id"),
+        key: row.get("asset_key"),
+        name: row.get("name"),
+        kind: row.get("kind"),
+        size: row.get::<i64, _>("size") as u64,
+        sha256: row.get("sha256"),
+        offset: row.get::<i64, _>("offset") as u64,
+        complete: row.get("complete"),
+        audio_time: row.get("audio_time"),
+    }
+}
+pub(crate) async fn owned(app: &App, owner: &str, id: &str) -> Result<Meeting, ApiError> {
+    let row = sqlx::query("SELECT * FROM library_meetings WHERE id=? AND owner_id=? AND deleted=0")
+        .bind(id)
+        .bind(owner)
+        .fetch_optional(&app.db)
+        .await
+        .map_err(internal)?
+        .ok_or_else(missing)?;
+    let assets = sqlx::query("SELECT * FROM library_assets WHERE meeting_id=? ORDER BY asset_key")
+        .bind(id)
+        .fetch_all(&app.db)
+        .await
+        .map_err(internal)?;
+    Ok(Meeting {
+        id: row.get("id"),
+        title: row.get("title"),
+        created_at: row.get("created_at"),
+        duration_seconds: row.get("duration"),
+        revision: row.get("revision"),
+        group_id: row.get("group_id"),
+        status: row.get("status"),
+        content: serde_json::from_str(row.get("content")).map_err(internal)?,
+        assets: assets.iter().map(asset).collect(),
+    })
+}
+async fn own_asset(app: &App, owner: &str, id: &str) -> Result<Asset, ApiError> {
+    let row=sqlx::query("SELECT a.* FROM library_assets a LEFT JOIN library_meetings m ON m.id=a.meeting_id LEFT JOIN library_groups g ON g.id=a.group_id WHERE a.id=? AND (m.owner_id=? AND m.deleted=0 OR g.owner_id=?)")
+        .bind(id).bind(owner).bind(owner).fetch_optional(&app.db).await.map_err(internal)?.ok_or_else(missing)?;
+    Ok(asset(&row))
+}
+#[derive(Deserialize)]
+struct Filter {
+    after: Option<String>,
+    q: Option<String>,
+    group: Option<String>,
+}
+async fn list(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(filter): Query<Filter>,
+) -> Result<Json<MeetingPage>, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    let q = filter.q.unwrap_or_default();
+    if q.len() > 256 {
+        return Err(bad());
+    }
+    let rows=sqlx::query("SELECT id,title,created_at,duration,revision,group_id,status FROM library_meetings WHERE owner_id=? AND deleted=0 AND id>? AND (?='' OR instr(lower(title || content),lower(?))>0) AND (? IS NULL OR group_id=?) ORDER BY id LIMIT 101")
+        .bind(user.id).bind(filter.after.unwrap_or_default()).bind(&q).bind(&q).bind(&filter.group).bind(&filter.group).fetch_all(&app.db).await.map_err(internal)?;
+    let next = if rows.len() > 100 {
+        Some(rows[99].get::<String, _>("id"))
+    } else {
+        None
+    };
+    let meetings = rows
+        .iter()
+        .take(100)
+        .map(|r| Meeting {
+            id: r.get("id"),
+            title: r.get("title"),
+            created_at: r.get("created_at"),
+            duration_seconds: r.get("duration"),
+            revision: r.get("revision"),
+            group_id: r.get("group_id"),
+            status: r.get("status"),
+            content: Default::default(),
+            assets: vec![],
+        })
+        .collect();
+    Ok(Json(MeetingPage { meetings, next }))
+}
+async fn detail(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Meeting>, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    Ok(Json(owned(&app, &user.id, &id).await?))
+}
+fn validate(input: &ImportMeeting) -> Result<(), ApiError> {
+    if input.recording_id.is_empty()
+        || input.recording_id.len() > 128
+        || input.title.trim().is_empty()
+        || input.title.len() > 500
+        || input.created_at.len() > 64
+        || !input.duration_seconds.is_finite()
+        || input.duration_seconds < 0.0
+        || input.assets.len() > 512
+        || input
+            .group_name
+            .as_ref()
+            .is_some_and(|n| n.is_empty() || n.len() > 200)
+    {
+        return Err(bad());
+    }
+    let mut keys = std::collections::HashSet::new();
+    for a in &input.assets {
+        if a.key.is_empty()
+            || a.key.len() > 128
+            || !keys.insert(&a.key)
+            || a.name.is_empty()
+            || a.name.len() > 255
+            || a.name.contains(['/', '\\', '\r', '\n', '\0'])
+            || ![
+                "audio",
+                "microphone",
+                "system",
+                "attachment",
+                "image",
+                "video",
+            ]
+            .contains(&a.kind.as_str())
+            || a.size > 8 * 1024 * 1024 * 1024
+            || a.sha256.len() != 64
+            || !a.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+            || a.audio_time.is_some_and(|v| !v.is_finite() || v < 0.0)
+        {
+            return Err(bad());
+        }
+    }
+    Ok(())
+}
+async fn import(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(input): Json<ImportMeeting>,
+) -> Result<Json<Meeting>, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    validate(&input)?;
+    let hash = hex::encode(Sha256::digest(
+        serde_json::to_vec(&input).map_err(internal)?,
+    ));
+    // One owner serializes reservation, file checkpoint and finalization mutations.
+    let _storage = app.storage.lock().await;
+    if let Some(row)=sqlx::query("SELECT id,manifest_hash FROM library_meetings WHERE owner_id=? AND recording_id=? AND deleted=0").bind(&user.id).bind(&input.recording_id).fetch_optional(&app.db).await.map_err(internal)? {
+        if row.get::<String,_>("manifest_hash")!=hash {return Err(conflict());}
+        return Ok(Json(owned(&app,&user.id,row.get("id")).await?));
+    }
+    let reserved:i64=sqlx::query_scalar("SELECT COALESCE(sum(a.size),0) FROM library_assets a LEFT JOIN library_meetings m ON m.id=a.meeting_id LEFT JOIN library_groups g ON g.id=a.group_id WHERE COALESCE(m.owner_id,g.owner_id)=?").bind(&user.id).fetch_one(&app.db).await.map_err(internal)?;
+    let requested: u64 = input.assets.iter().map(|a| a.size).sum();
+    if requested > USER_QUOTA as u64 || reserved as u64 + requested > USER_QUOTA as u64 {
+        return Err(ApiError(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "user_storage_quota_exceeded",
+        ));
+    }
+    let id = Uuid::new_v4().to_string();
+    let mut tx = app.db.begin().await.map_err(internal)?;
+    let group_id = if let Some(name) = &input.group_name {
+        let group = Uuid::new_v4().to_string();
+        sqlx::query("INSERT OR IGNORE INTO library_groups (id,owner_id,name) VALUES (?,?,?)")
+            .bind(&group)
+            .bind(&user.id)
+            .bind(name)
+            .execute(&mut *tx)
+            .await
+            .map_err(internal)?;
+        Some(
+            sqlx::query_scalar::<_, String>(
+                "SELECT id FROM library_groups WHERE owner_id=? AND name=?",
+            )
+            .bind(&user.id)
+            .bind(name)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(internal)?,
+        )
+    } else {
+        None
+    };
+    sqlx::query("INSERT INTO library_meetings (id,owner_id,recording_id,title,created_at,duration,group_id,content,manifest_hash) VALUES (?,?,?,?,?,?,?,?,?)")
+        .bind(&id).bind(&user.id).bind(&input.recording_id).bind(&input.title).bind(&input.created_at).bind(input.duration_seconds).bind(group_id).bind(serde_json::to_string(&input.content).map_err(internal)?).bind(hash).execute(&mut *tx).await.map_err(internal)?;
+    for a in input.assets {
+        sqlx::query("INSERT INTO library_assets (id,meeting_id,asset_key,name,kind,size,sha256,audio_time) VALUES (?,?,?,?,?,?,?,?)")
+            .bind(Uuid::new_v4().to_string()).bind(&id).bind(a.key).bind(a.name).bind(a.kind).bind(a.size as i64).bind(a.sha256.to_ascii_lowercase()).bind(a.audio_time).execute(&mut *tx).await.map_err(internal)?;
+    }
+    tx.commit().await.map_err(internal)?;
+    Ok(Json(owned(&app, &user.id, &id).await?))
+}
+async fn edit(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<EditMeeting>,
+) -> Result<Json<Meeting>, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    let _storage = app.storage.lock().await;
+    owned(&app, &user.id, &id).await?;
+    if input.title.trim().is_empty() || input.title.len() > 500 {
+        return Err(bad());
+    }
+    if let Some(group) = &input.group_id {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM library_groups WHERE id=? AND owner_id=?)",
+        )
+        .bind(group)
+        .bind(&user.id)
+        .fetch_one(&app.db)
+        .await
+        .map_err(internal)?;
+        if !exists {
+            return Err(missing());
+        }
+    }
+    let result=sqlx::query("UPDATE library_meetings SET title=?,content=?,group_id=?,revision=revision+1 WHERE id=? AND owner_id=? AND revision=? AND status='ready' AND deleted=0")
+        .bind(input.title).bind(serde_json::to_string(&input.content).map_err(internal)?).bind(input.group_id).bind(&id).bind(&user.id).bind(input.revision).execute(&app.db).await.map_err(internal)?;
+    if result.rows_affected() != 1 {
+        return Err(conflict());
+    }
+    Ok(Json(owned(&app, &user.id, &id).await?))
+}
+async fn trash(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    let _storage = app.storage.lock().await;
+    let result=sqlx::query("UPDATE library_meetings SET deleted=1,revision=revision+1 WHERE id=? AND owner_id=? AND deleted=0").bind(&id).bind(user.id).execute(&app.db).await.map_err(internal)?;
+    if result.rows_affected() == 0 {
+        return Err(missing());
+    }
+    sqlx::query("UPDATE processing_jobs SET state=CASE WHEN state='queued' THEN 'canceled' ELSE 'cancel_requested' END WHERE meeting_id=? AND state IN ('queued','running')").bind(&id).execute(&app.db).await.map_err(internal)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+async fn groups(State(app): State<App>, headers: HeaderMap) -> Result<Json<Vec<Group>>, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    let rows =
+        sqlx::query("SELECT id,name FROM library_groups WHERE owner_id=? ORDER BY name LIMIT 1000")
+            .bind(user.id)
+            .fetch_all(&app.db)
+            .await
+            .map_err(internal)?;
+    Ok(Json(
+        rows.iter()
+            .map(|r| Group {
+                id: r.get("id"),
+                name: r.get("name"),
+            })
+            .collect(),
+    ))
+}
+#[derive(Deserialize)]
+struct GroupInput {
+    name: String,
+}
+async fn create_group(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(input): Json<GroupInput>,
+) -> Result<Json<Group>, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    if input.name.trim().is_empty() || input.name.len() > 200 {
+        return Err(bad());
+    }
+    let id = Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO library_groups (id,owner_id,name) VALUES (?,?,?)")
+        .bind(&id)
+        .bind(user.id)
+        .bind(&input.name)
+        .execute(&app.db)
+        .await
+        .map_err(|e| {
+            if e.as_database_error()
+                .is_some_and(|e| e.is_unique_violation())
+            {
+                conflict()
+            } else {
+                internal(e)
+            }
+        })?;
+    Ok(Json(Group {
+        id,
+        name: input.name,
+    }))
+}
+#[derive(Deserialize)]
+struct Offset {
+    offset: u64,
+}
+async fn chunk(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(offset): Query<Offset>,
+    bytes: Bytes,
+) -> Result<Json<Asset>, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    if bytes.is_empty() || bytes.len() > CHUNK {
+        return Err(bad());
+    }
+    let _storage = app.storage.lock().await;
+    let a = own_asset(&app, &user.id, &id).await?;
+    if a.complete || a.offset != offset.offset || a.offset + bytes.len() as u64 > a.size {
+        return Err(conflict());
+    }
+    let path = app.media.join(format!("{}.part", a.id));
+    if tokio::fs::symlink_metadata(&path)
+        .await
+        .is_ok_and(|m| m.file_type().is_symlink())
+    {
+        return Err(internal("unsafe storage"));
+    }
+    let mut file = tokio::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(path)
+        .await
+        .map_err(internal)?;
+    // DB offset is the durable acknowledgment. Discard an unacknowledged crash tail.
+    if file.metadata().await.map_err(internal)?.len() < a.offset {
+        return Err(internal("missing upload bytes"));
+    }
+    file.set_len(a.offset).await.map_err(internal)?;
+    file.seek(std::io::SeekFrom::Start(a.offset))
+        .await
+        .map_err(internal)?;
+    file.write_all(&bytes).await.map_err(internal)?;
+    file.sync_all().await.map_err(internal)?;
+    sqlx::query("UPDATE library_assets SET offset=? WHERE id=?")
+        .bind((a.offset + bytes.len() as u64) as i64)
+        .bind(&id)
+        .execute(&app.db)
+        .await
+        .map_err(internal)?;
+    Ok(Json(own_asset(&app, &user.id, &id).await?))
+}
+pub(crate) fn file_hash(path: &std::path::Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0; 65536];
+    loop {
+        let size = file.read(&mut buffer)?;
+        if size == 0 {
+            break;
+        }
+        hash.update(&buffer[..size]);
+    }
+    Ok(hex::encode(hash.finalize()))
+}
+async fn finalize_asset(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Asset>, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    let _storage = app.storage.lock().await;
+    let a = own_asset(&app, &user.id, &id).await?;
+    if a.complete {
+        return Ok(Json(a));
+    }
+    if a.offset != a.size {
+        return Err(conflict());
+    }
+    let part = app.media.join(format!("{}.part", a.id));
+    let target = app.media.join(&a.id);
+    let source = if target.exists() {
+        target.clone()
+    } else {
+        part.clone()
+    };
+    if a.size == 0 && !source.exists() {
+        tokio::fs::File::create(&part).await.map_err(internal)?;
+    }
+    if tokio::fs::symlink_metadata(&source)
+        .await
+        .map_err(internal)?
+        .file_type()
+        .is_symlink()
+    {
+        return Err(internal("unsafe storage"));
+    }
+    let expected = a.sha256.clone();
+    let size = a.size;
+    let valid = tokio::task::spawn_blocking(move || -> std::io::Result<bool> {
+        Ok(std::fs::metadata(&source)?.len() == size && file_hash(&source)? == expected)
+    })
+    .await
+    .map_err(internal)?
+    .map_err(internal)?;
+    if !valid {
+        sqlx::query("UPDATE library_assets SET offset=0 WHERE id=?")
+            .bind(&id)
+            .execute(&app.db)
+            .await
+            .map_err(internal)?;
+        return Err(ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "asset_digest_mismatch_restart_upload",
+        ));
+    }
+    if !target.exists() {
+        tokio::fs::rename(part, target).await.map_err(internal)?;
+    }
+    sqlx::query("UPDATE library_assets SET complete=1 WHERE id=?")
+        .bind(&id)
+        .execute(&app.db)
+        .await
+        .map_err(internal)?;
+    Ok(Json(own_asset(&app, &user.id, &id).await?))
+}
+async fn finalize_meeting(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Meeting>, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    let _storage = app.storage.lock().await;
+    let meeting = owned(&app, &user.id, &id).await?;
+    if meeting.assets.iter().any(|a| !a.complete) {
+        return Err(conflict());
+    }
+    sqlx::query("UPDATE library_meetings SET status='ready' WHERE id=? AND owner_id=?")
+        .bind(&id)
+        .bind(&user.id)
+        .execute(&app.db)
+        .await
+        .map_err(internal)?;
+    if meeting
+        .content
+        .metadata
+        .get("remote_post")
+        .and_then(|v| v.as_bool())
+        == Some(true)
+    {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE meeting_id=? AND kind='stt')",
+        )
+        .bind(&id)
+        .fetch_one(&app.db)
+        .await
+        .map_err(internal)?;
+        if !exists {
+            let provider: Option<String> = sqlx::query_scalar(
+                "SELECT config FROM model_providers WHERE kind='stt' ORDER BY (id=(SELECT provider_id FROM model_defaults WHERE kind=model_providers.kind)) DESC,id LIMIT 1",
+            )
+            .fetch_optional(&app.db)
+            .await
+            .map_err(internal)?;
+            let (state, error) = if provider.is_some() {
+                ("queued", None)
+            } else {
+                ("failed", Some("selected_stt_provider_not_configured"))
+            };
+            sqlx::query("INSERT INTO processing_jobs (id,owner_id,meeting_id,kind,provider,revision,state,error,created_at) VALUES (?,?,?,'stt',?,?,?,?,?)").bind(Uuid::new_v4().to_string()).bind(&user.id).bind(&id).bind(provider.unwrap_or_else(||"{}".into())).bind(meeting.revision).bind(state).bind(error).bind(crate::now()).execute(&app.db).await.map_err(internal)?;
+        }
+    }
+    Ok(Json(owned(&app, &user.id, &id).await?))
+}
+fn mime(name: &str) -> &'static str {
+    match name
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "mp4" | "m4a" => "audio/mp4",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "webm" => "audio/webm",
+        "ogg" => "audio/ogg",
+        "flac" => "audio/flac",
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        _ => "application/octet-stream",
+    }
+}
+pub(crate) fn byte_range(value: Option<&str>, size: u64) -> Result<(u64, u64, bool), ApiError> {
+    if size == 0 {
+        return if value.is_some() {
+            Err(ApiError(StatusCode::RANGE_NOT_SATISFIABLE, "invalid_range"))
+        } else {
+            Ok((0, 0, false))
+        };
+    }
+    let Some(value) = value else {
+        return Ok((0, size, false));
+    };
+    let invalid = || ApiError(StatusCode::RANGE_NOT_SATISFIABLE, "invalid_range");
+    let (start, end) = value
+        .strip_prefix("bytes=")
+        .and_then(|s| s.split_once('-'))
+        .filter(|(_, b)| !b.contains(','))
+        .ok_or_else(invalid)?;
+    let (start, end) = if start.is_empty() {
+        let count: u64 = end.parse().map_err(|_| invalid())?;
+        if count == 0 {
+            return Err(invalid());
+        }
+        (size.saturating_sub(count), size - 1)
+    } else {
+        let start: u64 = start.parse().map_err(|_| invalid())?;
+        let end = if end.is_empty() {
+            size - 1
+        } else {
+            end.parse::<u64>().map_err(|_| invalid())?.min(size - 1)
+        };
+        (start, end)
+    };
+    if start >= size || end < start {
+        return Err(invalid());
+    }
+    Ok((start, end - start + 1, true))
+}
+async fn content(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    let a = own_asset(&app, &user.id, &id).await?;
+    if !a.complete {
+        return Err(conflict());
+    }
+    let (start, len, partial) = byte_range(
+        headers.get(header::RANGE).and_then(|h| h.to_str().ok()),
+        a.size,
+    )?;
+    let path = app.media.join(&a.id);
+    if tokio::fs::symlink_metadata(&path)
+        .await
+        .map_err(internal)?
+        .file_type()
+        .is_symlink()
+    {
+        return Err(internal("unsafe storage"));
+    }
+    let mut file = tokio::fs::File::open(path).await.map_err(internal)?;
+    file.seek(std::io::SeekFrom::Start(start))
+        .await
+        .map_err(internal)?;
+    let mut response =
+        Body::from_stream(tokio_util::io::ReaderStream::new(file.take(len))).into_response();
+    let h = response.headers_mut();
+    h.insert(header::CONTENT_TYPE, mime(&a.name).parse().unwrap());
+    h.insert(header::CONTENT_LENGTH, len.into());
+    h.insert(header::ACCEPT_RANGES, "bytes".parse().unwrap());
+    h.insert(
+        header::CONTENT_DISPOSITION,
+        if a.kind == "attachment" {
+            "attachment"
+        } else {
+            "inline"
+        }
+        .parse()
+        .unwrap(),
+    );
+    if partial {
+        h.insert(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{}/{size}", start + len - 1, size = a.size)
+                .parse()
+                .unwrap(),
+        );
+        *response.status_mut() = StatusCode::PARTIAL_CONTENT;
+    }
+    Ok(response)
+}
+async fn group_detail(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    let row = sqlx::query("SELECT id,name FROM library_groups WHERE id=? AND owner_id=?")
+        .bind(&id)
+        .bind(user.id)
+        .fetch_optional(&app.db)
+        .await
+        .map_err(internal)?
+        .ok_or_else(missing)?;
+    let rows = sqlx::query("SELECT * FROM library_assets WHERE group_id=? ORDER BY name")
+        .bind(id)
+        .fetch_all(&app.db)
+        .await
+        .map_err(internal)?;
+    Ok(Json(
+        serde_json::json!({"id":row.get::<String,_>("id"),"name":row.get::<String,_>("name"),"assets":rows.iter().map(asset).collect::<Vec<_>>()}),
+    ))
+}
+async fn reserve_asset(
+    app: &App,
+    owner: &str,
+    id: &str,
+    group: bool,
+    plan: AssetPlan,
+) -> Result<Asset, ApiError> {
+    let input = ImportMeeting {
+        recording_id: "asset".into(),
+        title: "asset".into(),
+        created_at: String::new(),
+        duration_seconds: 0.0,
+        group_name: None,
+        content: Default::default(),
+        assets: vec![plan.clone()],
+    };
+    validate(&input)?;
+    let _guard = app.storage.lock().await;
+    let (meeting_id, group_id) = if group {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM library_groups WHERE id=? AND owner_id=?)",
+        )
+        .bind(id)
+        .bind(owner)
+        .fetch_one(&app.db)
+        .await
+        .map_err(internal)?;
+        if !exists {
+            return Err(missing());
+        }
+        (None, Some(id))
+    } else {
+        owned(app, owner, id).await?;
+        (Some(id), None)
+    };
+    if let Some(row) = sqlx::query(
+        "SELECT * FROM library_assets WHERE (meeting_id=? OR group_id=?) AND asset_key=?",
+    )
+    .bind(meeting_id)
+    .bind(group_id)
+    .bind(&plan.key)
+    .fetch_optional(&app.db)
+    .await
+    .map_err(internal)?
+    {
+        let a = asset(&row);
+        if a.sha256 != plan.sha256 || a.size != plan.size {
+            return Err(conflict());
+        }
+        return Ok(a);
+    }
+    let reserved:i64=sqlx::query_scalar("SELECT COALESCE(sum(a.size),0) FROM library_assets a LEFT JOIN library_meetings m ON m.id=a.meeting_id LEFT JOIN library_groups g ON g.id=a.group_id WHERE COALESCE(m.owner_id,g.owner_id)=?").bind(owner).fetch_one(&app.db).await.map_err(internal)?;
+    if reserved as u64 + plan.size > USER_QUOTA as u64 {
+        return Err(ApiError(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "user_storage_quota_exceeded",
+        ));
+    }
+    let asset_id = Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO library_assets (id,meeting_id,group_id,asset_key,name,kind,size,sha256,audio_time) VALUES (?,?,?,?,?,?,?,?,?)").bind(&asset_id).bind(meeting_id).bind(group_id).bind(plan.key).bind(plan.name).bind(plan.kind).bind(plan.size as i64).bind(plan.sha256).bind(plan.audio_time).execute(&app.db).await.map_err(internal)?;
+    own_asset(app, owner, &asset_id).await
+}
+async fn meeting_asset(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(plan): Json<AssetPlan>,
+) -> Result<Json<Asset>, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    Ok(Json(reserve_asset(&app, &user.id, &id, false, plan).await?))
+}
+async fn group_asset(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(plan): Json<AssetPlan>,
+) -> Result<Json<Asset>, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    Ok(Json(reserve_asset(&app, &user.id, &id, true, plan).await?))
+}
+async fn list_trash(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    let rows=sqlx::query("SELECT id,title FROM library_meetings WHERE owner_id=? AND deleted=1 ORDER BY id LIMIT 1000").bind(user.id).fetch_all(&app.db).await.map_err(internal)?;
+    Ok(Json(serde_json::Value::Array(rows.iter().map(|r|serde_json::json!({"id":r.get::<String,_>("id"),"title":r.get::<String,_>("title")})).collect())))
+}
+async fn restore_trash(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    let _guard = app.storage.lock().await;
+    let result=sqlx::query("UPDATE library_meetings SET deleted=0,revision=revision+1 WHERE id=? AND owner_id=? AND deleted=1").bind(id).bind(user.id).execute(&app.db).await.map_err(internal)?;
+    if result.rows_affected() == 0 {
+        return Err(missing());
+    }
+    Ok(StatusCode::NO_CONTENT)
+}

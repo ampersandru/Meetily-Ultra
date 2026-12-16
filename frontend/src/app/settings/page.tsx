@@ -15,6 +15,8 @@ import { useImportDialog } from '@/contexts/ImportDialogContext';
 import { Button } from '@/components/ui/button';
 import { PreferenceSettings } from '@/components/PreferenceSettings';
 import { ServerConnectionSettings } from '@/components/ServerConnectionSettings';
+import { ClientModeSettings } from '@/components/server/ClientModeSettings';
+import { HostServerSettings } from '@/components/server/HostServerSettings';
 import { RecordingSettings } from '@/components/RecordingSettings';
 import { TranscriptSettings } from '@/components/TranscriptSettings';
 import { DiarizationSettings } from '@/components/DiarizationSettings';
@@ -82,6 +84,7 @@ function SettingsInner() {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
+  const helper=params.get('helper')==='1';
   const { transcriptModelConfig, setTranscriptModelConfig } = useConfig();
   const [active, setActive] = useState<SectionId>('general');
 
@@ -124,7 +127,7 @@ function SettingsInner() {
       <nav aria-label="Settings sections" className="w-60 shrink-0 overflow-y-auto border-r border-af-border px-3 pb-6 pt-8">
         <h1 className="px-3 text-lg font-semibold tracking-tight text-af-text">Settings</h1>
         <ul className="mt-4 space-y-0.5">
-          {SECTIONS.map(({ id, label, hint, icon: Icon }) => {
+          {SECTIONS.filter(section=>!helper||['general','recording','transcription','detection','about'].includes(section.id)).map(({ id, label, hint, icon: Icon }) => {
             const selected = id === active;
             return (
               <li key={id}>
@@ -156,7 +159,7 @@ function SettingsInner() {
             <p className="mt-1 text-sm text-af-text-3">{section.description}</p>
           </header>
           <div className="af-settings space-y-5">
-            {active === 'general' && <><ServerConnectionSettings /><PreferenceSettings /></>}
+            {active === 'general' && <><ServerConnectionSettings /><ClientModeSettings /><HostServerSettings /><PreferenceSettings /></>}
             {active === 'recording' && (
               <>
                 <RecordingSettings />
@@ -166,6 +169,7 @@ function SettingsInner() {
             )}
             {active === 'transcription' && (
               <>
+                <ClientModeSettings />
                 <TranscriptSettings transcriptModelConfig={transcriptModelConfig} setTranscriptModelConfig={setTranscriptModelConfig} />
                 <DiarizationSettings />
                 <OptionalModelDownloads allowUninstall />

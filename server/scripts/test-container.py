@@ -48,6 +48,9 @@ with tempfile.TemporaryDirectory() as directory:
         token = session["token"]
         request(base, "/api/v1/users", {"username": "alice", "password": secrets.token_urlsafe(24), "role": "member"}, token)
         run("docker", "restart", name)
+        # Docker may allocate a different ephemeral host port after a restart.
+        port = run("docker", "port", name, "8179/tcp").split(":")[-1]
+        base = "http://127.0.0.1:" + port
         for attempt in range(60):
             try:
                 users = request(base, "/api/v1/users", token=token)

@@ -108,3 +108,12 @@ its macOS/Linux call sites; Windows continues to use taskkill. macOS compilation
 is qualified by the hosted rebuild rather than a Windows-only native check.
 
 Local qualification: all 517 native tests passed with the staged FFmpeg copy (16 opt-in tests ignored), including the four previously failing media tests. Both macOS targets require the new hosted compile run for platform qualification.
+
+## Server/client draft packaging
+
+The server/client draft adds the headless server sidecar and generated server-web
+resources to Windows/macOS packaging. `scripts/build-server-web.mjs` owns static
+resource generation; serialize it with native builds embedding `frontend/out`.
+Release verification checks server version/payload and macOS binary architecture.
+See [SERVER_CLIENT_IMPLEMENTATION.md](SERVER_CLIENT_IMPLEMENTATION.md) for actual
+qualification gaps. No release number changes for this draft.

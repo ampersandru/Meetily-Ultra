@@ -3,6 +3,10 @@ use std::{env, net::SocketAddr, path::PathBuf};
 
 #[tokio::main]
 async fn main() -> Result<(), String> {
+    if env::args().nth(1).as_deref() == Some("--version") {
+        println!("meetily-server {} · API 1", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     let data =
         PathBuf::from(env::var("MEETILY_DATA_DIR").unwrap_or_else(|_| "./server-data".into()));
     std::fs::create_dir_all(&data).map_err(|_| "Cannot create data directory")?;
@@ -34,21 +38,54 @@ async fn main() -> Result<(), String> {
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .map_err(|_| "Cannot bind listener")?;
-    eprintln!("Meetily server authentication preview listening on {bind}");
-    axum::serve(listener, router(app.clone()))
-        .with_graceful_shutdown(async {
+    let worker = processing_worker(app.clone());
+    let runtimes = app.runtimes.clone();
+    let reaper = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            runtimes.tick();
+        }
+    });
+    eprintln!("Meetily Ultra Server preview listening on {bind}");
+    let mut routes = router(app.clone());
+    if let Ok(web) = env::var("MEETILY_WEB_DIR") {
+        let directory = PathBuf::from(web);
+        routes = routes
+            .route(
+                "/",
+                axum::routing::get(|| async { axum::response::Redirect::temporary("/server") }),
+            )
+            .route_service(
+                "/server",
+                tower_http::services::ServeFile::new(directory.join("server.html")),
+            )
+            .fallback_service(tower_http::services::ServeDir::new(directory));
+    }
+    let shutdown = app.shutdown.clone();
+    axum::serve(listener, routes)
+        .with_graceful_shutdown(async move {
             #[cfg(unix)]
             {
                 let mut terminate =
                     tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
                         .expect("SIGTERM handler");
-                tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = terminate.recv() => {} }
+                tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = terminate.recv() => {}, _=shutdown.notified()=>{} }
             }
             #[cfg(not(unix))]
-            let _ = tokio::signal::ctrl_c().await;
+            tokio::select!{_=tokio::signal::ctrl_c()=>{},_=shutdown.notified()=>{}}
         })
         .await
         .map_err(|_| "Listener failed")?;
+    worker.abort();
+    let _ = worker.await;
+    reaper.abort();
+    app.runtimes.shutdown().await;
     app.close().await;
     Ok(())
+}
+
+fn processing_worker(app: App) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        meetily_server::processing::worker(app).await;
+    })
 }

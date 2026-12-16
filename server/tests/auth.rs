@@ -103,7 +103,7 @@ async fn multi_user_login_scopes_and_admin_permissions() {
         .await
         .1;
     assert_ne!(ac["library_scope"], bc["library_scope"]);
-    assert_eq!(ac["features"]["remote_library"], false);
+    assert_eq!(ac["features"]["remote_library"], true);
     for method in ["GET", "POST"] {
         assert_eq!(
             request(

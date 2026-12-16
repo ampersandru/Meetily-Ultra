@@ -8,6 +8,7 @@ publish = false
 [workspace]
 
 [dependencies]
+meetily-server-client = { path = "../server-client" }
 argon2 = "0.5"
 axum = "0.8"
 hex = "0.4"
@@ -16,10 +17,12 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "fs", "io-util", "time", "process"] }
+tokio-util = { version = "0.7", features = ["io"] }
+tower-http = { version = "0.6", features = ["fs"] }
+reqwest = { version = "0.11", default-features = false, features = ["json", "multipart", "stream", "rustls-tls"] }
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
-meetily-server-client = { path = "../server-client" }
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }

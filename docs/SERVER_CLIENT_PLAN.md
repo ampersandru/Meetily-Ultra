@@ -1,3 +1,8 @@
+> Implementation has started on draft PR #7. See
+> [SERVER_CLIENT_IMPLEMENTATION.md](SERVER_CLIENT_IMPLEMENTATION.md) for current
+> interfaces, verification and remaining qualification. This is the target product
+> plan, not a release or feature-parity claim.
+
 # Meetily Ultra Server and connected clients — proposed plan
 
 Status: phased implementation plan, December 15, 2026. The first authentication

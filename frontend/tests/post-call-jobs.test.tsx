@@ -8,6 +8,7 @@ const keys = new Set<(event: any) => void>();
 const calls: Array<[string, any]> = [];
 let cohereConfig = false;
 let cohereInstalled = true;
+let remoteTarget=false;
 Object.assign(globalThis, { React,
   sessionStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) },
   window: { addEventListener: (_: string, fn: any) => keys.add(fn), removeEventListener: (_: string, fn: any) => keys.delete(fn) },
@@ -17,6 +18,7 @@ mock.module('@tauri-apps/api/event', () => ({ listen: async (name: string, fn: a
 } }));
 mock.module('@tauri-apps/api/core', () => ({ invoke: async (name: string, args: any) => {
   calls.push([name, args]);
+  if(name==='get_meetily_post_call_target')return remoteTarget?{post:'server'}:null;
   if (name === 'api_get_post_call_transcript_config') return cohereConfig ? { provider: 'cohere', model: 'cohere-nano-Q8_0' } : { provider: 'parakeet', model: 'parakeet-tdt-0.6b-v2' };
   if (name === 'parakeet_get_available_models') return [{ name: 'parakeet-tdt-0.6b-v2', status: 'Available' }];
   if (name === 'cohere_get_available_models') return cohereConfig && cohereInstalled ? [{ name: 'cohere-nano-Q8_0', status: 'Available' }] : [];
@@ -65,14 +67,14 @@ test('navigation retains work; completion refreshes only its meeting on return',
 test('keep-live dismisses without enhancement or diarization', async () => {
   await act(async () => { root = create(<App />); });
   await act(async () => button('Keep live transcript').props.onClick());
-  expect(calls).toHaveLength(0);
+  expect(calls.filter(([name])=>!['get_meetily_post_call_target','complete_meetily_post_call'].includes(name))).toHaveLength(0);
   expect(completeA).toHaveBeenCalledTimes(1);
 });
 
 test('Escape dismisses the prompt without starting work', async () => {
   await act(async () => { root = create(<App />); });
   await act(async () => root.root.findByType('section').props.onKeyDown({ key: 'Escape' }));
-  expect(calls).toHaveLength(0);
+  expect(calls.filter(([name])=>!['get_meetily_post_call_target','complete_meetily_post_call'].includes(name))).toHaveLength(0);
   expect(completeA).toHaveBeenCalledTimes(1);
 });
 
@@ -118,4 +120,15 @@ test('missing selected Cohere model never substitutes Whisper or Parakeet', asyn
   await act(async () => button('Auto-detect & continue').props.onClick());
   expect(calls.some(([name]) => name === 'start_retranscription_command')).toBe(false);
   cohereConfig = false; cohereInstalled = true;
+});
+
+test('remote post-call queues native ownership and skips local inference and summary',async()=>{
+  remoteTarget=true;
+  try{
+    await act(async()=>{root=create(<App/>);});
+    expect(calls).toContainEqual(['complete_meetily_post_call',{meetingId:'a'}]);
+    expect(calls.some(([name])=>['start_retranscription_command','diarize_meeting'].includes(name))).toBe(false);
+    expect(storage.get('post-call-summary-started:a')).toBe('server');
+    expect(completeA).toHaveBeenCalledTimes(1);
+  }finally{remoteTarget=false;}
 });

@@ -2,12 +2,14 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { serverConnection, type ServerConnection, type ServerUser } from '@/lib/server-connection';
+import {useRouter} from 'next/navigation';
 
 const PROFILE_KEY = 'meetily-server-login-profile-v1';
 const inputClass = 'w-full rounded-lg border border-af-border bg-af-panel px-3 py-2 text-sm text-af-text';
 const buttonClass = 'rounded-lg border border-af-border px-3 py-2 text-sm text-af-text disabled:opacity-50';
 
 export function ServerConnectionSettings() {
+  const router=useRouter();
   const [address, setAddress] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -81,7 +83,7 @@ export function ServerConnectionSettings() {
     <section className="space-y-4 rounded-xl border border-af-border p-5" aria-labelledby="server-connection-heading">
       <div>
         <h3 id="server-connection-heading" className="font-medium text-af-text">Meetily Server · Preview</h3>
-        <p className="mt-1 text-sm text-af-text-3">Sign in to a self-hosted server. This preview supports accounts and connection checks. Meetings and recording still use this computer.</p>
+        <p className="mt-1 text-sm text-af-text-3">Sign in to a self-hosted server. Open its library to browse server meetings, or keep using Local. Native audio capture stays on this computer.</p>
       </div>
       {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
       {notice && <p role="status" className="text-sm text-af-text-2">{notice}</p>}
@@ -89,6 +91,7 @@ export function ServerConnectionSettings() {
         <>
           <p role="status" className="text-sm text-af-text-2">Signed in as {connection.user.username} ({connection.user.role}) at {connection.address}</p>
           <p className="text-xs text-af-text-3">The session stays in this app process. Sign in again after restarting Meetily.</p>
+          <button type="button" className={buttonClass} disabled={busy} onClick={()=>router.push('/server')}>Open server library</button>
           <button type="button" className={buttonClass} disabled={busy} onClick={() => { void run(async () => {
             try { await serverConnection.disconnect(); }
             finally { if (mounted.current) { setConnection(null); setUsers([]); } }

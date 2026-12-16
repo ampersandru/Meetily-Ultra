@@ -73,6 +73,14 @@ try {
   python frontend/scripts/build-cohere-helper.py @cohereArgs
   if ($LASTEXITCODE -ne 0) { throw 'Cohere helper build failed' }
   $helperArtifact = $null
+  $serverArtifact=$null
+  cargo build --locked --release --manifest-path server/Cargo.toml --target $target --message-format=json-render-diagnostics | ForEach-Object {
+    $message=$_|ConvertFrom-Json
+    if($message.reason -eq 'compiler-artifact' -and $message.target.name -eq 'meetily-server' -and $message.executable){$serverArtifact=$message.executable}
+    if($message.reason -eq 'compiler-message' -and $message.message.rendered){Write-Host $message.message.rendered}
+  }
+  if($LASTEXITCODE -ne 0 -or -not $serverArtifact){throw 'Meetily server sidecar build failed'}
+  Copy-Item -LiteralPath $serverArtifact -Destination "$tauri/binaries/meetily-server-$target.exe" -Force
   cargo build --locked --release -p llama-helper --target $target @helperFeatures --message-format=json-render-diagnostics | ForEach-Object {
     $message = $_ | ConvertFrom-Json
     if ($message.reason -eq 'compiler-artifact' -and $message.target.name -eq 'llama-helper' -and $message.executable) { $helperArtifact = $message.executable }

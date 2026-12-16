@@ -99,6 +99,7 @@ dist-ultra/
 
 # Headless server runtime data (may contain private account/session databases).
 /server-data/
+frontend/src-tauri/server-web/
 
 frontend/src-tauri/cohere-helper/
 __pycache__/

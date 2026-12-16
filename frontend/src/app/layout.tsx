@@ -42,6 +42,7 @@ import { RecordingPill } from '@/components/recording/RecordingPill'
 import { VoiceProfileNotifications } from '@/components/VoiceProfileNotifications'
 import { GroupEditorHost } from '@/components/groups/GroupEditor'
 import { RecordingNotice } from '@/components/RecordingNotice'
+import {isNative} from '@/lib/server-api'
 
 // Development only: in a plain browser (no Tauri bridge) serve sample data so
 // screens can be reviewed at http://localhost:3118. Stripped from production.
@@ -145,7 +146,20 @@ function ConditionalImportDialog({
 
 // export { metadata } from './metadata'
 
-export default function RootLayout({
+export default function RootLayout({children}:{children:React.ReactNode}){
+  const pathname=usePathname();const router=useRouter();
+  const [ready,setReady]=useState(false);
+  useEffect(()=>{
+    const capture=typeof location!=='undefined'&&new URLSearchParams(location.search).get('capture')==='server';
+    if(isNative()&&pathname==='/'&&!capture&&localStorage.getItem('meetily-active-library')==='server'){router.replace('/server');}
+    else setReady(true);
+  },[pathname,router]);
+  if((pathname??'').startsWith('/server'))return <html lang="en" suppressHydrationWarning><head><script dangerouslySetInnerHTML={{__html:THEME_BOOT_SCRIPT}}/></head><body className="font-sans antialiased">{children}<WindowControls/></body></html>;
+  if(!ready)return <html lang="en"><body><p>Opening Meetily…</p></body></html>;
+  return <DesktopRootLayout>{children}</DesktopRootLayout>;
+}
+
+function DesktopRootLayout({
   children,
 }: {
   children: React.ReactNode
@@ -218,7 +232,10 @@ export default function RootLayout({
       try {
         const status = await invoke<{ completed: boolean } | null>('get_onboarding_status')
         if (cancelled) return
-        const isComplete = status?.completed ?? false
+        const helper=await invoke<{enabled:boolean;live:string}>('get_meetily_client_options').catch(()=>null)
+        if(cancelled)return
+        // A helper can capture without local models; standalone setup state stays intact.
+        const isComplete = (status?.completed ?? false) || !!(helper?.enabled&&helper.live!=='local')
         window.clearTimeout(timer)
         setStartupError(null)
         setStartupResolved(true)
@@ -247,6 +264,15 @@ export default function RootLayout({
       window.clearTimeout(timer)
     }
   }, [startupAttempt])
+
+  useEffect(() => {
+    let disposed = false;
+    let stop: UnlistenFn | undefined;
+    void listen<string>('server-transfer-error', event => {
+      toast.error('Automatic server upload unavailable', { description: `${event.payload}. Your recording remains local; retry from server Transfers.`, duration: 12000 });
+    }).then(unlisten => { if (disposed) unlisten(); else stop = unlisten; }).catch(() => undefined);
+    return () => { disposed = true; stop?.(); };
+  }, []);
 
   // Disable context menu in production
   useEffect(() => {

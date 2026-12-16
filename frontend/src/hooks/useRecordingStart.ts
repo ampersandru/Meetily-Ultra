@@ -86,6 +86,8 @@ export function useRecordingStart(
   // Prefetch the configured provider so Start Recording feels snappy after idle unload.
   const prefetchSttModel = useCallback(async (): Promise<boolean> => {
     runtimeErrorRef.current = null;
+    const helper=await invoke<{enabled:boolean;live:string}>('get_meetily_client_options').catch(()=>null);
+    if(helper?.enabled&&helper.live!=='local')return true;
     try {
       await invoke('check_transcription_runtime');
     } catch (error) {

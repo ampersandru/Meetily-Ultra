@@ -3,6 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, expect, mock, test } from 'bun:test';
 
 const calls: Array<[string, any]> = [];
+mock.module('next/navigation',()=>({useRouter:()=>({push:()=>{}})}));
 const stored = new Map<string,string>();
 let fail = false;
 let initial: any = null;
@@ -32,7 +33,7 @@ test('address and login use native IPC, secrets clear, only public profile is sa
   expect(calls).toContainEqual(['connect_meetily_server',{address:'https://meetily.example.com',username:'admin',password:'test-private-password'}]);
   expect([...stored.values()]).toEqual([JSON.stringify({address:admin.address,username:'admin'})]);
   expect(JSON.stringify(root.toJSON())).not.toContain('test-private-password');
-  expect(JSON.stringify(root.toJSON())).toContain('Meetings and recording still use this computer.');
+  expect(JSON.stringify(root.toJSON())).toContain('Native audio capture stays on this computer.');
   await fill('server-new-username','alice');await fill('server-new-password','test-alice-password');
   await submit();
   expect(calls).toContainEqual(['create_meetily_server_user',{username:'alice',password:'test-alice-password',role:'member'}]);

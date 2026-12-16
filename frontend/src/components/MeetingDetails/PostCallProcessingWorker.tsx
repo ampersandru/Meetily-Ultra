@@ -233,6 +233,7 @@ export function PostCallProcessingWorker({
   };
 
   const storageKey = `post-call-processing:${meetingId}`;
+  const latestComplete=useRef(onComplete);latestComplete.current=onComplete;
 
   useEffect(() => {
     if (!enabled || !meetingId || initializedMeetingRef.current === meetingId) return;
@@ -242,10 +243,22 @@ export function PostCallProcessingWorker({
       onComplete();
       return;
     }
-    setStage('prompt');
-  }, [enabled, meetingId, onComplete, storageKey]);
+    let active=true;
+    void invoke<{post:string}|null>('get_meetily_post_call_target',{meetingId}).then(async target=>{
+      if(!active)return;
+      if(target?.post==='server'){
+        await invoke('complete_meetily_post_call',{meetingId});
+        if(!active)return;
+        sessionStorage.setItem(storageKey,'completed');
+        sessionStorage.setItem(`post-call-summary-started:${meetingId}`,'server');
+        setStage('idle');latestComplete.current();toast.info('Meeting queued for server post-call processing');
+      }else setStage('prompt');
+    }).catch(error=>{if(active){setStage('prompt');toast.error('Server handoff unavailable',{description:String(error)});}});
+    return()=>{active=false;initializedMeetingRef.current=null;};
+  }, [enabled, meetingId, storageKey]);
 
   const completeWorkflow = () => {
+    void invoke('complete_meetily_post_call',{meetingId}).catch(error=>toast.error('Automatic upload preparation failed',{description:String(error)}));
     sessionStorage.setItem(storageKey, 'completed');
     setStage('idle');
     toast.success('Post-call processing complete', {
@@ -366,6 +379,7 @@ export function PostCallProcessingWorker({
       await refreshTranscript('post-diarization-refresh');
       sessionStorage.setItem(storageKey, 'completed');
       setStage('idle');
+      void invoke('complete_meetily_post_call',{meetingId}).catch(error=>toast.error('Automatic upload preparation failed',{description:String(error)}));
       onComplete();
       toast.info('Using the live transcript', {
         description: 'Keeping the currently saved transcript without further processing.',

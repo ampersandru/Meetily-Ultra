@@ -13,3 +13,76 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
+
+CREATE TABLE IF NOT EXISTS library_groups (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL REFERENCES users(id),
+    name TEXT NOT NULL,
+    UNIQUE(owner_id, name)
+);
+CREATE TABLE IF NOT EXISTS library_meetings (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL REFERENCES users(id),
+    recording_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    duration REAL NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1,
+    group_id TEXT REFERENCES library_groups(id) ON DELETE SET NULL,
+    status TEXT NOT NULL DEFAULT 'uploading',
+    content TEXT NOT NULL,
+    manifest_hash TEXT NOT NULL,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(owner_id, recording_id)
+);
+CREATE INDEX IF NOT EXISTS library_owner ON library_meetings(owner_id, id);
+CREATE TABLE IF NOT EXISTS library_assets (
+    id TEXT PRIMARY KEY,
+    meeting_id TEXT REFERENCES library_meetings(id) ON DELETE CASCADE,
+    group_id TEXT REFERENCES library_groups(id) ON DELETE CASCADE,
+    asset_key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    offset INTEGER NOT NULL DEFAULT 0,
+    complete INTEGER NOT NULL DEFAULT 0,
+    audio_time REAL,
+    UNIQUE(meeting_id, asset_key),
+    UNIQUE(group_id,asset_key),
+    CHECK ((meeting_id IS NOT NULL) != (group_id IS NOT NULL))
+);
+CREATE TABLE IF NOT EXISTS model_providers (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    config TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS model_defaults (
+    kind TEXT PRIMARY KEY,
+    provider_id TEXT NOT NULL REFERENCES model_providers(id)
+);
+CREATE TABLE IF NOT EXISTS processing_jobs (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL REFERENCES users(id),
+    meeting_id TEXT NOT NULL REFERENCES library_meetings(id),
+    kind TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    state TEXT NOT NULL DEFAULT 'queued',
+    error TEXT,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS jobs_queue ON processing_jobs(state,created_at);
+CREATE TABLE IF NOT EXISTS meeting_revisions (
+    id TEXT PRIMARY KEY,
+    meeting_id TEXT NOT NULL REFERENCES library_meetings(id),
+    revision INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE(meeting_id,revision)
+);
+CREATE TABLE IF NOT EXISTS meeting_vectors (
+    meeting_id TEXT PRIMARY KEY REFERENCES library_meetings(id),
+    model_identity TEXT NOT NULL,
+    vector TEXT NOT NULL
+);

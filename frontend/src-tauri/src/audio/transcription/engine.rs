@@ -53,6 +53,7 @@ impl TranscriptionEngine {
 
 /// Validate that transcription models (Whisper or Parakeet) are ready before starting recording
 pub async fn validate_transcription_model_ready<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    if super::server_provider::selected().await?.is_some(){return Ok(());}
     // Check transcript configuration to determine which engine to validate
     let config = match crate::api::api::api_get_transcript_config(
         app.clone(),
@@ -154,6 +155,7 @@ pub async fn validate_transcription_model_ready<R: Runtime>(app: &AppHandle<R>) 
 pub async fn get_or_init_transcription_engine<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<TranscriptionEngine, String> {
+    if let Some(provider)=super::server_provider::selected().await?{return Ok(TranscriptionEngine::Provider(Arc::new(provider)));}
     // Get provider configuration from API
     let config = match crate::api::api::api_get_transcript_config(
         app.clone(),

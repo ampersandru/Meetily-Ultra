@@ -21,6 +21,10 @@ use std::{
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
+mod library;
+pub mod processing;
+pub mod runtime;
+
 const SESSION_SECONDS: i64 = 12 * 60 * 60;
 
 #[derive(Clone)]
@@ -30,6 +34,11 @@ pub struct App {
     hashes: Arc<Semaphore>,
     login_budget: Arc<Mutex<(Instant, u32)>>,
     dummy_hash: Arc<String>,
+    media: Arc<std::path::PathBuf>,
+    storage: Arc<tokio::sync::Mutex<()>>,
+    inference: Arc<tokio::sync::Semaphore>,
+    pub runtimes: runtime::Runtimes,
+    pub shutdown: Arc<tokio::sync::Notify>,
 }
 
 #[derive(Debug)]
@@ -118,6 +127,11 @@ impl App {
             .execute(&db)
             .await
             .map_err(internal)?;
+        let media = path
+            .parent()
+            .unwrap_or_else(|| FilePath::new("."))
+            .join("media");
+        tokio::fs::create_dir_all(&media).await.map_err(internal)?;
         let dummy_hash = tokio::task::spawn_blocking(|| {
             Argon2::default()
                 .hash_password(
@@ -134,6 +148,11 @@ impl App {
             hashes: Arc::new(Semaphore::new(2)),
             login_budget: Arc::new(Mutex::new((Instant::now(), 0))),
             dummy_hash: Arc::new(dummy_hash),
+            media: Arc::new(media),
+            storage: Arc::new(tokio::sync::Mutex::new(())),
+            inference: Arc::new(tokio::sync::Semaphore::new(1)),
+            runtimes: Default::default(),
+            shutdown: Arc::new(tokio::sync::Notify::new()),
         })
     }
     pub async fn close(&self) {
@@ -176,12 +195,29 @@ impl App {
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
             .and_then(|s| s.strip_prefix("Bearer "))
+            .or_else(|| {
+                headers
+                    .get(header::COOKIE)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| {
+                        s.split(';')
+                            .find_map(|v| v.trim().strip_prefix("meetily_session="))
+                    })
+            })
             .filter(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
             .ok_or_else(unauthorized)?;
         let digest = hex::encode(Sha256::digest(token.as_bytes()));
         let row = sqlx::query("SELECT u.id, u.username, u.role, u.disabled FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled = 0")
             .bind(&digest).bind(now()).fetch_optional(&self.db).await.map_err(internal)?.ok_or_else(unauthorized)?;
-        Ok((user(&row), digest))
+        let user = user(&row);
+        if headers
+            .get("x-meetily-user")
+            .and_then(|h| h.to_str().ok())
+            .is_some_and(|id| id != user.id)
+        {
+            return Err(unauthorized());
+        }
+        Ok((user, digest))
     }
     async fn admin(&self, headers: &HeaderMap) -> Result<User, ApiError> {
         let (user, _) = self.authenticate(headers).await?;
@@ -214,11 +250,19 @@ pub fn router(app: App) -> Router {
             get(|| async { Json(serde_json::json!({"status":"ok"})) }),
         )
         .route("/api/v1/session", post(login).delete(logout))
+        .route("/api/v1/browser/session", post(browser_login))
         .route("/api/v1/me", get(me))
+        .route("/api/v1/admin/shutdown", post(shutdown))
         .route("/api/v1/capabilities", get(capabilities))
         .route("/api/v1/users", get(list_users).post(create_user))
         .route("/api/v1/users/{id}/disable", post(disable_user))
+        .route("/api/v1/users/{id}/enable", post(enable_user))
+        .route("/api/v1/users/{id}/password", post(reset_password))
+        .route("/api/v1/me/password", post(change_password))
+        .merge(library::routes())
+        .merge(processing::routes())
         .layer(DefaultBodyLimit::max(16 * 1024))
+        .layer(axum::middleware::from_fn(browser_csrf))
         .layer(axum::middleware::map_response(
             |mut response: Response| async {
                 response
@@ -231,6 +275,75 @@ pub fn router(app: App) -> Router {
             },
         ))
         .with_state(app)
+}
+
+fn valid_browser_origin(headers: &HeaderMap) -> bool {
+    if headers.get("x-meetily-csrf").and_then(|h| h.to_str().ok()) != Some("1") {
+        return false;
+    }
+    let Some(origin) = headers.get(header::ORIGIN).and_then(|h| h.to_str().ok()) else {
+        return false;
+    };
+    if let Ok(expected) = std::env::var("MEETILY_PUBLIC_ORIGIN") {
+        return origin == expected.trim_end_matches('/');
+    }
+    let Some(host) = headers.get(header::HOST).and_then(|h| h.to_str().ok()) else {
+        return false;
+    };
+    let local = host == "localhost"
+        || host.starts_with("localhost:")
+        || host == "127.0.0.1"
+        || host.starts_with("127.0.0.1:")
+        || host.starts_with("[::1]");
+    origin == format!("https://{host}") || (local && origin == format!("http://{host}"))
+}
+async fn browser_csrf(request: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let cookie = request.headers().contains_key(header::COOKIE);
+    let login = request.uri().path().ends_with("/browser/session");
+    let mutation = ![
+        axum::http::Method::GET,
+        axum::http::Method::HEAD,
+        axum::http::Method::OPTIONS,
+    ]
+    .contains(request.method());
+    if mutation
+        && (login || (cookie && !request.headers().contains_key(header::AUTHORIZATION)))
+        && !valid_browser_origin(request.headers())
+    {
+        return ApiError(StatusCode::FORBIDDEN, "invalid_browser_origin").into_response();
+    }
+    next.run(request).await
+}
+async fn browser_login(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(input): Json<Credentials>,
+) -> Result<Response, ApiError> {
+    let Json(mut result) = login(State(app), Json(input)).await?;
+    let token = result
+        .as_object_mut()
+        .and_then(|o| o.remove("token"))
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .ok_or_else(|| internal("session"))?;
+    let host = headers
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("");
+    let local = host == "localhost"
+        || host.starts_with("localhost:")
+        || host == "127.0.0.1"
+        || host.starts_with("127.0.0.1:")
+        || host.starts_with("[::1]");
+    let secure = if local
+        && !std::env::var("MEETILY_PUBLIC_ORIGIN").is_ok_and(|v| v.starts_with("https://"))
+    {
+        ""
+    } else {
+        "; Secure"
+    };
+    let mut response = Json(result).into_response();
+    response.headers_mut().insert(header::SET_COOKIE,format!("meetily_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_SECONDS}{secure}").parse().map_err(internal)?);
+    Ok(response)
 }
 
 async fn login(
@@ -300,14 +413,21 @@ async fn login(
         serde_json::json!({"user":user,"token":token,"expires_at":expires_at}),
     ))
 }
-async fn logout(State(app): State<App>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
+async fn logout(State(app): State<App>, headers: HeaderMap) -> Result<Response, ApiError> {
     let (_, digest) = app.authenticate(&headers).await?;
     sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
         .bind(digest)
         .execute(&app.db)
         .await
         .map_err(internal)?;
-    Ok(StatusCode::NO_CONTENT)
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    response.headers_mut().insert(
+        header::SET_COOKIE,
+        "meetily_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
+            .parse()
+            .unwrap(),
+    );
+    Ok(response)
 }
 async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Json<User>, ApiError> {
     Ok(Json(app.authenticate(&headers).await?.0))
@@ -319,7 +439,7 @@ async fn capabilities(
     let (user, _) = app.authenticate(&headers).await?;
     Ok(Json(
         serde_json::json!({"api_version":1,"library_scope":format!("user:{}",user.id),
-        "features":{"multi_user":true,"user_admin":user.role == "admin","remote_library":false,"uploads":false,"remote_transcription":false}}),
+        "features":{"multi_user":true,"user_admin":user.role == "admin","remote_library":true,"uploads":true,"remote_transcription":true}}),
     ))
 }
 async fn list_users(
@@ -390,6 +510,115 @@ async fn disable_user(
     }
     sqlx::query("DELETE FROM sessions WHERE user_id = ?")
         .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+async fn shutdown(State(app): State<App>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
+    app.admin(&headers).await?;
+    if std::env::var("MEETILY_ALLOW_SHUTDOWN").as_deref() != Ok("1") {
+        return Err(ApiError(StatusCode::FORBIDDEN, "remote_shutdown_disabled"));
+    }
+    app.shutdown.notify_one();
+    Ok(StatusCode::ACCEPTED)
+}
+async fn enable_user(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    app.admin(&headers).await?;
+    let result = sqlx::query("UPDATE users SET disabled=0 WHERE id=?")
+        .bind(id)
+        .execute(&app.db)
+        .await
+        .map_err(internal)?;
+    if result.rows_affected() == 0 {
+        return Err(ApiError(StatusCode::NOT_FOUND, "user_not_found"));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+#[derive(Deserialize)]
+struct NewPassword {
+    password: String,
+}
+async fn reset_password(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<NewPassword>,
+) -> Result<StatusCode, ApiError> {
+    app.admin(&headers).await?;
+    password(&input.password)?;
+    let hash = app.hash(input.password).await?;
+    let mut tx = app.db.begin().await.map_err(internal)?;
+    let result = sqlx::query("UPDATE users SET password_hash=? WHERE id=?")
+        .bind(hash)
+        .bind(&id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    if result.rows_affected() == 0 {
+        return Err(ApiError(StatusCode::NOT_FOUND, "user_not_found"));
+    }
+    sqlx::query("DELETE FROM sessions WHERE user_id=?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+#[derive(Deserialize)]
+struct ChangePassword {
+    current_password: String,
+    password: String,
+}
+async fn change_password(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(input): Json<ChangePassword>,
+) -> Result<StatusCode, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    password(&input.password)?;
+    if input.current_password.len() > 1024 {
+        return Err(unauthorized());
+    }
+    let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id=?")
+        .bind(&user.id)
+        .fetch_one(&app.db)
+        .await
+        .map_err(internal)?;
+    let permit = app
+        .hashes
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| ApiError(StatusCode::TOO_MANY_REQUESTS, "authentication_busy"))?;
+    let valid = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        PasswordHash::new(&hash).is_ok_and(|h| {
+            Argon2::default()
+                .verify_password(input.current_password.as_bytes(), &h)
+                .is_ok()
+        })
+    })
+    .await
+    .map_err(internal)?;
+    if !valid {
+        return Err(unauthorized());
+    }
+    let hash = app.hash(input.password).await?;
+    let mut tx = app.db.begin().await.map_err(internal)?;
+    sqlx::query("UPDATE users SET password_hash=? WHERE id=?")
+        .bind(hash)
+        .bind(&user.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    sqlx::query("DELETE FROM sessions WHERE user_id=?")
+        .bind(user.id)
         .execute(&mut *tx)
         .await
         .map_err(internal)?;

@@ -8,3 +8,15 @@
 !server-client/Cargo.toml
 !server-client/src/
 !server-client/src/**
+!frontend/
+!frontend/package.json
+!frontend/pnpm-lock.yaml
+!frontend/pnpm-workspace.yaml
+!frontend/next.config.js
+!frontend/tsconfig.json
+!frontend/tailwind.config.*
+!frontend/postcss.config.*
+!frontend/src/
+!frontend/src/**
+!frontend/public/
+!frontend/public/**

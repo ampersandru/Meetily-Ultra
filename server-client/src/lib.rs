@@ -4,6 +4,9 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 use url::Url;
 
+pub mod library;
+pub mod transfer;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct User {
     pub id: String,
@@ -38,6 +41,7 @@ struct Login {
     token: String,
     expires_at: i64,
 }
+#[derive(Clone)]
 struct Session {
     connection: Connection,
     token: String,
@@ -75,13 +79,21 @@ pub fn normalize_address(input: &str) -> Result<String, String> {
     Ok(url.to_string())
 }
 
-async fn decode<T: DeserializeOwned>(mut response: reqwest::Response) -> Result<T, String> {
+async fn decode<T: DeserializeOwned>(response: reqwest::Response) -> Result<T, String> {
+    decode_limit(response, 256 * 1024).await
+}
+async fn decode_limit<T: DeserializeOwned>(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Result<T, String> {
     match response.status() {
         StatusCode::UNAUTHORIZED => {
             return Err("Login failed or session expired. Sign in again.".into())
         }
         StatusCode::FORBIDDEN => return Err("Administrator access is required.".into()),
-        StatusCode::CONFLICT => return Err("That username already exists.".into()),
+        StatusCode::CONFLICT => {
+            return Err("Resource changed or already exists. Reload before retrying.".into())
+        }
         StatusCode::TOO_MANY_REQUESTS => {
             return Err("Server authentication is busy. Try again shortly.".into())
         }
@@ -96,7 +108,7 @@ async fn decode<T: DeserializeOwned>(mut response: reqwest::Response) -> Result<
         .await
         .map_err(|_| "Cannot read server response.")?
     {
-        if bytes.len() + chunk.len() > 256 * 1024 {
+        if bytes.len() + chunk.len() > limit {
             return Err("Server response exceeds the size limit.".into());
         }
         bytes.extend_from_slice(&chunk);
@@ -125,6 +137,137 @@ impl Session {
 }
 
 impl Client {
+    pub async fn upload_chunk(
+        &self,
+        expected: &str,
+        id: &str,
+        offset: u64,
+        bytes: Vec<u8>,
+    ) -> Result<library::Asset, String> {
+        uuid::Uuid::parse_str(id).map_err(|_| "Invalid asset ID.")?;
+        if bytes.len() > 4 * 1024 * 1024 {
+            return Err("Upload chunk is too large.".into());
+        }
+        let session = self.snapshot(expected).await?;
+        decode(
+            session
+                .http
+                .put(format!(
+                    "{}api/v1/assets/{id}/chunks?offset={offset}",
+                    session.connection.address
+                ))
+                .bearer_auth(&session.token)
+                .body(bytes)
+                .send()
+                .await
+                .map_err(network)?,
+        )
+        .await
+    }
+    pub async fn transcribe_live(&self, expected: &str, audio: &[f32]) -> Result<String, String> {
+        let session = self.snapshot(expected).await?;
+        let mut text = Vec::new();
+        // One worker owns these bounded 30-second uploads; capture never awaits HTTP.
+        for audio in audio.chunks(30 * 16000) {
+            let length = (audio.len() * 2) as u32;
+            let mut wav = Vec::with_capacity(length as usize + 44);
+            wav.extend_from_slice(b"RIFF");
+            wav.extend_from_slice(&(length + 36).to_le_bytes());
+            wav.extend_from_slice(b"WAVEfmt ");
+            wav.extend_from_slice(&16u32.to_le_bytes());
+            wav.extend_from_slice(&1u16.to_le_bytes());
+            wav.extend_from_slice(&1u16.to_le_bytes());
+            wav.extend_from_slice(&16000u32.to_le_bytes());
+            wav.extend_from_slice(&32000u32.to_le_bytes());
+            wav.extend_from_slice(&2u16.to_le_bytes());
+            wav.extend_from_slice(&16u16.to_le_bytes());
+            wav.extend_from_slice(b"data");
+            wav.extend_from_slice(&length.to_le_bytes());
+            for value in audio {
+                let sample = ((*value).clamp(-1.0, 1.0) * 32767.0).round() as i16;
+                wav.extend_from_slice(&sample.to_le_bytes());
+            }
+            let value: serde_json::Value = decode_limit(
+                session
+                    .http
+                    .post(format!(
+                        "{}api/v1/live/transcribe",
+                        session.connection.address
+                    ))
+                    .bearer_auth(&session.token)
+                    .timeout(Duration::from_secs(25))
+                    .body(wav)
+                    .send()
+                    .await
+                    .map_err(network)?,
+                256 * 1024,
+            )
+            .await?;
+            text.push(
+                value["text"]
+                    .as_str()
+                    .ok_or("Live provider returned no text.")?
+                    .to_string(),
+            );
+        }
+        Ok(text.join(" "))
+    }
+    pub async fn identity(&self) -> Option<String> {
+        self.session
+            .lock()
+            .await
+            .as_ref()
+            .map(|s| scope(&s.connection))
+    }
+    async fn snapshot(&self, expected: &str) -> Result<Session, String> {
+        self.session
+            .lock()
+            .await
+            .as_ref()
+            .filter(|s| scope(&s.connection) == expected)
+            .cloned()
+            .ok_or_else(|| "Sign in to the original server account for this operation.".into())
+    }
+    pub async fn request(
+        &self,
+        expected: &str,
+        method: &str,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        if !path.starts_with("api/v1/")
+            || path.contains(['#', '\\', '\r', '\n'])
+            || path.contains("..")
+            || path.len() > 2048
+        {
+            return Err("Invalid server resource path.".into());
+        }
+        let session = self.snapshot(expected).await?;
+        let method =
+            reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| "Invalid method.")?;
+        if ![
+            reqwest::Method::GET,
+            reqwest::Method::POST,
+            reqwest::Method::PUT,
+            reqwest::Method::DELETE,
+        ]
+        .contains(&method)
+        {
+            return Err("Unsupported server operation.".into());
+        }
+        let mut request = session
+            .http
+            .request(method, format!("{}{path}", session.connection.address))
+            .bearer_auth(&session.token);
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let response = request.send().await.map_err(network)?;
+        if response.status() == StatusCode::NO_CONTENT {
+            return Ok(serde_json::Value::Null);
+        }
+        decode_limit(response, 8 * 1024 * 1024).await
+    }
     pub async fn connect(
         &self,
         address: &str,
@@ -281,6 +424,10 @@ impl Client {
             decode::<serde_json::Value>(response).await.map(|_| ())
         }
     }
+}
+
+pub fn scope(connection: &Connection) -> String {
+    format!("{}|{}", connection.address, connection.user.id)
 }
 
 #[cfg(test)]

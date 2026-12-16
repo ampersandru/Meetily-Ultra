@@ -1,3 +1,11 @@
+FROM node:24-bookworm AS web
+WORKDIR /web-src
+RUN npm install --global pnpm@11.9.0
+COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
+RUN PNPM_CONFIG_ENABLE_GLOBAL_VIRTUAL_STORE=false pnpm install --frozen-lockfile
+COPY frontend/ ./
+RUN NEXT_TELEMETRY_DISABLED=1 pnpm run build
+
 FROM rust:1.98-bookworm AS builder
 WORKDIR /src
 COPY server/ server/
@@ -8,8 +16,9 @@ FROM debian:bookworm-slim
 RUN groupadd --gid 10001 meetily && useradd --uid 10001 --gid meetily --no-create-home meetily \
     && mkdir /data && chown meetily:meetily /data
 COPY --from=builder /src/server/target/release/meetily-server /usr/local/bin/meetily-server
+COPY --from=web /web-src/out /web
 USER 10001:10001
-ENV MEETILY_DATA_DIR=/data MEETILY_BIND=0.0.0.0:8179
+ENV MEETILY_DATA_DIR=/data MEETILY_BIND=0.0.0.0:8179 MEETILY_WEB_DIR=/web
 VOLUME ["/data"]
 EXPOSE 8179
 ENTRYPOINT ["/usr/local/bin/meetily-server"]
