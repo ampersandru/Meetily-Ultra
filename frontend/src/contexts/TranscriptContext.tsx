@@ -300,6 +300,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
             duration: update.duration,
             speaker_channel: update.speaker_channel,
             speaker: effectiveSpeaker,
+            raw_speaker: rawSpeaker,
             words: update.words,
           };
 
@@ -371,6 +372,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
             audio_end_time: segment.audio_end_time,
             duration: segment.duration,
             speaker: editedSpeaker(activeSpeakerMeeting(), segment.sequence_id, segment.speaker ?? undefined, segment.speaker_channel),
+            raw_speaker: segment.speaker,
             speaker_channel: segment.speaker_channel,
             words: segment.words,
           }));
@@ -419,6 +421,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
       duration: update.duration,
       speaker_channel: update.speaker_channel,
       speaker: effectiveSpeaker,
+      raw_speaker: rawSpeaker,
       words: update.words,
     };
 

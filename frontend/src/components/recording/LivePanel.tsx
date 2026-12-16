@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@/lib/desktop-api';
-import { NotebookPen, Sparkles, UserCheck, Users } from 'lucide-react';
+import { Bookmark, Search, NotebookPen, Sparkles, UserCheck, Users } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Hint } from '@/components/ui/tooltip';
@@ -204,22 +204,14 @@ export function LivePanel({
   return (
     <Tabs value={tab} onValueChange={(value) => onTabChange(value as LivePanelTab)} className="flex h-full min-h-0 flex-col">
       <div className="shrink-0 border-b border-af-border px-3 py-2.5">
-        <TabsList className="grid w-full grid-cols-5">
-          <TabsTrigger className="min-w-0 px-1 text-[11px] [&_svg]:hidden" value="speakers">
-            <Users />
-            Speakers
-            {speakers.length > 0 && <span className="text-[11px] tabular-nums text-af-text-4">{speakers.length}</span>}
-          </TabsTrigger>
-          <TabsTrigger className="min-w-0 px-1 text-[11px] [&_svg]:hidden" value="notes">
-            <NotebookPen />
-            Notes
-          </TabsTrigger>
-          <TabsTrigger className="min-w-0 px-1 text-[11px] [&_svg]:hidden" value="bookmarks">Bookmarks</TabsTrigger>
-          <TabsTrigger className="min-w-0 px-1 text-[11px] [&_svg]:hidden" value="ask">
-            <Sparkles />
-            Ask AI
-          </TabsTrigger>
-          <TabsTrigger className="min-w-0 px-1 text-[11px]" value="search">Search</TabsTrigger>
+        <TabsList className="inline-flex w-fit max-w-full gap-1">
+          {([
+            ['speakers','Speakers',Users],['notes','Notes',NotebookPen],
+            ['bookmarks','Bookmarks',Bookmark],['ask','Ask AI',Sparkles],['search','Search',Search],
+          ] as const).map(([value,label,Icon])=><TabsTrigger key={value} value={value} title={label} aria-label={label} className="min-w-0 px-2 text-[11px]">
+            <Icon className="h-4 w-4 shrink-0"/>
+            {tab===value&&<span>{label}{value==='speakers'&&speakers.length>0?` ${speakers.length}`:''}</span>}
+          </TabsTrigger>)}
         </TabsList>
       </div>
       {/* Notes stay mounted so switching tabs never drops a keystroke. */}
