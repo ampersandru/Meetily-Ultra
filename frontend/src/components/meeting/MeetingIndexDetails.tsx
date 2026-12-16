@@ -93,7 +93,7 @@ export function MeetingIndexDetails({
                     {(row.bytes / 1024).toFixed(1)} KiB vectors
                   </p>
                   <p className="text-xs text-af-text-3">
-                    Indexed: {row.indexedAt}
+                    Indexed: {typeof row.indexedAt==='number'?new Date(row.indexedAt*1000).toLocaleString():row.indexedAt}
                   </p>
                 </article>
               ))}
@@ -108,7 +108,7 @@ export function MeetingIndexDetails({
                       {s.source} · chunk {s.index}
                     </strong>
                     <br />
-                    {s.text}
+                    {s.text}{s.stale&&<span className="block text-af-text-3">Current transcript preview; this older index did not retain its source text. Reindex to store the exact excerpt.</span>}
                   </p>
                 ))}
               </details>

@@ -197,3 +197,63 @@ transfer snapshots, conservative voice cohorts and browser worklet timing. Synth
 fixtures establish data contracts, not real speech recognition or voice accuracy.
 
 Current slice verification: 32 server tests passed (3 optional fixtures ignored); all 96 frontend files pass including the corrected contact fixtures, and TypeScript passes. The CUDA native suite passed 535 tests with 18 optional model/audio fixtures ignored. No real recording or installed-client manual test was performed for this slice.
+
+
+## Voice policy, browser devices and endpoint discovery follow-up
+
+Native automatic enrollment again uses stable desktop policy: explicitly confirmed
+named intervals, source-track/overlap exclusion, normalized window averaging and
+aggregate confirmation before updating an existing identity. The server-branch-only
+all-pairs recognition check was removed from native automatic/manual and endpoint
+manual enrollment. Recognition of unknown speech still requires its existing
+threshold/competitor checks; microphone provenance and source timestamps are unchanged.
+Rejected recordings were not inspected, so real Scarlett/Tracy behavior needs review
+on the rebuilt client. Removing an extra gate does not establish voice accuracy.
+
+Server profile storage and computer-side matching are separate: the existing Lab
+fetches an authenticated account/model-compatible snapshot before capture, then
+local WeSpeaker extracts features and compares profiles without network work in
+capture callbacks. A session stays pinned; profile changes apply next recording.
+Use the same WeSpeaker weights, 80-bin fbank, LDA transform, normalization and model
+identity on both machines; arbitrary 128-dimensional endpoints are not interchangeable.
+WeSpeaker documents embedding extraction, similarity and CPU/GPU device selection:
+https://github.com/wenet-e2e/wespeaker/blob/master/docs/python_package.md.
+GPU support requires a GPU runtime/provider and compatible libraries, not just a
+CUDA desktop installer: https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html.
+
+The built-in server voice runtime downloads the two SHA/size-pinned desktop assets
+under the server data root's voice-models directory. Administrator preparation owns
+its work beyond the page lifetime, loads/probes the CPU ONNX session and only then
+activates voice_local as the selected provider. Errors leave existing configuration
+intact. GET /api/v1/voice-runtime reports preparation state and CPUExecutionProvider,
+gpu=false; POST prepares/retries. Extraction uses a killable 60-second child with
+bounded WAV/output; the model unloads on process exit. Docker supplies the CPU ORT
+shared library; native hosting needs ORT_DYLIB_PATH or an available matching library.
+GPU WeSpeaker and server Nemotron clustering are not implemented. Existing endpoint
+voice providers remain available and own their hardware policies.
+
+Browser New Recording starts with an editable/generated default title, not a title
+prompt. An AudioContext destination gives MediaRecorder a stable microphone track;
+changing input acquires the replacement before disconnecting/stopping the old input.
+Failure keeps the current input; Stop releases the current input and destinations.
+Playback sink selection applies to media elements, independently of captured shared
+audio. Browsers select shared tab/system audio through getDisplayMedia; arbitrary
+native output-loopback selection is unavailable. Device APIs and sink support vary:
+https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia and
+https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement/setSinkId.
+
+Administrator POST /api/v1/providers/test probes GET models (OpenAI compatible) or
+api/tags (Ollama), with timeout/bounded JSON, no redirects and no secret returned.
+Saved keys are reused only for unchanged address/protocol. The UI lists reported
+model IDs and keeps manual entry for providers without discovery. This tests listing,
+not inference. Saved-meeting retrieval uses bounded rows/accumulated evidence and
+phase-specific errors instead of opaque database failures. Live Ask reached the real
+configured LLM while saved search/Ask returned 500 before deployment of these changes;
+post-deployment confirmation remains necessary. Index details now return samples;
+new indexes retain exact source text, old indexes label current-transcript previews.
+
+Native voice Lab now lists pending/failed account-scoped publications and supports retry. Queue generations and a write lock prevent a completed upload from deleting a newer learning update. Runtime preparation interrupted by a server restart is reported as interrupted and can be retried. The Docker build context explicitly includes the shared DSP source.
+
+Follow-up verification: 98 isolated frontend files and TypeScript passed; 533 CUDA native tests passed (18 optional fixtures ignored); 33 server tests passed (four optional fixtures ignored, including the new CPU fixture by default). The explicitly run real WeSpeaker CPU fixture passed with generated three-second tone, pinned model files and 128 normalized finite outputs. A separate synthetic HTTP activation check passed verified models -> CPU session -> Ready -> selected provider. These establish runtime/data contracts, not real speaker accuracy. Browser hardware switching, Docker/Unraid CPU runtime and the real server after redeploy remain unqualified.
+
+The production server-web export also passed. No installer was built or installed for this follow-up, and the running test server was not redeployed.

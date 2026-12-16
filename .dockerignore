@@ -20,3 +20,8 @@
 !frontend/src/**
 !frontend/public/
 !frontend/public/**
+
+!frontend/src-tauri/
+!frontend/src-tauri/src/
+!frontend/src-tauri/src/diarization/
+!frontend/src-tauri/src/diarization/dsp.rs

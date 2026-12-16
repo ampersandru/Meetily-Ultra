@@ -10,10 +10,13 @@ FROM rust:1.98-bookworm AS builder
 WORKDIR /src
 COPY server/ server/
 COPY server-client/ server-client/
+COPY frontend/src-tauri/src/diarization/dsp.rs frontend/src-tauri/src/diarization/dsp.rs
 RUN cargo build --locked --release --manifest-path server/Cargo.toml
 
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg tesseract-ocr poppler-utils && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg tesseract-ocr poppler-utils python3-venv libgomp1 ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN python3 -m venv /opt/ort && /opt/ort/bin/pip install --no-cache-dir onnxruntime==1.22.0
+ENV ORT_DYLIB_PATH=/opt/ort/lib/python3.11/site-packages/onnxruntime/capi/libonnxruntime.so.1.22.0
 RUN groupadd --gid 10001 meetily && useradd --uid 10001 --gid meetily --no-create-home meetily \
     && mkdir /data && chown meetily:meetily /data
 COPY --from=builder /src/server/target/release/meetily-server /usr/local/bin/meetily-server

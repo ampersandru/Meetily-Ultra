@@ -748,6 +748,8 @@ pub fn run() {
             server_voice::set_meetily_voice_lab,
             server_voice::publish_meetily_voice_profile,
             server_voice::enroll_meetily_server_voice,
+            server_voice::get_meetily_voice_publications,
+            server_voice::retry_meetily_voice_publications,
             diarization::voice_profiles::delete_voice_profile,
             save_transcript,
             analytics::commands::init_analytics,

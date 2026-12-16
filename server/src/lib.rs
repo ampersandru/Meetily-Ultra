@@ -31,6 +31,7 @@ mod meeting_repair;
 mod summary_preview;
 mod translations;
 mod voices;
+pub mod voice_runtime;
 mod mcp_settings;
 pub mod documents;
 mod document_parser;

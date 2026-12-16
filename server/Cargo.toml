@@ -27,6 +27,10 @@ tower-http = { version = "0.6", features = ["fs"] }
 reqwest = { version = "0.11", default-features = false, features = ["json", "multipart", "stream", "rustls-tls"] }
 uuid = { version = "1", features = ["v4"] }
 
+ndarray = "0.16"
+realfft = "3.5"
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["ndarray", "load-dynamic"] }
+
 [dev-dependencies]
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }

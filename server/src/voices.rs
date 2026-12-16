@@ -36,6 +36,7 @@ pub fn validate(profile: &Value) -> bool {
 }
 pub fn routes() -> Router<App> {
     Router::new().route("/api/v1/voice-profiles", get(list))
+        .route("/api/v1/voice-runtime",get(crate::voice_runtime::status).post(crate::voice_runtime::prepare))
 }
 pub async fn profiles(app: &App, owner: &str) -> Result<Vec<Value>, ApiError> {
     let rows=sqlx::query("SELECT v.payload,c.payload AS contact FROM workspace_documents v JOIN workspace_documents c ON c.owner_id=v.owner_id AND c.kind='contacts' AND c.id=v.id WHERE v.owner_id=? AND v.kind='voice_profiles' ORDER BY v.id LIMIT 1000").bind(owner).fetch_all(&app.db).await.map_err(internal)?;
@@ -251,11 +252,12 @@ async fn audio_vectors(
                 return Err("voice_clip_failed_or_timeout".into());
             }
         };
+        let result=if p.protocol=="voice_local"{crate::voice_runtime::embed(app,bytes).await?}else{
         let part = reqwest::multipart::Part::bytes(bytes).file_name("speech.wav");
         let form = reqwest::multipart::Form::new()
             .text("model", MODEL)
             .part("file", part);
-        let result = crate::processing::json_response(
+        let endpoint_result = crate::processing::json_response(
             crate::processing::request(&client, p, "audio/embeddings")
                 .timeout(std::time::Duration::from_secs(60))
                 .multipart(form)
@@ -264,6 +266,8 @@ async fn audio_vectors(
                 .map_err(|_| "voice_endpoint_unreachable")?,
         )
         .await?;
+        endpoint_result
+        };
         if result["model"] != MODEL {
             return Err("voice_endpoint_model_mismatch".into());
         }
@@ -362,14 +366,8 @@ pub async fn enroll(
     if vectors.len() < 2 {
         return Err("need_two_clear_voice_windows_review_labels".into());
     }
-    for (i, v) in vectors.iter().enumerate() {
-        if vectors[i + 1..]
-            .iter()
-            .any(|other| similarity(v, &json!(other)).is_none_or(|score| score < 0.55))
-        {
-            return Err("ambiguous_voice_samples_existing_profile_kept".into());
-        }
-    }
+    // Stable desktop enrollment averages explicitly named non-overlapping windows;
+    // recognition's per-window identity threshold is not an enrollment threshold.
     let previous:Option<(String,i64)>=sqlx::query_as("SELECT payload,revision FROM workspace_documents WHERE owner_id=? AND kind='voice_profiles' AND id=?").bind(owner).bind(person).fetch_optional(&app.db).await.map_err(|_|"profile_lookup_failed")?;
     let expected_revision = previous.as_ref().map(|p| p.1).unwrap_or(0);
     let previous = previous.and_then(|(s, _)| serde_json::from_str::<Value>(&s).ok());

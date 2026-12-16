@@ -43,6 +43,7 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/runtime", get(runtime_status))
         .route("/api/v1/runtime/unload", post(runtime_unload))
         .route("/api/v1/providers", get(providers).put(save_provider))
+        .route("/api/v1/providers/test", post(test_provider))
         .route("/api/v1/jobs", get(jobs))
         .route("/api/v1/jobs/{id}/cancel", post(cancel))
         .route("/api/v1/meetings/{id}/jobs", post(enqueue))
@@ -152,6 +153,26 @@ async fn providers(
     }
     Ok(Json(result))
 }
+// Only administrators may probe configured LAN endpoints. Never forward a saved
+// secret to a changed address, and never follow a provider redirect.
+async fn test_provider(State(app):State<App>,headers:HeaderMap,Json(mut p):Json<Provider>)->Result<Json<Value>,ApiError>{
+ app.admin(&headers).await?;
+ let url=reqwest::Url::parse(&p.base_url).map_err(|_|invalid())?;
+ if !["http","https"].contains(&url.scheme())||url.host_str().is_none()||!url.username().is_empty()||url.password().is_some()||url.query().is_some()||url.fragment().is_some()||p.api_key.as_ref().is_some_and(|s|s.len()>4096){return Err(invalid())}
+ p.base_url=p.base_url.trim_end_matches('/').into();
+ if p.api_key.as_deref().unwrap_or("").is_empty(){
+  if let Some(raw)=sqlx::query_scalar::<_,String>("SELECT config FROM model_providers WHERE id=?").bind(&p.id).fetch_optional(&app.db).await.map_err(internal)?{let old:Provider=serde_json::from_str(&raw).map_err(internal)?;if old.base_url==p.base_url&&old.protocol==p.protocol{p.api_key=old.api_key;}}
+ }
+ let client=http().map_err(internal)?;
+ let path=if p.protocol=="ollama"{"api/tags"}else{"models"};
+ let mut probe=client.get(format!("{}/{}",p.base_url,path));if let Some(key)=&p.api_key{probe=probe.bearer_auth(key);}
+ let response=probe.timeout(Duration::from_secs(15)).send().await.map_err(|_|ApiError(StatusCode::BAD_GATEWAY,"endpoint_unreachable"))?;
+ let value=json_response(response).await.map_err(|_|ApiError(StatusCode::BAD_GATEWAY,"endpoint_model_list_failed"))?;
+ let items=value["data"].as_array().or(value["models"].as_array()).ok_or(ApiError(StatusCode::BAD_GATEWAY,"endpoint_model_list_invalid"))?;
+ let mut models=items.iter().filter_map(|v|v["id"].as_str().or(v["name"].as_str()).or(v["model"].as_str()).or(v.as_str())).filter(|s|!s.is_empty()&&s.len()<=256).take(10000).map(str::to_owned).collect::<Vec<_>>();models.sort();models.dedup();
+ Ok(Json(json!({"connected":true,"models":models,"inferenceTested":false})))
+}
+
 async fn save_provider(
     State(app): State<App>,
     headers: HeaderMap,
@@ -188,17 +209,19 @@ async fn save_provider(
             "whisper_cpp",
             "audio_cpp",
             "voice_embed",
+            "voice_local",
         ]
         .contains(&p.protocol.as_str())
-        || ((p.kind == "voice" || p.protocol == "voice_embed")
+        || ((p.kind == "voice" || ["voice_embed","voice_local"].contains(&p.protocol.as_str()))
             && !(p.kind == "voice"
-                && p.protocol == "voice_embed"
+                && ["voice_embed","voice_local"].contains(&p.protocol.as_str())
                 && p.model == crate::voices::MODEL))
         || (p.protocol == "ollama" && !["summary", "embed"].contains(&p.kind.as_str()))
         || (["whisper_cpp", "audio_cpp"].contains(&p.protocol.as_str()) && p.kind != "stt")
     {
         return Err(invalid());
     }
+    if p.protocol=="voice_local" {return Err(ApiError(StatusCode::CONFLICT,"prepare_builtin_voice_runtime_first"));}
     p.base_url = p.base_url.trim_end_matches('/').to_string();
     if p.api_key.as_deref().unwrap_or("").is_empty() {
         if let Some(old) =
@@ -760,10 +783,10 @@ async fn infer(
             if let Some(metadata) = metadata {
                 metadata.insert(
                     "embedding".into(),
-                    json!({"model_identity":model_identity,"model":p.model,"indexed_at":now(),"vector":vector}),
+                    json!({"model_identity":model_identity,"model":p.model,"indexed_at":now(),"text":text,"vector":vector}),
                 );
             } else {
-                content.metadata = json!({"embedding":{"model_identity":model_identity,"model":p.model,"indexed_at":now(),"vector":vector},"previous_metadata":content.metadata});
+                content.metadata = json!({"embedding":{"model_identity":model_identity,"model":p.model,"indexed_at":now(),"text":text,"vector":vector},"previous_metadata":content.metadata});
             }
         }
         "tts" => {

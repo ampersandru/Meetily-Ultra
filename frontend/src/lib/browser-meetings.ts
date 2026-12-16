@@ -54,21 +54,24 @@ export async function uploadBrowserTake(session:ServerConnection,take:BrowserTak
 export async function deleteBrowserTake(take:BrowserTake){
   const all=await chunks(take.id);for(const chunk of all)await transaction('chunks','readwrite',s=>s.delete([chunk.take,chunk.key,chunk.index]));await transaction('takes','readwrite',s=>s.delete(take.id));
 }
-export interface BrowserCapture {updateDraft:(draft:BrowserDraft)=>Promise<unknown>;attachFiles:(files:File[],time:number)=>Promise<string[]>;stop:()=>Promise<BrowserTake>;pause:()=>void;resume:()=>void}
-export async function startBrowserCapture(session:ServerConnection,title:string,shared:boolean,onWarning:(message:string)=>void,transcribe=true,onLive?:(line:BrowserLiveLine)=>void):Promise<BrowserCapture>{
+export interface BrowserCapture {setInputDevice:(id:string)=>Promise<void>;updateDraft:(draft:BrowserDraft)=>Promise<unknown>;attachFiles:(files:File[],time:number)=>Promise<string[]>;stop:()=>Promise<BrowserTake>;pause:()=>void;resume:()=>void}
+export async function startBrowserCapture(session:ServerConnection,title:string,shared:boolean,onWarning:(message:string)=>void,transcribe=true,onLive?:(line:BrowserLiveLine)=>void,inputDeviceId?:string):Promise<BrowserCapture>{
   if(!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder==='undefined')throw new Error('Browser recording requires HTTPS, media permission, and MediaRecorder support.');
   const streams:MediaStream[]=[];const recorders:MediaRecorder[]=[];
   const take:BrowserTake={id:crypto.randomUUID(),scope:connectionScope(session),title,created_at:new Date().toISOString(),state:'recording',duration:0,remote_post:transcribe,attachmentKeys:[]};
   let writes=Promise.resolve();let pending=0;let total=0;let failure:unknown;let stopped:Promise<BrowserTake>|null=null;let started=0;let context:AudioContext|null=null;let pausedAt=0;let pausedMs=0;
   const publish=()=>window.dispatchEvent(new CustomEvent('meetily-browser-recording-state',{detail:{isRecording:!stopped,isPaused:!!pausedAt,isActive:!stopped&&!pausedAt,recordingDuration:started?(performance.now()-started)/1000:0,activeDuration:started?(performance.now()-started-pausedMs-(pausedAt?performance.now()-pausedAt:0))/1000:0}}));
   const liveNodes:AudioWorkletNode[]=[];
+  let microphone:MediaStream|null=null;let micSource:MediaStreamAudioSourceNode|null=null;let micDestination:MediaStreamAudioDestinationNode|null=null;
   let livePending=0;let liveSerial=Promise.resolve();
   let stateTimer:ReturnType<typeof setInterval>|undefined;
   try{
-    const mic=await navigator.mediaDevices.getUserMedia({audio:true});streams.push(mic);
+    const mic=await navigator.mediaDevices.getUserMedia({audio:inputDeviceId?{deviceId:{exact:inputDeviceId}}:true});microphone=mic;watchMicrophone(mic);
+    context=new AudioContext({sampleRate:48000});micDestination=context.createMediaStreamDestination();micSource=context.createMediaStreamSource(mic);micSource.connect(micDestination);streams.push(micDestination.stream);
     if(shared){const display=await navigator.mediaDevices.getDisplayMedia({video:true,audio:true});streams.push(display);if(!display.getAudioTracks().length)throw new Error('The selected shared source supplied no audio. Select a supported tab with audio sharing enabled, or use the desktop client.');}
     if(shared||onLive){
-      context=new AudioContext({sampleRate:48000});
+      // The stable destination track lets a new microphone replace the source
+      // without restarting MediaRecorder or changing its timestamps.
       const output=context.createMediaStreamDestination();
       for(const input of streams.slice(0,shared?2:1)){const source=context.createMediaStreamSource(new MediaStream(input.getAudioTracks()));const gain=context.createGain();gain.gain.value=shared?0.5:1;source.connect(gain).connect(output);}
       if(onLive){
@@ -90,6 +93,7 @@ export async function startBrowserCapture(session:ServerConnection,title:string,
       }
       await context.resume();if(shared)streams.push(output.stream);
     }
+    await context.resume();
     started=performance.now();take.created_at=new Date().toISOString();
     await save(take);publish();stateTimer=setInterval(publish,1000);
     for(let i=0;i<streams.length;i++){
@@ -107,20 +111,28 @@ export async function startBrowserCapture(session:ServerConnection,title:string,
       for(const track of streams[i].getTracks())track.addEventListener('ended',()=>{onWarning('A capture source ended. Stopping and keeping the saved recording.');void stop();},{once:true});
     }
     liveNodes.forEach(node=>node.port.postMessage({paused:false,reset:true}));
-  }catch(error){clearInterval(stateTimer);window.dispatchEvent(new CustomEvent('meetily-browser-recording-state',{detail:{isRecording:false,isPaused:false,isActive:false}}));streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));void context?.close();throw error;}
+  }catch(error){clearInterval(stateTimer);window.dispatchEvent(new CustomEvent('meetily-browser-recording-state',{detail:{isRecording:false,isPaused:false,isActive:false}}));microphone?.getTracks().forEach(t=>t.stop());streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));void context?.close();throw error;}
   async function stop():Promise<BrowserTake>{
     if(stopped)return stopped;
     clearInterval(stateTimer);
     stopped=(async()=>{
       const stoppedRecorders=Promise.all(recorders.map(r=>r.state==='inactive'?Promise.resolve():new Promise<void>(resolve=>{r.addEventListener('stop',()=>resolve(),{once:true});r.stop();})));
-      streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));
+      microphone?.getTracks().forEach(t=>t.stop());streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));
       let timeout:ReturnType<typeof setTimeout>|undefined;await Promise.race([stoppedRecorders,new Promise<void>(resolve=>{timeout=setTimeout(()=>{failure??=new Error('Browser recorder finalization timed out; saved chunks are retained.');resolve();},5000);})]);clearTimeout(timeout);await context?.close();await writes;
       take.duration=Math.max(0,(performance.now()-started-pausedMs-(pausedAt?performance.now()-pausedAt:0))/1000);take.state=failure?'interrupted':'captured';await save(take);publish();return take;
     })();return stopped;
   }
   async function updateDraft(draft:BrowserDraft){if(take.manifest)throw new Error('Upload has already started');if(JSON.stringify(draft).length>2_000_000)throw new Error('Live draft exceeds the 2 MB limit');take.draft=structuredClone(draft);if(draft.title?.trim())take.title=draft.title.trim();writes=writes.then(()=>save(take)).then(()=>{});return writes;}
   async function attachFiles(files:File[],time:number){if(files.length>100)throw new Error('Choose at most 100 files');const names:string[]=[];for(const file of files){if(total+file.size>LIMIT)throw new Error('Browser storage budget reached');const key=`attachment-${crypto.randomUUID()}`;for(let offset=0,index=0;offset<file.size;offset+=4*1024*1024,index++){const blob=file.slice(offset,offset+4*1024*1024);total+=blob.size;const row={take:take.id,key,index,name:file.name,kind:file.type.startsWith('image/')?'image':'attachment',blob,audio_time:time};writes=writes.then(()=>transaction('chunks','readwrite',store=>store.put(row))).then(()=>{});await writes;}take.attachmentKeys!.push(key);await save(take);names.push(file.name);}return names;}
-  return {updateDraft,attachFiles,stop,pause:()=>{if(!pausedAt){pausedAt=performance.now();liveNodes.forEach(node=>node.port.postMessage({paused:true}));publish();recorders.forEach(r=>r.state==='recording'&&r.pause());}},resume:()=>{if(pausedAt){pausedMs+=performance.now()-pausedAt;pausedAt=0;liveNodes.forEach(node=>node.port.postMessage({paused:false}));publish();recorders.forEach(r=>r.state==='paused'&&r.resume());}}};
+  function watchMicrophone(stream:MediaStream){stream.getAudioTracks().forEach(track=>track.addEventListener('ended',()=>{if(microphone===stream&&!stopped){onWarning('The microphone disconnected. Stopping and keeping the saved recording.');void stop();}},{once:true}));}
+  async function setInputDevice(id:string){
+    if(stopped||!context||!micDestination)throw new Error('Recording is no longer active');
+    // Acquire first: a denied/unplugged replacement must leave the current mic alive.
+    const next=await navigator.mediaDevices.getUserMedia({audio:id?{deviceId:{exact:id}}:true});
+    if(stopped){next.getTracks().forEach(t=>t.stop());throw new Error('Recording stopped during device selection');}
+    const source=context.createMediaStreamSource(next);source.connect(micDestination);micSource?.disconnect();const previous=microphone;microphone=next;watchMicrophone(next);micSource=source;previous?.getTracks().forEach(t=>t.stop());
+  }
+  return {setInputDevice,updateDraft,attachFiles,stop,pause:()=>{if(!pausedAt){pausedAt=performance.now();liveNodes.forEach(node=>node.port.postMessage({paused:true}));publish();recorders.forEach(r=>r.state==='recording'&&r.pause());}},resume:()=>{if(pausedAt){pausedMs+=performance.now()-pausedAt;pausedAt=0;liveNodes.forEach(node=>node.port.postMessage({paused:false}));publish();recorders.forEach(r=>r.state==='paused'&&r.resume());}}};
 }
 
 function pcmWav(samples:Float32Array):Blob{

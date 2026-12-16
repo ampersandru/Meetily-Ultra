@@ -3,6 +3,7 @@ use std::{env, net::SocketAddr, path::PathBuf};
 
 #[tokio::main]
 async fn main() -> Result<(), String> {
+    if meetily_server::voice_runtime::child_main()?{return Ok(())}
     if meetily_server::documents::child_main(){return Ok(())}
     if env::args().nth(1).as_deref() == Some("--version") {
         println!("meetily-server {} · API 1", env!("CARGO_PKG_VERSION"));

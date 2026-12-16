@@ -257,7 +257,10 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
         .map(serde_json::to_string)
         .transpose()
         .map_err(internal)?;
-    let rows=sqlx::query("SELECT id,title,group_id,content FROM (SELECT id,title,group_id,content,created_at,sum(length(content)) OVER(ORDER BY created_at DESC,id) AS candidate_bytes FROM library_meetings WHERE owner_id=? AND deleted=0 AND status='ready' AND (? IS NULL OR id=?) AND (? IS NULL OR group_id IN(SELECT value FROM json_each(?)) OR(group_id IS NULL AND ?))) WHERE candidate_bytes<=8388608 ORDER BY created_at DESC,id LIMIT 500").bind(owner).bind(&scope.meeting_id).bind(&scope.meeting_id).bind(&groups).bind(&groups).bind(scope.include_ungrouped).fetch_all(&app.db).await.map_err(internal)?;
+    // Bound individual rows and the accumulated evidence separately. Avoid window
+    // aggregates over the entire library before LIMIT; large libraries should not
+    // turn every Ask request into a full content scan.
+    let rows=sqlx::query("SELECT id,title,group_id,content FROM library_meetings WHERE owner_id=? AND deleted=0 AND status='ready' AND length(content)<=8388608 AND (? IS NULL OR id=?) AND (? IS NULL OR group_id IN(SELECT value FROM json_each(?)) OR(group_id IS NULL AND ?)) ORDER BY created_at DESC,id LIMIT 500").bind(owner).bind(&scope.meeting_id).bind(&scope.meeting_id).bind(&groups).bind(&groups).bind(scope.include_ungrouped).fetch_all(&app.db).await.map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"meeting_evidence_query_failed"))?;
     let semantic = matches!(scope.mode.as_str(), "hybrid" | "semantic");
     if !["", "keyword", "hybrid", "semantic"].contains(&scope.mode.as_str()) {
         return Err(invalid());
@@ -274,7 +277,9 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
     };
     let mut similarities = std::collections::HashMap::<String, f64>::new();
     let mut output = vec![];
+    let mut content_bytes=0usize;
     for row in rows {
+        let raw: String=row.get("content");content_bytes+=raw.len();if content_bytes>8388608{break;}
         let id: String = row.get("id");
         let group: Option<String> = row.get("group_id");
         if scope
@@ -291,7 +296,7 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
                 continue;
             }
         }
-        let content: Value = serde_json::from_str(row.get("content")).map_err(internal)?;
+        let content: Value = serde_json::from_str(&raw).map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"meeting_evidence_invalid"))?;
         let title: String = row.get("title");
         if let Some((identity, query)) = &embedding {
             let saved = &content["metadata"]["embedding"];
@@ -383,9 +388,11 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
         }
     }
     // Indexed attachments stay opt-in for AI and obey exactly the same owner/scope.
-    let rows=sqlx::query("SELECT * FROM (SELECT i.asset_id,i.text,p.embedding,p.passages,a.name,a.meeting_id,a.group_id,m.title,m.group_id AS meeting_group,i.indexed_at,sum(length(i.text)+COALESCE(length(p.passages),0)) OVER(ORDER BY i.indexed_at DESC,i.asset_id) AS candidate_bytes FROM attachment_indexes i JOIN library_assets a ON a.id=i.asset_id LEFT JOIN attachment_passages p ON p.asset_id=i.asset_id LEFT JOIN library_meetings m ON m.id=a.meeting_id WHERE i.owner_id=? AND i.enabled=1 AND i.indexed_at>0 AND (a.meeting_id IS NULL OR m.deleted=0)) WHERE candidate_bytes<=8388608 ORDER BY indexed_at DESC,asset_id LIMIT 100").bind(owner).fetch_all(&app.db).await.map_err(internal)?;
+    let rows=sqlx::query("SELECT i.asset_id,i.text,p.embedding,p.passages,a.name,a.meeting_id,a.group_id,m.title,m.group_id AS meeting_group FROM attachment_indexes i JOIN library_assets a ON a.id=i.asset_id LEFT JOIN attachment_passages p ON p.asset_id=i.asset_id LEFT JOIN library_meetings m ON m.id=a.meeting_id WHERE i.owner_id=? AND i.enabled=1 AND i.indexed_at>0 AND length(i.text)+COALESCE(length(p.passages),0)<=8388608 AND (a.meeting_id IS NULL OR m.deleted=0) ORDER BY i.indexed_at DESC,i.asset_id LIMIT 100").bind(owner).fetch_all(&app.db).await.map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"attachment_evidence_query_failed"))?;
     if scope.person_id.is_none() {
+        let mut attachment_bytes=0usize;
         for row in rows {
+            attachment_bytes+=row.get::<String,_>("text").len()+row.get::<Option<String>,_>("passages").map_or(0,|s|s.len());if attachment_bytes>8388608{break;}
             let id: String = row.get("asset_id");
             if let Some((identity, query)) = &embedding {
                 if let Some(raw) = row.get::<Option<String>, _>("embedding") {

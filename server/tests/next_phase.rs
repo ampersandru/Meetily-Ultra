@@ -113,6 +113,10 @@ async fn recording_pipeline_preserves_contacts_generates_previews_indexes_and_tr
     .await;
     assert_eq!(hits.0, StatusCode::OK);
     assert!(!hits.1.as_array().unwrap().is_empty());
+    for scope in [json!({"question":"What was discussed?","mode":"keyword","meetingId":id}),json!({"question":"What was discussed?","mode":"hybrid"}),json!({"question":"What was discussed?","personId":"p"})]{
+      let answer=req(&app,"POST","/api/v1/ask",&token,scope).await;assert_eq!(answer.0,StatusCode::OK,"{answer:?}");assert!(answer.1["answer"].is_string());
+    }
+
     let current = req(&app, "GET", &path, &token, Value::Null).await.1;
     assert_eq!(
         req(
@@ -492,4 +496,18 @@ async fn actual_list_contract_exposes_previews_and_contact_membership_without_fu
         6
     );
     state.close().await;
+}
+
+#[tokio::test]
+async fn endpoint_model_discovery_is_bounded_admin_only_and_supports_manual_fallback(){
+ use axum::routing::get;
+ let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();let address=format!("http://{}/v1",listener.local_addr().unwrap());
+ let provider=Router::new().route("/v1/models",get(||async{Json(json!({"data":[{"id":"beta"},{"id":"alpha"},{"id":"beta"}]}))}));let worker=tokio::spawn(async move{axum::serve(listener,provider).await.unwrap()});
+ let temp=tempfile::tempdir().unwrap();let state=App::open(&temp.path().join("test.sqlite3")).await.unwrap();state.bootstrap("admin","synthetic-password".into()).await.unwrap();let app=router(state);
+ let token=req(&app,"POST","/api/v1/session","",json!({"username":"admin","password":"synthetic-password"})).await.1["token"].as_str().unwrap().to_owned();
+ let input=json!({"id":"test","kind":"summary","protocol":"openai","base_url":address,"model":""});
+ assert_eq!(req(&app,"POST","/api/v1/providers/test","",input.clone()).await.0,StatusCode::UNAUTHORIZED);
+ let result=req(&app,"POST","/api/v1/providers/test",&token,input).await;assert_eq!(result.0,StatusCode::OK);assert_eq!(result.1["models"],json!(["alpha","beta"]));assert_eq!(result.1["inferenceTested"],false);
+ let runtime=req(&app,"GET","/api/v1/voice-runtime",&token,Value::Null).await;assert_eq!(runtime.0,StatusCode::OK);assert_eq!(runtime.1["gpu"],false);assert_eq!(runtime.1["status"]["state"],"not_prepared");
+ worker.abort();
 }

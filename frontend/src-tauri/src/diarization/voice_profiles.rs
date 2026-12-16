@@ -437,28 +437,6 @@ pub async fn detach_live_voice_match(speaker_channel: String) -> Result<(), Stri
     }).await.map_err(|error| error.to_string())?
 }
 
-fn coherent_automatic_samples(person_id:&str,vectors:Vec<Vec<f32>>,profiles:&[VoiceProfile])->Vec<Vec<f32>>{
- if automatic_samples_allowed(person_id,&vectors,profiles){return vectors}
- if vectors.len()<5{return vec![]}
- let mut best=Vec::new();
- for anchor in &vectors{
-  let cluster=vectors.iter().filter(|v|similarity(anchor,v).is_some_and(|s|s>=get_voice_profiles_match_threshold())).cloned().collect::<Vec<_>>();
-  if cluster.len()>best.len()&&cluster.len()*5>=vectors.len()*4&&automatic_samples_allowed(person_id,&cluster,profiles){best=cluster;}
- }
- best
-}
-
-fn automatic_samples_allowed(person_id: &str, vectors: &[Vec<f32>], profiles: &[VoiceProfile]) -> bool {
-    if vectors.len()<2 { return false; }
-    if profiles.iter().any(|profile|profile.person_id==person_id) {
-        return confirmed_match(vectors,profiles).is_some_and(|profile|profile.person_id==person_id)
-            && vectors.iter().all(|vector|best_match(vector,profiles).is_some_and(|profile|profile.person_id==person_id));
-    }
-    // First enrollment has no known identity to compare against. Require all
-    // selected windows to support one coherent voice rather than a mixed mean.
-    vectors.iter().enumerate().all(|(index,vector)|vectors[index+1..].iter().all(|other|similarity(vector,other).is_some_and(|score|score>=get_voice_profiles_match_threshold())))
-}
-
 fn automatic_update_allowed(person_id: &str, share: &VoiceSource, profiles: &[VoiceProfile]) -> bool {
     !profiles.iter().any(|profile| profile.person_id == person_id)
         || best_match(&share.sum, profiles).is_some_and(|profile| profile.person_id == person_id)
@@ -912,15 +890,14 @@ async fn meeting_share_limit(
     if turns.is_empty() {
         return Err(no_clear_turn());
     }
-    let mut vectors = tokio::task::spawn_blocking(move || embed_turns(&track, &turns))
+    let vectors = tokio::task::spawn_blocking(move || embed_turns(&track, &turns))
         .await.map_err(|error| Meeting(error.to_string()))?.map_err(|error| Meeting(error.to_string()))?;
     if vectors.is_empty() {
         return Err(no_clear_turn());
     }
-    if automatic {
-        vectors=coherent_automatic_samples(&person_id,vectors,&load().map_err(|e|Meeting(e.to_string()))?);
-        if vectors.is_empty(){return Err(Meeting("Automatic learning rejected ambiguous speech samples; existing voices were kept. Review speaker labels before learning manually.".into()));}
-    }
+    // Stable desktop learning aggregates explicitly named, non-overlapping windows.
+    // Recognition thresholds apply to identifying unknown speech, not to requiring
+    // every short enrollment window to recognize an identity before it exists.
     Ok((person_id, name, share_of(meeting_id, &vectors)))
 }
 
@@ -1340,18 +1317,6 @@ mod tests {
         assert_eq!(confirmed_match(&evidence,&profiles).unwrap().person_id,"p2");
     }
     #[test]
-    fn automatic_enrollment_rejects_mixed_or_contradictory_windows() {
-        let alice=voice("p1","Alice");let mut bob=voice("p2","Bob");bob.embedding[0]=0.0;bob.embedding[1]=1.0;
-        let profiles=vec![alice.clone(),bob.clone()];let mut unknown=vec![0.0;128];unknown[2]=1.0;
-        assert!(automatic_samples_allowed("p1",&[alice.embedding.clone(),alice.embedding.clone()],&profiles));
-        assert!(!automatic_samples_allowed("p1",&[alice.embedding.clone(),alice.embedding.clone(),unknown],&profiles));
-        assert!(!automatic_samples_allowed("p1",&[bob.embedding.clone(),bob.embedding.clone()],&profiles));
-        let mut opposite=alice.embedding.clone();opposite[0]=-1.0;
-        assert!(!automatic_samples_allowed("new",&[alice.embedding.clone(),opposite],&profiles));
-        assert!(automatic_samples_allowed("new",&[alice.embedding.clone(),alice.embedding.clone()],&[]));
-    }
-
-    #[test]
     fn live_decisions_ignore_brief_uncertainty_then_withdraw_once(){
       let alice=voice("p1","Alice");let profiles=vec![alice.clone()];let mut unknown=vec![0.0;128];unknown[2]=1.0;
       let mut state=LiveIdentity::default();let mut evidence=vec![];
@@ -1532,10 +1497,9 @@ pub async fn learn_server_track(track:PathBuf,rows:Vec<(String,Option<f64>,Optio
  let windows=spread(&enrollment_windows(&rows,&speaker),LEARN_TURNS);
  if windows.len()<2{return Err("At least two clear non-overlapping speech windows are needed. Review labels before learning.".into())}
  let vectors=tokio::task::spawn_blocking(move||embed_turns(&track,&windows)).await.map_err(|e|e.to_string())?.map_err(|e|e.to_string())?;
- if !automatic_samples_allowed(&person_id,&vectors,&[]){return Err("Selected speech contains inconsistent voices; server profile was kept. Review the selected speaker ranges.".into())}
+ if vectors.len()<2{return Err("Name at least two clear speech windows before learning this voice.".into())}
  build_profile(person_id,name,vec![share_of("server-meeting",&vectors)]).map_err(|e|e.to_string())
 }
-#[cfg(test)]mod consensus_subset_tests{use super::*;#[test]fn rejects_minority_and_keeps_only_strong_consensus(){let mut a=vec![0.;128];a[0]=1.;let mut b=vec![0.;128];b[1]=1.;let mut rows=vec![a.clone();4];rows.push(b.clone());assert_eq!(coherent_automatic_samples("new",rows,&[]).len(),4);assert!(coherent_automatic_samples("new",vec![a.clone(),a,b.clone(),b.clone(),b],&[]).is_empty());}}
 
 pub(crate) fn retain_verified_local_enrollment(person_id:&str,name:&str,meeting:&str,profile:&VoiceProfile)->Result<(),String>{
  let mut shares=profile.sources.clone();for share in &mut shares{share.meeting_id=meeting.into();}

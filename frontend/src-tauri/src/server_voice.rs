@@ -144,12 +144,15 @@ mod tests {
     }
 }
 
+static QUEUE_WRITE:tokio::sync::Mutex<()>=tokio::sync::Mutex::const_new(());
+static PUBLISH_AGAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PUBLISH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 fn outbox() -> std::path::PathBuf {
     crate::paths::install_data_root().join("server-voice-outbox")
 }
 pub async fn publish_named(destination: &str, person: &str, name: &str) -> Result<(), String> {
     use sha2::{Digest, Sha256};
+    let _queue=QUEUE_WRITE.lock().await;
     tokio::fs::create_dir_all(outbox())
         .await
         .map_err(|_| "Cannot persist voice publication")?;
@@ -161,7 +164,7 @@ pub async fn publish_named(destination: &str, person: &str, name: &str) -> Resul
     let temp = path.with_extension("tmp");
     tokio::fs::write(
         &temp,
-        json!({"scope":destination,"person":person,"name":name}).to_string(),
+        json!({"scope":destination,"person":person,"name":name,"generation":uuid::Uuid::new_v4().to_string()}).to_string(),
     )
     .await
     .map_err(|_| "Cannot persist voice publication")?;
@@ -172,10 +175,10 @@ pub async fn publish_named(destination: &str, person: &str, name: &str) -> Resul
     Ok(())
 }
 pub fn resume_publishing() {
+    PUBLISH_AGAIN.store(true,std::sync::atomic::Ordering::Release);
     tauri::async_runtime::spawn(async {
-        let Ok(_guard) = PUBLISH.try_lock() else {
-            return;
-        };
+        let _guard=PUBLISH.lock().await;
+        while PUBLISH_AGAIN.swap(false,std::sync::atomic::Ordering::AcqRel) {
         let Ok(mut entries) = tokio::fs::read_dir(outbox()).await else {
             return;
         };
@@ -209,9 +212,15 @@ pub fn resume_publishing() {
                 Ok(p) => p,
                 Err(_) => continue,
             };
-            if upload_profile(&scope, None, profile, false).await.is_ok() {
-                let _ = tokio::fs::remove_file(path).await;
+            let result=upload_profile(&scope,None,profile,false).await;
+            // A newer learning operation owns a different generation. Never erase
+            // its pending publication after completing an older HTTP request.
+            let _queue=QUEUE_WRITE.lock().await;
+            let current=tokio::fs::read(&path).await.ok().and_then(|b|serde_json::from_slice::<Value>(&b).ok());
+            if current.as_ref()==Some(&value){
+                match result{Ok(_)=>{let _=tokio::fs::remove_file(&path).await;},Err(error)=>{let mut failed=value;failed["error"]=json!(error);let _=tokio::fs::write(&path,failed.to_string()).await;}}
             }
+        }
         }
     });
 }
@@ -404,3 +413,12 @@ pub async fn enroll_meetily_server_voice(
     }
     Ok(result)
 }
+
+#[tauri::command]
+pub async fn get_meetily_voice_publications()->Result<Vec<Value>,String>{
+ let active=scope().await?;let mut rows=vec![];let Ok(mut files)=tokio::fs::read_dir(outbox()).await else{return Ok(rows)};
+ while let Ok(Some(file))=files.next_entry().await{if rows.len()>=1000{break}if file.path().extension().is_none_or(|s|s!="json"){continue}let Ok(bytes)=tokio::fs::read(file.path()).await else{continue};if bytes.len()>16384{continue}let Ok(v)=serde_json::from_slice::<Value>(&bytes)else{continue};if v["scope"]==active{rows.push(json!({"name":v["name"],"state":if v["error"].is_string(){"failed"}else{"pending"},"error":v["error"]}));}}
+ Ok(rows)
+}
+#[tauri::command]
+pub async fn retry_meetily_voice_publications()->Result<(),String>{scope().await?;resume_publishing();Ok(())}
