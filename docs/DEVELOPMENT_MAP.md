@@ -655,3 +655,6 @@ commands/settings, keyword retrieval, text attachment indexing, remembered login
 read-only MCP, the post-call summary handoff/retry gate and native Local AI
 inventory while connected. It also documents Nemotron/WeSpeaker profile ownership
 and the still-missing account-scoped biometric synchronization boundary.
+
+Legacy text decoding and the non-destructive live Guest display toggle are owned by
+[LEGACY_TEXT_AND_LIVE_FILTER.md](LEGACY_TEXT_AND_LIVE_FILTER.md).
