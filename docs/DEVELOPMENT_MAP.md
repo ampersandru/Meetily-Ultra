@@ -656,5 +656,9 @@ read-only MCP, the post-call summary handoff/retry gate and native Local AI
 inventory while connected. It also documents Nemotron/WeSpeaker profile ownership
 and the still-missing account-scoped biometric synchronization boundary.
 
+Current server follow-up contracts, tests and limits are documented in
+[SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md), including contact transfer, profile
+Labs, completion automation, transcript editing/translation and document extraction.
+
 Legacy text decoding and the non-destructive live Guest display toggle are owned by
 [LEGACY_TEXT_AND_LIVE_FILTER.md](LEGACY_TEXT_AND_LIVE_FILTER.md).

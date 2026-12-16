@@ -41,6 +41,7 @@ pub mod claude_cli;
 pub mod config;
 mod server_connection;
 mod server_credentials;
+mod server_voice;
 mod server_transfer;
 mod server_transfer_cleanup;
 mod server_options;
@@ -739,6 +740,9 @@ pub fn run() {
             diarization::voice_profiles::enroll_voice_profile,
             diarization::voice_profiles::enroll_person_voice,
             diarization::voice_profiles::list_voice_profiles,
+            server_voice::get_meetily_voice_lab,
+            server_voice::set_meetily_voice_lab,
+            server_voice::publish_meetily_voice_profile,
             diarization::voice_profiles::delete_voice_profile,
             save_transcript,
             analytics::commands::init_analytics,

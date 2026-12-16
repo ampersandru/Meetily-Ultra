@@ -8,6 +8,7 @@
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import {isRemoteLibrary,librarySession} from '@/lib/library-session';
 import {serverApi} from '@/lib/server-api';
+import {ServerVoiceLab} from '@/components/server/ServerVoiceLab';
 import {ServerVoiceSettings,ServerModelSection,ServerDisplaySettings,ServerMcpSettings} from '@/components/server/ServerSettings';
 import {ServerModels} from '@/components/server/ServerModels';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -197,7 +198,7 @@ function SettingsInner() {
               </>
             )}
             {active === 'voices' && (helper?<ServerVoiceSettings/>:<VoiceProfilesSettings />)}
-            {active === 'labs' && <LabsSettings />}
+            {active === 'labs' && <><LabsSettings />{helper&&<ServerVoiceLab/>}</>}
             {active === 'about' && <AboutSettings />}
           </div>
         </div>

@@ -1,0 +1,391 @@
+use axum::{
+    body::{to_bytes, Body},
+    http::{Request, StatusCode},
+    Json, Router,
+};
+use meetily_server::{router, App};
+use serde_json::{json, Value};
+use tower::ServiceExt;
+async fn req(
+    app: &Router,
+    method: &str,
+    path: &str,
+    token: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn recording_pipeline_preserves_contacts_generates_previews_indexes_and_translates() {
+    use axum::routing::post;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/v1", listener.local_addr().unwrap());
+    let provider=Router::new().route("/v1/chat/completions",post(|Json(body):Json<Value>|async move{
+  let system=body["messages"][0]["content"].as_str().unwrap_or("");
+  let content=if system.starts_with("Translate"){json!([{"id":"t","text":"Bonjour"}]).to_string()}else{json!({"title":"Car design review","brief":"Reviewed vehicle design.","tags":["Engineering","Cars"],"markdown":"## Summary\nReviewed the car design."}).to_string()};
+  Json(json!({"choices":[{"message":{"content":content}}]}))
+ })).route("/v1/embeddings",post(||async{Json(json!({"data":[{"embedding":[1.,0.]}]}))}));
+    let handle = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+    let temp = tempfile::tempdir().unwrap();
+    let state = App::open(&temp.path().join("workspace.sqlite3"))
+        .await
+        .unwrap();
+    state
+        .bootstrap("admin", "synthetic-password".into())
+        .await
+        .unwrap();
+    let app = router(state.clone());
+    let token = req(
+        &app,
+        "POST",
+        "/api/v1/session",
+        "",
+        json!({"username":"admin","password":"synthetic-password"}),
+    )
+    .await
+    .1["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for kind in ["summary", "embed"] {
+        assert_eq!(req(&app,"PUT","/api/v1/providers",&token,json!({"id":kind,"kind":kind,"protocol":"openai","base_url":address,"model":"fixture"})).await.0,StatusCode::OK);
+    }
+    assert_eq!(req(&app,"PUT","/api/v1/workspace/contacts/p",&token,json!({"revision":0,"data":{"displayName":"Rafal Lolo","notes":"Private note stays private"}})).await.0,StatusCode::OK);
+    let meeting=req(&app,"POST","/api/v1/meetings",&token,json!({"recording_id":"desktop:pipeline","title":"Default title","created_at":"2026-12-16","duration_seconds":8.,"content":{"transcripts":[{"id":"t","text":"We discussed car design","speaker":"Rafal Lolo","source":"system","audio_start_time":0.,"audio_end_time":8.}],"metadata":{"remote_post":false,"remote_summary":true,"title_manual":false,"contact_exports":[{"id":"native-person","display_name":"Rafal Lolo","speaker_label":"Rafal Lolo"}]}}})).await.1;
+    let id = meeting["id"].as_str().unwrap();
+    let path = format!("/api/v1/meetings/{id}");
+    for _ in 0..2 {
+        assert_eq!(
+            req(
+                &app,
+                "POST",
+                &format!("{path}/finalize"),
+                &token,
+                Value::Null
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+    }
+    assert!(meetily_server::processing::run_one(&state).await.unwrap());
+    let summary = req(&app, "GET", &path, &token, Value::Null).await.1;
+    assert_eq!(summary["title"], "Car design review");
+    assert_eq!(
+        summary["content"]["metadata"]["summary_preview"]["topics"]["blocks"][0]["content"],
+        "Engineering"
+    );
+    assert_eq!(
+        summary["content"]["metadata"]["person_speakers"][0]["personId"],
+        "p"
+    );
+    assert_eq!(
+        summary["content"]["transcripts"][0]["speaker"],
+        "Rafal Lolo"
+    );
+    assert!(meetily_server::processing::run_one(&state).await.unwrap());
+    let hits = req(
+        &app,
+        "POST",
+        "/api/v1/search",
+        &token,
+        json!({"query":"automobile","mode":"semantic"}),
+    )
+    .await;
+    assert_eq!(hits.0, StatusCode::OK);
+    assert!(!hits.1.as_array().unwrap().is_empty());
+    let current = req(&app, "GET", &path, &token, Value::Null).await.1;
+    assert_eq!(
+        req(
+            &app,
+            "POST",
+            &format!("{path}/jobs"),
+            &token,
+            json!({"kind":"translation","targetLanguage":"fr","revision":current["revision"]})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert!(meetily_server::processing::run_one(&state).await.unwrap());
+    let translated = req(&app, "GET", &path, &token, Value::Null).await.1;
+    assert_eq!(
+        translated["content"]["metadata"]["translations"]["fr"]["segments"]["t"],
+        "Bonjour"
+    );
+    assert_eq!(
+        translated["content"]["transcripts"][0]["text"],
+        "We discussed car design"
+    );
+    let profile = json!({"person_id":"p","name":"Rafal Lolo","model":"wespeaker-resnet34-LM/lda-128","samples":2,"embedding":(0..128).map(|i|if i==0{1.}else{0.}).collect::<Vec<_>>()});
+    assert_eq!(
+        req(
+            &app,
+            "PUT",
+            "/api/v1/workspace/voice_profiles/p",
+            &token,
+            json!({"revision":0,"data":profile})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        req(&app, "GET", "/api/v1/voice-profiles", &token, Value::Null)
+            .await
+            .1[0]["name"],
+        "Rafal Lolo"
+    );
+    assert_eq!(
+        req(
+            &app,
+            "PUT",
+            "/api/v1/mcp-settings",
+            &token,
+            json!({"enabled":false})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        req(
+            &app,
+            "POST",
+            "/api/v1/mcp",
+            &token,
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})
+        )
+        .await
+        .0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    let contacts = req(
+        &app,
+        "GET",
+        "/api/v1/workspace/contacts",
+        &token,
+        Value::Null,
+    )
+    .await
+    .1;
+    assert_eq!(contacts.as_array().unwrap().len(), 1);
+    assert_eq!(contacts[0]["data"]["notes"], "Private note stays private");
+    handle.abort();
+    state.close().await;
+}
+#[tokio::test]
+async fn legacy_attachment_job_is_durable_deduplicated_and_preserves_previous_index_on_failure() {
+    use sha2::{Digest, Sha256};
+    let temp = tempfile::tempdir().unwrap();
+    let db = temp.path().join("documents.sqlite3");
+    let state = App::open(&db).await.unwrap();
+    state
+        .bootstrap("admin", "synthetic-password".into())
+        .await
+        .unwrap();
+    let app = router(state.clone());
+    let token = req(
+        &app,
+        "POST",
+        "/api/v1/session",
+        "",
+        json!({"username":"admin","password":"synthetic-password"}),
+    )
+    .await
+    .1["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let data = b"name,value\ncaf\xe9,\x93quoted\x94\n";
+    let hash = hex::encode(Sha256::digest(data));
+    let meeting=req(&app,"POST","/api/v1/meetings",&token,json!({"recording_id":"document-fixture","title":"Document","created_at":"2026-12-16","duration_seconds":0.,"content":{},"assets":[{"key":"attachment:csv","name":"legacy.csv","kind":"attachment","size":data.len(),"sha256":hash}]})).await.1;
+    let asset = meeting["assets"][0]["id"].as_str().unwrap();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/api/v1/assets/{asset}/chunks?offset=0"))
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::from(data.to_vec()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        req(
+            &app,
+            "POST",
+            &format!("/api/v1/assets/{asset}/finalize"),
+            &token,
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let path = format!("/api/v1/assets/{asset}/index");
+    for _ in 0..2 {
+        assert_eq!(
+            req(&app, "POST", &path, &token, Value::Null).await.1["queued"],
+            true
+        );
+    }
+    // Drop all owners and reopen the persisted queue before running the parser child.
+    drop(app);
+    state.close().await;
+    let state = App::open(&db).await.unwrap();
+    let app = router(state.clone());
+    std::env::set_var("MEETILY_DOCUMENT_BIN", env!("CARGO_BIN_EXE_meetily-server"));
+    assert!(meetily_server::documents::run_one(&state).await.unwrap());
+    assert!(!meetily_server::documents::run_one(&state).await.unwrap());
+    let detail = req(&app, "GET", &path, &token, Value::Null).await;
+    assert_eq!(detail.0, StatusCode::OK);
+    assert!(detail.1["chunks"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("café,“quoted”"));
+    // An unavailable parser fails a new job and retains the prior successful chunks.
+    req(&app, "POST", &path, &token, Value::Null).await;
+    std::env::set_var("MEETILY_DOCUMENT_BIN", temp.path().join("missing-parser"));
+    assert!(meetily_server::documents::run_one(&state).await.unwrap());
+    assert_eq!(
+        req(&app, "GET", &path, &token, Value::Null).await.1["chunks"],
+        detail.1["chunks"]
+    );
+    std::env::remove_var("MEETILY_DOCUMENT_BIN");
+    state.close().await;
+}
+
+#[tokio::test]
+#[ignore = "Requires ffmpeg; synthetic tone and synthetic endpoint, no voice accuracy assertion"]
+async fn generated_audio_server_voice_enrollment_is_durable_and_repeated_meeting_is_counted_once() {
+    use axum::routing::post;
+    use sha2::{Digest, Sha256};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/v1", listener.local_addr().unwrap());
+    let provider=Router::new().route("/v1/audio/embeddings",post(||async{Json(json!({"model":"wespeaker-resnet34-LM/lda-128","embedding":(0..128).map(|i|if i==0{1.}else{0.}).collect::<Vec<_>>()}))}));
+    let handle = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+    let temp = tempfile::tempdir().unwrap();
+    let state = App::open(&temp.path().join("voice.sqlite3")).await.unwrap();
+    state
+        .bootstrap("admin", "synthetic-password".into())
+        .await
+        .unwrap();
+    let app = router(state.clone());
+    let token = req(
+        &app,
+        "POST",
+        "/api/v1/session",
+        "",
+        json!({"username":"admin","password":"synthetic-password"}),
+    )
+    .await
+    .1["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    req(
+        &app,
+        "PUT",
+        "/api/v1/workspace/contacts/p",
+        &token,
+        json!({"revision":0,"data":{"displayName":"Synthetic Voice"}}),
+    )
+    .await;
+    assert_eq!(req(&app,"PUT","/api/v1/providers",&token,json!({"id":"voice","kind":"voice","protocol":"voice_embed","base_url":address,"model":"wespeaker-resnet34-LM/lda-128"})).await.0,StatusCode::OK);
+    let count = 16000 * 8;
+    let mut wav = vec![];
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + count * 2u32).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&16000u32.to_le_bytes());
+    wav.extend_from_slice(&32000u32.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&(count * 2u32).to_le_bytes());
+    for i in 0..count {
+        wav.extend_from_slice(
+            &(((i as f64 * 440. * std::f64::consts::TAU / 16000.).sin() * 5000.) as i16)
+                .to_le_bytes(),
+        );
+    }
+    let hash = hex::encode(Sha256::digest(&wav));
+    let meeting=req(&app,"POST","/api/v1/meetings",&token,json!({"recording_id":"voice-fixture","title":"Synthetic audio","created_at":"2026-12-16","duration_seconds":8.,"content":{"transcripts":[{"id":"t","speaker":"Synthetic Voice","source":"system","text":"Fixture","audio_start_time":0.,"audio_end_time":8.}],"metadata":{"person_speakers":[{"personId":"p","speakerLabel":"Synthetic Voice","source":"manual"}]}},"assets":[{"key":"system","name":"system.wav","kind":"system","size":wav.len(),"sha256":hash}]})).await.1;
+    let id = meeting["id"].as_str().unwrap();
+    let asset = meeting["assets"][0]["id"].as_str().unwrap();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/api/v1/assets/{asset}/chunks?offset=0"))
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::from(wav))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    req(
+        &app,
+        "POST",
+        &format!("/api/v1/assets/{asset}/finalize"),
+        &token,
+        Value::Null,
+    )
+    .await;
+    req(
+        &app,
+        "POST",
+        &format!("/api/v1/meetings/{id}/finalize"),
+        &token,
+        Value::Null,
+    )
+    .await;
+    for _ in 0..2 {
+        let current = req(
+            &app,
+            "GET",
+            &format!("/api/v1/meetings/{id}"),
+            &token,
+            Value::Null,
+        )
+        .await
+        .1;
+        assert_eq!(req(&app,"POST",&format!("/api/v1/meetings/{id}/jobs"),&token,json!({"kind":"voice_enroll","revision":current["revision"],"personId":"p","speaker":"Synthetic Voice"})).await.0,StatusCode::OK);
+        assert!(meetily_server::processing::run_one(&state).await.unwrap());
+        let profiles = req(&app, "GET", "/api/v1/voice-profiles", &token, Value::Null)
+            .await
+            .1;
+        assert_eq!(profiles[0]["samples"], 2);
+        assert_eq!(profiles[0]["source_shares"].as_array().unwrap().len(), 1);
+    }
+    handle.abort();
+    state.close().await;
+}

@@ -243,6 +243,8 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
         return Err("Recording already in progress".to_string());
     }
 
+    // Fetch/pin the opt-in account profile snapshot before any capture starts.
+    crate::server_voice::prepare().await?;
     crate::onnx_runtime::ensure_available().map_err(|error| {
         map_recording_start_error(&app, crate::onnx_runtime::InitializationError(error).into())
     })?;
@@ -588,6 +590,8 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
         return Err("Recording already in progress".to_string());
     }
 
+    // Fetch/pin the opt-in account profile snapshot before any capture starts.
+    crate::server_voice::prepare().await?;
     crate::onnx_runtime::ensure_available().map_err(|error| {
         map_recording_start_error(&app, crate::onnx_runtime::InitializationError(error).into())
     })?;

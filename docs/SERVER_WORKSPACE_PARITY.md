@@ -135,3 +135,7 @@ synthetic session only. No real microphone, server profile sync, voice-accuracy 
 macOS/Linux runtime test was run. The native compile/test harness reused the prior
 static export as a compile resource; the separately staged Test installer rebuilds
 its branded frontend and server sidecar from the committed source before packaging.
+
+Current server follow-up contracts, tests and limits are documented in
+[SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md), including contact transfer, profile
+Labs, completion automation, transcript editing/translation and document extraction.

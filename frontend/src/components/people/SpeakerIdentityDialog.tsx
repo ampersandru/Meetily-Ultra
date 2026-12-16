@@ -1,4 +1,5 @@
 'use client';
+import {isRemoteLibrary} from '@/lib/library-session';
 
 /**
  * "Who is Speaker 2?" One searchable list: yourself, your contacts (with role
@@ -99,9 +100,14 @@ export function SpeakerIdentityDialog({
     setSaving(true);
     try {
       if (!meetingId) {
+        // Server contacts must survive independently of the local capture/voice learner.
+        if(isRemoteLibrary() && next && next!=='You' && !/^(Speaker|Guest)\s*\d*$/i.test(next) && !people.some(p=>p.displayName.toLowerCase()===next.toLowerCase())) {
+          await invoke('api_create_person',{displayName:next});
+          announceChange('people');
+        }
         await onRenameLive?.(current, next, scope);
         toast.success(scope === 'line' ? 'Speaker on this line changed' : `${current} is now ${next === 'You' ? displaySpeaker('You', userName) : next}`, {
-          description: next && next !== 'You' ? 'Saved as a contact when the recording ends.' : undefined,
+          description: next && next !== 'You' ? isRemoteLibrary()?'Saved to your server contacts.':'Saved as a contact when the recording ends.' : undefined,
         });
         await onRenamed?.({ from: current, to: next, count: 0, removedName: !next });
         onOpenChange(false);

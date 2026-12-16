@@ -493,6 +493,9 @@ async fn finalize_meeting(
     if meeting.assets.iter().any(|a| !a.complete) {
         return Err(conflict());
     }
+    crate::post_call::import_contacts(&app, &user.id, &id).await?;
+    crate::post_call::admit(&app, &user.id, &id).await?;
+    let meeting = owned(&app, &user.id, &id).await?;
     sqlx::query("UPDATE library_meetings SET status='ready' WHERE id=? AND owner_id=?")
         .bind(&id)
         .bind(&user.id)
@@ -528,22 +531,7 @@ async fn finalize_meeting(
             sqlx::query("INSERT INTO processing_jobs (id,owner_id,meeting_id,kind,provider,revision,state,error,created_at) VALUES (?,?,?,'stt',?,?,?,?,?)").bind(Uuid::new_v4().to_string()).bind(&user.id).bind(&id).bind(provider.unwrap_or_else(||"{}".into())).bind(meeting.revision).bind(state).bind(error).bind(crate::now()).execute(&app.db).await.map_err(internal)?;
         }
     }
-    if meeting
-        .content
-        .metadata
-        .get("remote_post")
-        .and_then(|v| v.as_bool())
-        != Some(true)
-        && meeting
-            .content
-            .metadata
-            .get("remote_summary")
-            .and_then(|v| v.as_bool())
-            == Some(true)
-    {
-        crate::processing::queue_automatic(&app, &user.id, &id, "summary", meeting.revision)
-            .await?;
-    }
+    crate::post_call::schedule(&app, &user.id, &id, None).await?;
     Ok(Json(owned(&app, &user.id, &id).await?))
 }
 fn mime(name: &str) -> &'static str {

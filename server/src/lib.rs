@@ -26,6 +26,12 @@ mod library;
 pub mod processing;
 pub mod runtime;
 pub mod workspace;
+mod post_call;
+mod translations;
+mod voices;
+mod mcp_settings;
+pub mod documents;
+mod document_parser;
 
 const SESSION_SECONDS: i64 = 12 * 60 * 60;
 
@@ -265,7 +271,7 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/me/password", post(change_password))
         .merge(library::routes())
         .merge(processing::routes())
-        .merge(workspace::routes())
+        .merge(workspace::routes()).merge(voices::routes()).merge(mcp_settings::routes())
         .layer(axum::middleware::from_fn_with_state(
             app.clone(),
             workspace::integration_scope,

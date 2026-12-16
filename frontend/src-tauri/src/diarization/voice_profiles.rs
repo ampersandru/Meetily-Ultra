@@ -163,7 +163,7 @@ struct LiveMatcher {
 pub fn start_live_matcher() -> Result<()> {
     let mut guard = LIVE_MATCHER.lock().map_err(|_| anyhow::anyhow!("Live profile lock poisoned"))?;
     *guard = None;
-    let profiles = load_for_matching()?;
+    let profiles = match crate::server_voice::take_snapshot(){Some(profiles)=>profiles,None=>load_for_matching()?};
     if profiles.is_empty() { return Ok(()); }
     let models = DiarizationModels::load(&super::diarization_model_dir())?;
     *guard = Some(LiveMatcher { models, profiles, evidence: HashMap::new(), pending: HashMap::new(), pending_end: HashMap::new(), validated_end: HashMap::new(), decisions: HashMap::new(), rejected: HashMap::new(), blocked: Default::default() });
@@ -517,7 +517,7 @@ pub fn auto_save_named_voices<R: tauri::Runtime>(app: tauri::AppHandle<R>, pool:
                     Ok(name) => { let _ = app.emit("voice-profile-auto-save-result", serde_json::json!({"name": name, "personId": person_id, "status": "saved"})); }
                     Err(error) => {
                         log::warn!("Automatic voice saving for {label} failed: {error}");
-                        let _ = app.emit("voice-profile-auto-save-result", serde_json::json!({"personId": person_id, "status": "failed", "error": format!("{label}: {error}")}));
+                        let _ = app.emit("voice-profile-auto-save-result", serde_json::json!({"personId": person_id, "status": if error.contains("ambiguous speech")||error.contains("do not clearly confirm")||error.contains("no clear call-audio sample"){"skipped"}else{"failed"}, "error": format!("{label}: {error}")}));
                     }
                 }
             }
@@ -1500,4 +1500,10 @@ mod tests {
         assert!(build_profile("p1".into(), "Alice".into(), vec![share("m1", 0, 1)]).is_err());
         assert!(build_profile("p1".into(), "Alice".into(), vec![share("m1", 0, 1), share("m2", 0, 1)]).is_ok());
     }
+}
+
+/// Explicit publication reads local storage even if recognition is disabled.
+pub fn export_profile(person_id:&str)->Result<VoiceProfile,String>{
+ let _guard=PROFILE_WRITE.lock().map_err(|_|"Voice profile lock poisoned")?;
+ load().map_err(|e|e.to_string())?.into_iter().find(|p|p.person_id==person_id).ok_or("Local voice profile not found".into())
 }

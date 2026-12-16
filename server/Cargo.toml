@@ -8,6 +8,10 @@ publish = false
 [workspace]
 
 [dependencies]
+anyhow = "1.0"
+quick-xml = "=0.39.4"
+pdf-extract = "=0.12.1"
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
 meetily-server-client = { path = "../server-client" }
 argon2 = "0.5"
 axum = "0.8"

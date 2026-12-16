@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::Row;
-use uuid::Uuid;
 fn invalid() -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, "invalid_workspace_request")
 }
@@ -150,6 +149,18 @@ async fn write(
         return Err(invalid());
     }
     let _guard = app.storage.lock().await;
+    if category == "voice_profiles" {
+        if !crate::voices::validate(&doc.data) || doc.data["person_id"] != id {
+            return Err(invalid());
+        }
+        let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM workspace_documents WHERE owner_id=? AND kind='contacts' AND id=?)").bind(&user.id).bind(&id).fetch_one(&app.db).await.map_err(internal)?;
+        if !exists {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "link_voice_to_existing_contact",
+            ));
+        }
+    }
     if category == "contacts"
         && doc.data["displayName"]
             .as_str()
@@ -181,6 +192,16 @@ async fn remove(
 ) -> Result<Json<Value>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
     kind(&category)?;
+    if category == "contacts" {
+        sqlx::query(
+            "DELETE FROM workspace_documents WHERE owner_id=? AND kind='voice_profiles' AND id=?",
+        )
+        .bind(&user.id)
+        .bind(&id)
+        .execute(&app.db)
+        .await
+        .map_err(internal)?;
+    }
     sqlx::query("DELETE FROM workspace_documents WHERE owner_id=? AND kind=? AND id=?")
         .bind(user.id)
         .bind(category)
@@ -193,6 +214,8 @@ async fn remove(
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Scope {
+    #[serde(default)]
+    mode: String,
     #[serde(default)]
     query: String,
     #[serde(default)]
@@ -213,6 +236,7 @@ struct Evidence {
     meeting_title: String,
     source_type: String,
     snippet: String,
+    location: Option<String>,
     transcript_id: Option<String>,
     audio_start_time: Option<f64>,
     attachment_id: Option<String>,
@@ -232,6 +256,21 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
         .transpose()
         .map_err(internal)?;
     let rows=sqlx::query("SELECT id,title,group_id,content FROM (SELECT id,title,group_id,content,created_at,sum(length(content)) OVER(ORDER BY created_at DESC,id) AS candidate_bytes FROM library_meetings WHERE owner_id=? AND deleted=0 AND status='ready' AND (? IS NULL OR id=?) AND (? IS NULL OR group_id IN(SELECT value FROM json_each(?)) OR(group_id IS NULL AND ?))) WHERE candidate_bytes<=8388608 ORDER BY created_at DESC,id LIMIT 500").bind(owner).bind(&scope.meeting_id).bind(&scope.meeting_id).bind(&groups).bind(&groups).bind(scope.include_ungrouped).fetch_all(&app.db).await.map_err(internal)?;
+    let semantic = matches!(scope.mode.as_str(), "hybrid" | "semantic");
+    if !["", "keyword", "hybrid", "semantic"].contains(&scope.mode.as_str()) {
+        return Err(invalid());
+    }
+    let query = if scope.query.is_empty() {
+        &scope.question
+    } else {
+        &scope.query
+    };
+    let embedding = if semantic && !query.trim().is_empty() {
+        Some(crate::processing::embed_query(app, query).await?)
+    } else {
+        None
+    };
+    let mut similarities = std::collections::HashMap::<String, f64>::new();
     let mut output = vec![];
     for row in rows {
         let id: String = row.get("id");
@@ -252,6 +291,16 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
         }
         let content: Value = serde_json::from_str(row.get("content")).map_err(internal)?;
         let title: String = row.get("title");
+        if let Some((identity, query)) = &embedding {
+            let saved = &content["metadata"]["embedding"];
+            if saved["model_identity"] == identity.as_str() {
+                if let Some(vector) = saved["vector"].as_array() {
+                    if let Some(score) = cosine(query, vector) {
+                        similarities.insert(id.clone(), score);
+                    }
+                }
+            }
+        }
         let transcripts = content["transcripts"]
             .as_array()
             .cloned()
@@ -291,6 +340,7 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
                     meeting_id: id.clone(),
                     meeting_title: title.clone(),
                     source_type: "transcript".into(),
+                    location: None,
                     snippet: part.iter().collect(),
                     transcript_id: t["id"].as_str().map(str::to_owned),
                     audio_start_time: t["audio_start_time"].as_f64().or(t["start"].as_f64()),
@@ -316,6 +366,7 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
                         meeting_id: id.clone(),
                         meeting_title: title.clone(),
                         source_type: kind.into(),
+                        location: None,
                         snippet: text.chars().take(1800).collect(),
                         transcript_id: None,
                         audio_start_time: None,
@@ -330,10 +381,24 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
         }
     }
     // Indexed attachments stay opt-in for AI and obey exactly the same owner/scope.
-    let rows=sqlx::query("SELECT i.asset_id,i.text,a.name,a.meeting_id,a.group_id,m.title,m.group_id AS meeting_group FROM attachment_indexes i JOIN library_assets a ON a.id=i.asset_id LEFT JOIN library_meetings m ON m.id=a.meeting_id WHERE i.owner_id=? AND i.enabled=1 AND i.indexed_at>0 AND (a.meeting_id IS NULL OR m.deleted=0) ORDER BY i.indexed_at DESC LIMIT 100").bind(owner).fetch_all(&app.db).await.map_err(internal)?;
+    let rows=sqlx::query("SELECT * FROM (SELECT i.asset_id,i.text,p.embedding,p.passages,a.name,a.meeting_id,a.group_id,m.title,m.group_id AS meeting_group,i.indexed_at,sum(length(i.text)+COALESCE(length(p.passages),0)) OVER(ORDER BY i.indexed_at DESC,i.asset_id) AS candidate_bytes FROM attachment_indexes i JOIN library_assets a ON a.id=i.asset_id LEFT JOIN attachment_passages p ON p.asset_id=i.asset_id LEFT JOIN library_meetings m ON m.id=a.meeting_id WHERE i.owner_id=? AND i.enabled=1 AND i.indexed_at>0 AND (a.meeting_id IS NULL OR m.deleted=0)) WHERE candidate_bytes<=8388608 ORDER BY indexed_at DESC,asset_id LIMIT 100").bind(owner).fetch_all(&app.db).await.map_err(internal)?;
     if scope.person_id.is_none() {
         for row in rows {
             let id: String = row.get("asset_id");
+            if let Some((identity, query)) = &embedding {
+                if let Some(raw) = row.get::<Option<String>, _>("embedding") {
+                    if let Ok(saved) = serde_json::from_str::<Value>(&raw) {
+                        if saved["model_identity"] == identity.as_str() {
+                            if let Some(vector) = saved["vector"].as_array() {
+                                if let Some(score) = cosine(query, vector) {
+                                    similarities.insert(id.clone(), score);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             if scope
                 .attachment_ids
                 .as_ref()
@@ -360,14 +425,45 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
                 }
             }
             let text: String = row.get("text");
-            for part in text.chars().collect::<Vec<_>>().chunks(1800) {
+            let stored = row
+                .get::<Option<String>, _>("passages")
+                .and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok());
+            let parts = stored.unwrap_or_else(|| {
+                text.chars()
+                    .collect::<Vec<_>>()
+                    .chunks(1800)
+                    .map(|part| json!({"text":part.iter().collect::<String>()}))
+                    .collect()
+            });
+            let compatible = embedding.as_ref().is_some_and(|(identity, _)| {
+                row.get::<Option<String>, _>("embedding")
+                    .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                    .is_some_and(|v| v["model_identity"] == identity.as_str())
+            });
+            for part in parts {
+                let snippet = part["text"]
+                    .as_str()
+                    .unwrap_or("")
+                    .chars()
+                    .take(1800)
+                    .collect::<String>();
+                if compatible {
+                    if let Some((_, query)) = &embedding {
+                        if let Some(vector) = part["embedding"].as_array() {
+                            if let Some(score) = cosine(query, vector) {
+                                similarities.insert(format!("{id}|{snippet}"), score);
+                            }
+                        }
+                    }
+                }
                 output.push(Evidence {
                     meeting_id: meeting.clone().unwrap_or_default(),
                     meeting_title: row
                         .get::<Option<String>, _>("title")
                         .unwrap_or_else(|| row.get("name")),
                     source_type: "attachment".into(),
-                    snippet: part.iter().collect(),
+                    location: part["location"].as_str().map(str::to_owned),
+                    snippet,
                     transcript_id: None,
                     audio_start_time: None,
                     attachment_id: Some(id.clone()),
@@ -386,21 +482,34 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
     .filter(|v| v.len() > 2)
     .take(40)
     .collect();
-    output.sort_by_cached_key(|e| {
+    let keyword = |e: &Evidence| {
         let text = format!("{} {}", e.meeting_title, e.snippet).to_lowercase();
-        std::cmp::Reverse(
-            terms
-                .iter()
-                .filter(|term| text.contains(term.as_str()))
-                .count(),
-        )
-    });
+        terms.iter().filter(|t| text.contains(t.as_str())).count() as f64
+    };
+    let score = |e: &Evidence| {
+        let vector = e
+            .attachment_id
+            .as_ref()
+            .and_then(|id| similarities.get(&format!("{id}|{}", e.snippet)))
+            .or_else(|| similarities.get(e.attachment_id.as_ref().unwrap_or(&e.meeting_id)))
+            .copied()
+            .unwrap_or(0.0);
+        match scope.mode.as_str() {
+            "semantic" => vector,
+            "hybrid" => vector.max(0.0) + keyword(e) * 0.2,
+            _ => keyword(e),
+        }
+    };
     if !scope.query.trim().is_empty() {
         output.retain(|e| {
-            let text = format!("{} {}", e.meeting_title, e.snippet).to_lowercase();
-            terms.iter().any(|term| text.contains(term.as_str()))
+            if scope.mode == "semantic" {
+                score(e) > 0.1
+            } else {
+                score(e) > 0.0
+            }
         });
     }
+    output.sort_by(|a, b| score(b).total_cmp(&score(a)));
     output.truncate(30);
     Ok(output)
 }
@@ -415,11 +524,21 @@ async fn search(
 async fn ask(
     State(app): State<App>,
     headers: HeaderMap,
-    Json(scope): Json<Scope>,
+    Json(mut scope): Json<Scope>,
 ) -> Result<Json<Value>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
     if scope.question.trim().is_empty() {
         return Err(invalid());
+    }
+    if scope.mode.is_empty() {
+        let configured: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM model_providers WHERE kind='embed')")
+                .fetch_one(&app.db)
+                .await
+                .map_err(internal)?;
+        if configured {
+            scope.mode = "hybrid".into();
+        }
     }
     let sources = evidence(&app, &user.id, &scope).await?;
     if sources.is_empty() {
@@ -462,7 +581,10 @@ async fn title(
     if title.is_empty() {
         return Err(invalid());
     }
-    let result=sqlx::query("UPDATE library_meetings SET title=?,revision=revision+1 WHERE owner_id=? AND id=? AND revision=? AND deleted=0").bind(&title).bind(user.id).bind(id).bind(meeting.revision).execute(&app.db).await.map_err(internal)?;
+    let mut content = meeting.content.clone();
+    content.metadata["generated_title"] = json!(title);
+    content.metadata["title_manual"] = json!(false);
+    let result=sqlx::query("UPDATE library_meetings SET title=?,content=?,revision=revision+1 WHERE owner_id=? AND id=? AND revision=? AND deleted=0").bind(&title).bind(serde_json::to_string(&content).map_err(internal)?).bind(user.id).bind(id).bind(meeting.revision).execute(&app.db).await.map_err(internal)?;
     if result.rows_affected() != 1 {
         return Err(ApiError(StatusCode::CONFLICT, "meeting_changed"));
     }
@@ -470,8 +592,8 @@ async fn title(
 }
 async fn indexes(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
-    let rows=sqlx::query("SELECT asset_id,enabled,indexed_at,length(text) AS characters FROM attachment_indexes WHERE owner_id=?").bind(user.id).fetch_all(&app.db).await.map_err(internal)?;
-    Ok(Json(json!(rows.iter().map(|r|json!({"id":r.get::<String,_>("asset_id"),"aiEnabled":r.get::<i64,_>("enabled")!=0,"characters":r.get::<i64,_>("characters"),"indexedAt":r.get::<i64,_>("indexed_at")})).collect::<Vec<_>>())))
+    let rows=sqlx::query("SELECT i.asset_id,i.enabled,i.indexed_at,length(i.text) AS characters,(SELECT state FROM attachment_jobs j WHERE j.asset_id=i.asset_id ORDER BY created_at DESC,rowid DESC LIMIT 1) AS job_state,(SELECT error FROM attachment_jobs j WHERE j.asset_id=i.asset_id ORDER BY created_at DESC,rowid DESC LIMIT 1) AS job_error FROM attachment_indexes i WHERE i.owner_id=?").bind(user.id).fetch_all(&app.db).await.map_err(internal)?;
+    Ok(Json(json!(rows.iter().map(|r|json!({"id":r.get::<String,_>("asset_id"),"aiEnabled":r.get::<i64,_>("enabled")!=0,"characters":r.get::<i64,_>("characters"),"indexedAt":r.get::<i64,_>("indexed_at"),"jobState":r.get::<Option<String>,_>("job_state"),"error":r.get::<Option<String>,_>("job_error")})).collect::<Vec<_>>())))
 }
 async fn index_asset(
     State(app): State<App>,
@@ -479,39 +601,8 @@ async fn index_asset(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
-    let asset = crate::library::own_asset(&app, &user.id, &id).await?;
-    if !asset.complete
-        || asset.size > 8 * 1024 * 1024
-        || internal_asset(&asset)
-        || asset.kind != "attachment"
-    {
-        return Err(ApiError(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "attachment_not_ready_or_exceeds_8mb",
-        ));
-    }
-    let extension = asset.name.rsplit('.').next().unwrap_or("").to_lowercase();
-    if !["txt", "md", "csv", "json", "log", "vtt", "srt"].contains(&extension.as_str()) {
-        return Err(ApiError(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "server_text_extraction_format_not_supported",
-        ));
-    }
-    let bytes = tokio::fs::read(app.media.join(&id))
-        .await
-        .map_err(internal)?;
-    let text = String::from_utf8(bytes)
-        .map_err(|_| ApiError(StatusCode::UNPROCESSABLE_ENTITY, "attachment_must_be_utf8"))?;
-    if text.len() > 200_000 {
-        return Err(ApiError(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "attachment_text_exceeds_200kb",
-        ));
-    }
-    sqlx::query("INSERT INTO attachment_indexes(asset_id,owner_id,text,enabled,indexed_at) VALUES(?,?,?,1,?) ON CONFLICT(asset_id) DO UPDATE SET text=excluded.text,indexed_at=excluded.indexed_at").bind(id).bind(user.id).bind(&text).bind(now()).execute(&app.db).await.map_err(internal)?;
-    Ok(Json(
-        json!({"indexed":true,"characters":text.chars().count()}),
-    ))
+    crate::documents::enqueue(&app, &user.id, &id).await?;
+    Ok(Json(json!({"queued":true})))
 }
 #[derive(Deserialize)]
 struct Selection {
@@ -616,6 +707,7 @@ async fn mcp_no_stream(
     use axum::response::IntoResponse;
     mcp_origin(&headers)?;
     app.authenticate(&headers).await?;
+    crate::mcp_settings::require_enabled(&app).await?;
     Ok(StatusCode::METHOD_NOT_ALLOWED.into_response())
 }
 async fn mcp(
@@ -626,6 +718,7 @@ async fn mcp(
     use axum::response::IntoResponse;
     mcp_origin(&headers)?;
     app.authenticate(&headers).await?;
+    crate::mcp_settings::require_enabled(&app).await?;
     let batched = message.is_array();
     let messages = if let Value::Array(messages) = message {
         messages
@@ -899,11 +992,40 @@ async fn index_detail(
     .fetch_optional(&app.db)
     .await
     .map_err(internal)?;
+    let saved: Option<String> =
+        sqlx::query_scalar("SELECT passages FROM attachment_passages WHERE asset_id=?")
+            .bind(&id)
+            .fetch_optional(&app.db)
+            .await
+            .map_err(internal)?;
+    let parts = saved.and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok());
     Ok(Json(match row {
         Some(row) => {
             let text: String = row.get("text");
+            if let Some(parts) = parts {
+                return Ok(Json(
+                    json!({"aiEnabled":row.get::<i64,_>("enabled")!=0,"status":"indexed","chunks":parts.iter().enumerate().map(|(i,p)|json!({"id":format!("{id}:{i}"),"location":p["location"],"text":p["text"],"time":p["location"].as_str().and_then(|s|s.strip_prefix("Video ")).and_then(|s|s.strip_suffix('s')).and_then(|s|s.parse::<f64>().ok()),"preview":false})).collect::<Vec<_>>()}),
+                ));
+            }
             json!({"aiEnabled":row.get::<i64,_>("enabled")!=0,"status":if row.get::<i64,_>("indexed_at")>0{"indexed"}else{"stored"},"chunks":text.chars().collect::<Vec<_>>().chunks(1800).enumerate().map(|(index,part)|json!({"id":format!("{id}:{index}"),"location":format!("Text chunk {}",index+1),"text":part.iter().collect::<String>(),"time":null,"preview":false})).collect::<Vec<_>>()})
         }
         None => json!({"aiEnabled":false,"status":"stored","chunks":[]}),
     }))
+}
+
+fn cosine(query: &[f64], saved: &[Value]) -> Option<f64> {
+    if query.len() != saved.len() {
+        return None;
+    }
+    let vector = saved
+        .iter()
+        .map(Value::as_f64)
+        .collect::<Option<Vec<_>>>()?;
+    if vector.iter().any(|v| !v.is_finite()) {
+        return None;
+    }
+    let a = query.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let b = vector.iter().map(|v| v * v).sum::<f64>().sqrt();
+    (a.is_finite() && b.is_finite() && (a * b).is_finite() && a > 1e-9 && b > 1e-9)
+        .then(|| query.iter().zip(vector).map(|(a, b)| a * b).sum::<f64>() / (a * b))
 }

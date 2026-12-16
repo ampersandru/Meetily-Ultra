@@ -264,6 +264,8 @@ async fn snapshot(
         .into_iter()
         .map(row_json)
         .collect::<Vec<_>>();
+    // Names/links are public contact metadata, not biometric vectors or private notes.
+    let contacts=sqlx::query("SELECT p.id,p.display_name,ps.speaker_label FROM person_speakers ps JOIN people p ON p.id=ps.person_id WHERE ps.meeting_id=?").bind(id).fetch_all(&mut *tx).await.map_err(|_|"Cannot read meeting contact links.")?.into_iter().map(row_json).collect::<Vec<_>>();
     let images = if let Some(folder) = &folder {
         sqlx::query("SELECT id,file_name,audio_time FROM meeting_images WHERE folder_path=? ORDER BY audio_time").bind(folder).fetch_all(&mut *tx).await.map_err(|_|"Cannot read images.")?
     } else {
@@ -273,6 +275,7 @@ async fn snapshot(
         .iter()
         .filter_map(|t| t["audio_end_time"].as_f64())
         .fold(0f64, f64::max);
+    let title_manual=meeting.try_get::<i64,_>("title_is_manual").unwrap_or(1)!=0;
     let mut manifest = ImportMeeting {
         recording_id: format!("desktop:{id}"),
         title: meeting.get("title"),
@@ -283,7 +286,7 @@ async fn snapshot(
             transcripts,
             notes,
             summary,
-            metadata: json!({"source":"desktop","local_meeting_id":id,"action_items":actions}),
+            metadata: json!({"source":"desktop","local_meeting_id":id,"action_items":actions,"contact_exports":contacts,"title_manual":title_manual}),
         },
         assets: vec![],
     };

@@ -3,6 +3,7 @@ use std::{env, net::SocketAddr, path::PathBuf};
 
 #[tokio::main]
 async fn main() -> Result<(), String> {
+    if meetily_server::documents::child_main(){return Ok(())}
     if env::args().nth(1).as_deref() == Some("--version") {
         println!("meetily-server {} · API 1", env!("CARGO_PKG_VERSION"));
         return Ok(());
@@ -39,6 +40,7 @@ async fn main() -> Result<(), String> {
         .await
         .map_err(|_| "Cannot bind listener")?;
     let worker = processing_worker(app.clone());
+    let documents=tokio::spawn(meetily_server::documents::worker(app.clone()));
     let runtimes = app.runtimes.clone();
     let reaper = tokio::spawn(async move {
         loop {
@@ -91,6 +93,7 @@ async fn main() -> Result<(), String> {
         })
         .await
         .map_err(|_| "Listener failed")?;
+    documents.abort();let _=documents.await;
     worker.abort();
     let _ = worker.await;
     reaper.abort();

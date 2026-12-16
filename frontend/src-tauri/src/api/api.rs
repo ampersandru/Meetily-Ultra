@@ -1278,6 +1278,7 @@ pub async fn api_save_transcript<R: Runtime>(
     recording_started_at: Option<String>,
     auth_token: Option<String>,
     confirmed_speaker_ranges: Option<Vec<crate::diarization::voice_profiles::ConfirmedRange>>,
+    title_manual: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     log_info!(
         "api_save_transcript called for meeting: {}, transcripts: {}, folder_path: {:?}, auth_token: {}",
@@ -1347,6 +1348,7 @@ pub async fn api_save_transcript<R: Runtime>(
     .await
     {
         Ok(meeting_id) => {
+            if let Some(manual)=title_manual{sqlx::query("UPDATE meetings SET title_is_manual=? WHERE id=?").bind(manual).bind(&meeting_id).execute(pool).await.map_err(|_|"Meeting saved, but title ownership could not be recorded")?;}
             match crate::diarization::voice_profiles::save_confirmations(pool,&meeting_id,&confirmed_speaker_ranges.unwrap_or_default()).await {
                 Ok(())=>crate::diarization::voice_profiles::auto_save_named_voices(_app.clone(),pool.clone(),meeting_id.clone(),None),
                 Err(error)=>{log::warn!("Speaker confirmations were not saved; automatic learning skipped: {error}");let _=_app.emit("voice-profile-auto-save-result",serde_json::json!({"status":"failed","error":"Meeting saved, but speaker confirmation metadata could not be saved. Automatic learning was skipped."}));}

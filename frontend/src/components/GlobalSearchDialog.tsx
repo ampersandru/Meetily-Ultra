@@ -403,7 +403,7 @@ export default function GlobalSearchDialog() {
                 { id: 'keyword', label: 'Keyword' },
                 { id: 'semantic', label: 'Semantic' },
               ] as const
-            ).filter(opt=>!isRemoteLibrary()||opt.id==='keyword').map((opt) => (
+            ).map((opt) => (
               <button
                 key={opt.id}
                 type="button"

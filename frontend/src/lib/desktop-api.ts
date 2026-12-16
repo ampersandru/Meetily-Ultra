@@ -1,3 +1,4 @@
+import {remoteDocument,mutateRemoteTranscript} from './remote-transcript-editor';
 import {isInternalMeetingAsset} from './server-assets';
 import {REMOTE_WORKSPACE_COMMANDS,remoteWorkspaceCommand} from './remote-workspace';
 /** Shared desktop view commands. Only the transport changes for a server library.
@@ -42,7 +43,7 @@ export async function serverCommand(command:string,args:Record<string,any>={}){
  const queue=async(kind:string)=>{const m=await meeting();return request<any>(`api/v1/meetings/${m.id}/jobs`,'POST',{kind,revision:m.revision,...(kind==='summary'?{customPrompt:args.customPrompt??'',templateId:args.templateId??null,summaryLanguage:args.summaryLanguage??null}:{})});};
  if(REMOTE_WORKSPACE_COMMANDS.has(command))return remoteWorkspaceCommand(command,args,session,allMeetings,edit);
  switch(command){
- case 'api_get_meetings':return (await allMeetings()).map(m=>({...m,summary_data:null,named_participants:[]}));
+ case 'api_get_meetings':return (await allMeetings()).map(m=>({...m,summary_data:JSON.stringify(object(m.content.metadata).summary_preview??parseSummaryData(m.content.summary)??{}),named_participants:[...new Set(transcripts(m).map(t=>t.speaker).filter(s=>s&&!/^(Guest|Speaker)\s*\d*$/i.test(s)))]}));
  case 'api_get_meeting':case 'api_get_meeting_metadata':{const m=await meeting();return {...m,updated_at:m.created_at,speakers:[...new Set(transcripts(m).map(t=>t.speaker).filter(Boolean))],transcripts:transcripts(m)};}
  case 'api_get_meeting_transcripts':{const rows=transcripts(await meeting());const offset=args.offset??0;return {transcripts:rows.slice(offset,offset+(args.limit??100)),total_count:rows.length,has_more:offset+(args.limit??100)<rows.length};}
  case 'api_get_summary':{const m=await meeting();const result=summary(m);const jobs=await request<any[]>('api/v1/jobs');const job=jobs.filter(j=>j.meeting_id===m.id&&j.kind==='summary').sort((a,b)=>b.created_at-a.created_at)[0];return {...result,status:job&&['queued','running'].includes(job.state)?'processing':job?.state==='failed'?'failed':result.status,error:job?.error,process_id:job?.id};}
@@ -50,7 +51,7 @@ export async function serverCommand(command:string,args:Record<string,any>={}){
  case 'api_save_meeting_summary_language':case 'api_save_meeting_detected_summary_language':{await edit(m=>{m.content.metadata={...object(m.content.metadata),[command.includes('detected')?'detected_summary_language':'summary_language']:args.summaryLanguage??args.language??null};});return {language:args.summaryLanguage??args.language??null,storage:'metadata'};}
  case 'api_get_meeting_notes':{const m=await meeting();rememberNotes(`${connectionScope(session)}|${m.id}`,m.content.notes);const n=object(m.content.notes);return {markdown:notesText(m.content.notes),json:n.json??n.notes_json??null,updatedAt:m.created_at};}
  case 'api_save_meeting_notes':{const key=`${connectionScope(session)}|${args.meetingId}`;const saved=await edit(m=>{const basis=noteBases.get(key);if(basis&&basis!==noteFingerprint(m.content.notes))throw new Error('Notes changed on the server. Keep your draft and reload before saving.');m.content.notes={markdown:args.markdown,json:args.json};});rememberNotes(key,saved.content.notes);return;}
- case 'api_save_meeting_title':return edit(m=>{m.title=args.title;});
+ case 'api_save_meeting_title':return edit(m=>{m.title=args.title;m.content.metadata={...object(m.content.metadata),title_manual:true};});
  case 'api_save_meeting_summary':case 'api_save_summary':case 'api_update_summary':case 'api_update_summary_content':return edit(m=>{m.content.summary=args.summary??args.data??{markdown:args.markdown,summary_json:args.summaryJson};m.content.metadata={...object(m.content.metadata),summary_user_edited:args.userEdit!==false};});
  case 'api_delete_meeting':await request(`api/v1/meetings/${args.meetingId}`,'DELETE');return {status:'success'};
  case 'api_list_groups':{const [g,m]=await Promise.all([groups(),allMeetings()]);return g.map(g=>groupSummary(g,m));}
@@ -93,8 +94,9 @@ export async function serverCommand(command:string,args:Record<string,any>={}){
  case 'get_group_annotations':return [];
  case 'get_attachment_details':{const asset=await request<ServerAsset>(`api/v1/assets/${args.id}`);const index=await request<any>(`api/v1/assets/${args.id}/index`);return {attachment:{id:asset.id,filename:asset.name,kind:asset.name.split('.').pop(),sizeBytes:asset.size,aiEnabled:index.aiEnabled,status:index.status},path:await serverApi.asset(session,asset),chunks:index.chunks};}
 
- case 'get_transcript_document':{const m=await meeting();const lines=transcripts(m).map(t=>({id:t.id,transcript:t.text,timestamp:t.timestamp,speaker:t.speaker??null,audioStartTime:t.audio_start_time??null,audioEndTime:t.audio_end_time??null,words:t.words?JSON.stringify(t.words):null}));return {meetingId:m.id,revision:m.revision,basis:noteFingerprint(lines),lines,annotations:object(m.content.metadata).annotations??[],canUndo:false,canRedo:false};}
- case 'list_attachments':{const scope=args.scope??{};const filters=scope.meetingId?[`meeting=${encodeURIComponent(scope.meetingId)}`]:scope.groupIds?.length?scope.groupIds.map((id:string)=>`group=${encodeURIComponent(id)}`):[''];const indexRows=await request<any[]>('api/v1/attachment-indexes');const indexes=new Map(indexRows.map(i=>[i.id,i]));const rows:any[]=[];for(const filter of filters)rows.push(...await request<any[]>(`api/v1/assets${filter?'?'+filter:''}`));return [...new Map(rows.map(a=>[a.id,a])).values()].filter(a=>['attachment','image'].includes(a.kind)&&!isInternalMeetingAsset(a)).map(a=>({id:a.id,meetingId:a.meeting_id,groupId:a.group_id,meetingTitle:a.meeting_title,filename:a.name,kind:a.name.split('.').pop()??'file',sizeBytes:a.size,aiEnabled:!!indexes.get(a.id)?.aiEnabled,status:indexes.get(a.id)?.indexedAt>0?'indexed':'stored'}));}
+ case 'get_transcript_document':return remoteDocument(await meeting());
+ case 'edit_transcript':return remoteDocument(await edit(m=>mutateRemoteTranscript(m,args.revision,args.expected,args.edit)));
+ case 'list_attachments':{const scope=args.scope??{};const filters=scope.meetingId?[`meeting=${encodeURIComponent(scope.meetingId)}`]:scope.groupIds?.length?scope.groupIds.map((id:string)=>`group=${encodeURIComponent(id)}`):[''];const indexRows=await request<any[]>('api/v1/attachment-indexes');const indexes=new Map(indexRows.map(i=>[i.id,i]));const rows:any[]=[];for(const filter of filters)rows.push(...await request<any[]>(`api/v1/assets${filter?'?'+filter:''}`));return [...new Map(rows.map(a=>[a.id,a])).values()].filter(a=>['attachment','image'].includes(a.kind)&&!isInternalMeetingAsset(a)).map(a=>({id:a.id,meetingId:a.meeting_id,groupId:a.group_id,meetingTitle:a.meeting_title,filename:a.name,kind:a.name.split('.').pop()??'file',sizeBytes:a.size,aiEnabled:!!indexes.get(a.id)?.aiEnabled,error:indexes.get(a.id)?.error,status:['queued','running','failed'].includes(indexes.get(a.id)?.jobState)?indexes.get(a.id)?.jobState:indexes.get(a.id)?.indexedAt>0?'indexed':'stored'}));}
 
  default:
    // No remote meeting ID may be interpreted as a local database identifier.
@@ -102,12 +104,14 @@ export async function serverCommand(command:string,args:Record<string,any>={}){
  }
 }
 export async function invoke<T=unknown>(command:string,args?:Record<string,any>,options?:any):Promise<T>{
+ if(isNative()&&args?.localCapture===true&&['list_attachments','get_attachment_details','attachment_batch','set_attachment_selection','add_attachments'].includes(command))return nativeCore.invoke<T>(command,args,options);
+ if(isNative()&&args?.live===true&&['list_meeting_images','save_meeting_image','delete_meeting_image'].includes(command))return nativeCore.invoke<T>(command,args,options);
  if(isNative()&&command==='get_waveform_peaks')return nativeCore.invoke<T>(command,args,options);
  if(isNative()&&['api_get_transcript_config','api_save_transcript_config','api_get_post_call_transcript_config','api_save_post_call_transcript_config','api_get_vocabulary','api_save_global_vocabulary'].includes(command)&&!args?.meetingId)return nativeCore.invoke<T>(command,args,options);
  // A recording has a local identity until upload verification. Starting server
  // inference here used to invoke the local LLM with the server placeholder config.
  if(isRemoteLibrary()&&isLocalCapture(args?.meetingId)&&['api_process_transcript','api_generate_summary','api_process_summary','index_meeting_embeddings'].includes(command))throw new Error('Wait for the verified server transfer before summarizing or indexing this meeting.');
- if(isRemoteLibrary()&&!isLocalCapture(args?.meetingId)&&(args?.meetingId||args?.groupId||REMOTE_WORKSPACE_COMMANDS.has(command)||command.includes('attachment')||command.startsWith('api_')||['get_indexing_meetings','get_embedding_index_stats','get_background_activity','control_background_activity','list_attachments','get_transcript_annotations','list_meeting_translations','list_meeting_images','get_transcript_document','get_meetily_post_call_target'].includes(command)))return await serverCommand(command,args) as T;
+ if(isRemoteLibrary()&&!isLocalCapture(args?.meetingId)&&(args?.meetingId||args?.groupId||REMOTE_WORKSPACE_COMMANDS.has(command)||(command.includes('attachment')&&!isLocalCapture(args?.scope?.meetingId))||command.startsWith('api_')||['get_indexing_meetings','get_embedding_index_stats','get_background_activity','control_background_activity','list_attachments','get_transcript_annotations','list_meeting_translations','list_meeting_images','get_transcript_document','get_meetily_post_call_target'].includes(command)))return await serverCommand(command,args) as T;
  if(isNative()||!isRemoteLibrary())return nativeCore.invoke<T>(command,args,options);
  // Browser-only device/runtime preferences have no native owner. Mutations are
  // rejected, never represented as a successful local configuration write.

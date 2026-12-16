@@ -14,6 +14,7 @@ export interface WordTiming {
 
 export interface Transcript {
   raw_speaker?:string;
+  speaker_assignment?:string;
   id: string;
   text: string;
   timestamp: string; // Wall-clock time (e.g., "14:30:05")

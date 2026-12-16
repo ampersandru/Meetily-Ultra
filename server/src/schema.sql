@@ -106,3 +106,15 @@ CREATE TABLE IF NOT EXISTS integration_tokens (
  token_hash TEXT PRIMARY KEY REFERENCES sessions(token_hash) ON DELETE CASCADE,
  owner_id TEXT NOT NULL REFERENCES users(id), label TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS attachment_jobs (
+ id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES users(id),
+ asset_id TEXT NOT NULL REFERENCES library_assets(id) ON DELETE CASCADE,
+ state TEXT NOT NULL DEFAULT 'queued',error TEXT,created_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS attachment_job_active ON attachment_jobs(asset_id) WHERE state IN('queued','running');
+CREATE TABLE IF NOT EXISTS attachment_passages (
+ asset_id TEXT PRIMARY KEY REFERENCES library_assets(id) ON DELETE CASCADE,
+ passages TEXT NOT NULL, embedding TEXT
+);
+CREATE TABLE IF NOT EXISTS server_options (id TEXT PRIMARY KEY,payload TEXT NOT NULL);
