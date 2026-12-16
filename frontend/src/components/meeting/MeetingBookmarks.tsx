@@ -33,7 +33,7 @@ export function MeetingBookmarks({ meetingId }: { meetingId: string }) {
     if (!(mark.kind === "bookmark" ? showBookmarks : showHighlights))
       return false;
     const line = lines.find((l) => l.id === mark.transcriptId);
-    return `${mark.label} ${mark.quote || line?.transcript || ""} ${line?.speaker || ""}`
+    return `${mark.label} ${mark.quote||line?.transcript||''} ${line?.speaker||''}`
       .toLocaleLowerCase()
       .includes(query.trim().toLocaleLowerCase());
   });
@@ -109,13 +109,13 @@ export function MeetingBookmarks({ meetingId }: { meetingId: string }) {
           >
             <Link
               className="text-xs text-af-accent underline"
-              href={`/meeting-details?id=${encodeURIComponent(meetingId)}&t=${encodeURIComponent(mark.transcriptId)}${line?.audioStartTime == null ? "" : `&ts=${line.audioStartTime}`}`}
+              href={`/meeting-details?id=${encodeURIComponent(meetingId)}&t=${encodeURIComponent(mark.transcriptId)}${(line?.audioStartTime??mark.audioTime) == null ? "" : `&ts=${line?.audioStartTime??mark.audioTime}`}`}
             >
               {mark.kind === "bookmark" ? "★ Bookmark" : "Highlight"} ·{" "}
               {line?.speaker || "Segment"}
-              {line?.audioStartTime == null
+              {(line?.audioStartTime??mark.audioTime) == null
                 ? ""
-                : ` · ${Math.floor(line.audioStartTime / 60)}:${String(Math.floor(line.audioStartTime % 60)).padStart(2, "0")}`}
+                : ` · ${Math.floor((line?.audioStartTime??mark.audioTime??0) / 60)}:${String(Math.floor((line?.audioStartTime??mark.audioTime??0) % 60)).padStart(2, "0")}`}
             </Link>
             <p
               className={`mt-2 whitespace-pre-wrap ${highlightClass(mark.kind === "highlight" ? mark.color : undefined)}`}
@@ -124,6 +124,7 @@ export function MeetingBookmarks({ meetingId }: { meetingId: string }) {
                 line?.transcript ||
                 "This source segment was replaced"}
             </p>
+            {mark.unresolved&&<p className="text-xs text-af-warning">Transcript changed; original mark retained for review.</p>}
             <input
               key={`${mark.id}:${mark.label}`}
               aria-label="Bookmark or highlight note"

@@ -1,8 +1,11 @@
+import type {Annotation} from './transcript-editor';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { browserRequest, connectionScope, type ServerAsset, type ServerMeeting } from './server-api';
 import type { ServerConnection } from './server-connection';
 
-export interface BrowserTake {id:string;scope:string;title:string;created_at:string;state:string;duration:number;remote_post?:boolean;manifest?:Record<string,unknown>;meeting_id?:string}
+export interface BrowserLiveLine {id:string;text:string;speaker:string;source:'microphone'|'system';audio_start_time:number;audio_end_time:number}
+export interface BrowserDraft {title?:string;titleManual?:boolean;transcripts:BrowserLiveLine[];notes:{markdown:string;json:unknown[]|null};annotations:Annotation[]}
+export interface BrowserTake {draft?:BrowserDraft;attachmentKeys?:string[];id:string;scope:string;title:string;created_at:string;state:string;duration:number;remote_post?:boolean;manifest?:Record<string,unknown>;meeting_id?:string}
 interface Chunk {take:string;key:string;index:number;name:string;kind:string;blob:Blob;audio_time?:number}
 const LIMIT=2*1024*1024*1024;
 function database():Promise<IDBDatabase>{return new Promise((resolve,reject)=>{const request=indexedDB.open('meetily-server-capture-v1',1);request.onupgradeneeded=()=>{request.result.createObjectStore('takes',{keyPath:'id'});const chunks=request.result.createObjectStore('chunks',{keyPath:['take','key','index']});chunks.createIndex('take','take');};request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(new Error('Cannot open browser recording storage.'));});}
@@ -25,7 +28,7 @@ export async function importBrowserFiles(session:ServerConnection,files:FileList
 export async function uploadBrowserTake(session:ServerConnection,take:BrowserTake,onProgress:(message:string)=>void){
   if(take.scope!==connectionScope(session))throw new Error('Sign in to the original account to upload this recording.');
   if(take.state==='recording')take.state='captured'; // An interrupted tab retains all committed chunks.
-  const all=await chunks(take.id);const keys=[...new Set(all.map(c=>c.key))];
+  const all=await chunks(take.id);const keys=[...new Set(all.filter(c=>!take.attachmentKeys||!['attachment','image'].includes(c.kind)||take.attachmentKeys.includes(c.key)).map(c=>c.key))];
   if(keys.length===0)throw new Error('No captured chunks were saved.');
   const assets=[];
   for(const key of keys){const parts=all.filter(c=>c.key===key).sort((a,b)=>a.index-b.index);const hash=sha256.create();let size=0;
@@ -33,7 +36,7 @@ export async function uploadBrowserTake(session:ServerConnection,take:BrowserTak
     assets.push({key,name:parts[0].name,kind:parts[0].kind,size,sha256:Array.from(hash.digest(),b=>b.toString(16).padStart(2,'0')).join(''),audio_time:parts[0].audio_time??0});
   }
   // Persist the exact manifest: retries after server-side edits still identify the same import.
-  if(!take.manifest)take.manifest={recording_id:`browser:${take.id}`,title:take.title,created_at:take.created_at,duration_seconds:take.duration,content:{transcripts:[],notes:null,summary:null,metadata:{source:'browser',interrupted:take.state!=='captured',remote_post:take.remote_post??false}},assets};
+  if(!take.manifest)take.manifest={recording_id:`browser:${take.id}`,title:take.title,created_at:take.created_at,duration_seconds:take.duration,content:{transcripts:take.draft?.transcripts??[],notes:take.draft?.notes??null,summary:null,metadata:{source:'browser',interrupted:take.state!=='captured',remote_post:take.remote_post??false,title_manual:take.draft?.titleManual??false,annotations:take.draft?.annotations??[],recorded_speaker_turns:take.draft?.transcripts??[]}},assets};
   take.state='uploading';await save(take);
   const meeting=await browserRequest<ServerMeeting>('api/v1/meetings','POST',take.manifest,session.user.id);
   for(const asset of meeting.assets){
@@ -51,14 +54,15 @@ export async function uploadBrowserTake(session:ServerConnection,take:BrowserTak
 export async function deleteBrowserTake(take:BrowserTake){
   const all=await chunks(take.id);for(const chunk of all)await transaction('chunks','readwrite',s=>s.delete([chunk.take,chunk.key,chunk.index]));await transaction('takes','readwrite',s=>s.delete(take.id));
 }
-export interface BrowserCapture {stop:()=>Promise<BrowserTake>;pause:()=>void;resume:()=>void}
-export async function startBrowserCapture(session:ServerConnection,title:string,shared:boolean,onWarning:(message:string)=>void,transcribe=true,onLive?:(text:string)=>void):Promise<BrowserCapture>{
+export interface BrowserCapture {updateDraft:(draft:BrowserDraft)=>Promise<unknown>;attachFiles:(files:File[],time:number)=>Promise<string[]>;stop:()=>Promise<BrowserTake>;pause:()=>void;resume:()=>void}
+export async function startBrowserCapture(session:ServerConnection,title:string,shared:boolean,onWarning:(message:string)=>void,transcribe=true,onLive?:(line:BrowserLiveLine)=>void):Promise<BrowserCapture>{
   if(!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder==='undefined')throw new Error('Browser recording requires HTTPS, media permission, and MediaRecorder support.');
   const streams:MediaStream[]=[];const recorders:MediaRecorder[]=[];
-  const take:BrowserTake={id:crypto.randomUUID(),scope:connectionScope(session),title,created_at:new Date().toISOString(),state:'recording',duration:0,remote_post:transcribe};
+  const take:BrowserTake={id:crypto.randomUUID(),scope:connectionScope(session),title,created_at:new Date().toISOString(),state:'recording',duration:0,remote_post:transcribe,attachmentKeys:[]};
   let writes=Promise.resolve();let pending=0;let total=0;let failure:unknown;let stopped:Promise<BrowserTake>|null=null;let started=0;let context:AudioContext|null=null;let pausedAt=0;let pausedMs=0;
   const publish=()=>window.dispatchEvent(new CustomEvent('meetily-browser-recording-state',{detail:{isRecording:!stopped,isPaused:!!pausedAt,isActive:!stopped&&!pausedAt,recordingDuration:started?(performance.now()-started)/1000:0,activeDuration:started?(performance.now()-started-pausedMs-(pausedAt?performance.now()-pausedAt:0))/1000:0}}));
-  let liveNode:AudioWorkletNode|null=null;
+  const liveNodes:AudioWorkletNode[]=[];
+  let livePending=0;let liveSerial=Promise.resolve();
   let stateTimer:ReturnType<typeof setInterval>|undefined;
   try{
     const mic=await navigator.mediaDevices.getUserMedia({audio:true});streams.push(mic);
@@ -70,14 +74,18 @@ export async function startBrowserCapture(session:ServerConnection,title:string,
       if(onLive){
         try{
           await context.audioWorklet.addModule('/meetily-live-audio.js');
-          const node=new AudioWorkletNode(context,'meetily-live-audio');liveNode=node;
-          context.createMediaStreamSource(output.stream).connect(node);const mute=context.createGain();mute.gain.value=0;node.connect(mute).connect(context.destination);
-          let inFlight=false;let warned=false;
-          node.port.onmessage=event=>{
-            if(inFlight||pausedAt||stopped)return;inFlight=true;
-            const samples=event.data as Float32Array;
-            void browserRequest<{text:string}>('api/v1/live/transcribe','POST',pcmWav(samples),session.user.id).then(result=>{if(!stopped&&!pausedAt&&result.text.trim())onLive(result.text);}).catch(error=>{if(!warned){warned=true;onWarning(`Live transcription unavailable: ${String(error)}. Recording continues; post-call transcription uses the complete saved audio.`);}}).finally(()=>{inFlight=false;});
-          };
+          let warned=false;
+          for(let index=0;index<Math.min(streams.length,2);index++){
+            const source=index===0?'microphone':'system';const node=new AudioWorkletNode(context,'meetily-live-audio');liveNodes.push(node);
+            context.createMediaStreamSource(new MediaStream(streams[index].getAudioTracks())).connect(node);const mute=context.createGain();mute.gain.value=0;node.connect(mute).connect(context.destination);
+            node.port.onmessage=event=>{
+              if(pausedAt||stopped)return;
+              const chunk=event.data as {samples:Float32Array;start:number;end:number};
+              if(livePending>=2){if(!warned){warned=true;onWarning('Live preview is behind; skipped preview chunks remain in the complete saved audio.');}return;}
+              livePending++;
+              liveSerial=liveSerial.then(async()=>{if(stopped)return;const result=await browserRequest<{text:string}>('api/v1/live/transcribe','POST',pcmWav(chunk.samples),session.user.id);if(!stopped&&result.text.trim())onLive({id:crypto.randomUUID(),text:result.text,speaker:source==='microphone'?'You':'Guest',source,audio_start_time:chunk.start,audio_end_time:chunk.end});}).catch(error=>{if(!warned){warned=true;onWarning(`Live preview unavailable: ${String(error)}. Complete audio remains saved.`);}}).finally(()=>{livePending--;});
+            };
+          }
         }catch(error){onWarning(`Live preview unavailable: ${String(error)}. Post-call transcription is still enabled.`);}
       }
       await context.resume();if(shared)streams.push(output.stream);
@@ -98,6 +106,7 @@ export async function startBrowserCapture(session:ServerConnection,title:string,
       recorder.start(5000);
       for(const track of streams[i].getTracks())track.addEventListener('ended',()=>{onWarning('A capture source ended. Stopping and keeping the saved recording.');void stop();},{once:true});
     }
+    liveNodes.forEach(node=>node.port.postMessage({paused:false,reset:true}));
   }catch(error){clearInterval(stateTimer);window.dispatchEvent(new CustomEvent('meetily-browser-recording-state',{detail:{isRecording:false,isPaused:false,isActive:false}}));streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));void context?.close();throw error;}
   async function stop():Promise<BrowserTake>{
     if(stopped)return stopped;
@@ -109,7 +118,9 @@ export async function startBrowserCapture(session:ServerConnection,title:string,
       take.duration=Math.max(0,(performance.now()-started-pausedMs-(pausedAt?performance.now()-pausedAt:0))/1000);take.state=failure?'interrupted':'captured';await save(take);publish();return take;
     })();return stopped;
   }
-  return {stop,pause:()=>{if(!pausedAt){pausedAt=performance.now();liveNode?.port.postMessage({paused:true});publish();recorders.forEach(r=>r.state==='recording'&&r.pause());}},resume:()=>{if(pausedAt){pausedMs+=performance.now()-pausedAt;pausedAt=0;liveNode?.port.postMessage({paused:false});publish();recorders.forEach(r=>r.state==='paused'&&r.resume());}}};
+  async function updateDraft(draft:BrowserDraft){if(take.manifest)throw new Error('Upload has already started');if(JSON.stringify(draft).length>2_000_000)throw new Error('Live draft exceeds the 2 MB limit');take.draft=structuredClone(draft);if(draft.title?.trim())take.title=draft.title.trim();writes=writes.then(()=>save(take)).then(()=>{});return writes;}
+  async function attachFiles(files:File[],time:number){if(files.length>100)throw new Error('Choose at most 100 files');const names:string[]=[];for(const file of files){if(total+file.size>LIMIT)throw new Error('Browser storage budget reached');const key=`attachment-${crypto.randomUUID()}`;for(let offset=0,index=0;offset<file.size;offset+=4*1024*1024,index++){const blob=file.slice(offset,offset+4*1024*1024);total+=blob.size;const row={take:take.id,key,index,name:file.name,kind:file.type.startsWith('image/')?'image':'attachment',blob,audio_time:time};writes=writes.then(()=>transaction('chunks','readwrite',store=>store.put(row))).then(()=>{});await writes;}take.attachmentKeys!.push(key);await save(take);names.push(file.name);}return names;}
+  return {updateDraft,attachFiles,stop,pause:()=>{if(!pausedAt){pausedAt=performance.now();liveNodes.forEach(node=>node.port.postMessage({paused:true}));publish();recorders.forEach(r=>r.state==='recording'&&r.pause());}},resume:()=>{if(pausedAt){pausedMs+=performance.now()-pausedAt;pausedAt=0;liveNodes.forEach(node=>node.port.postMessage({paused:false}));publish();recorders.forEach(r=>r.state==='paused'&&r.resume());}}};
 }
 
 function pcmWav(samples:Float32Array):Blob{

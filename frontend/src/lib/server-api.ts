@@ -4,7 +4,7 @@ import {sha256} from '@noble/hashes/sha2.js';
 
 export interface ServerAsset {id:string;key:string;name:string;kind:string;size:number;sha256:string;offset:number;complete:boolean;audio_time:number|null}
 export interface ServerContent {transcripts:Array<Record<string,unknown>>;notes:unknown;summary:unknown;metadata:unknown}
-export interface ServerMeeting {id:string;title:string;created_at:string;duration_seconds:number;revision:number;group_id:string|null;status:string;content:ServerContent;assets:ServerAsset[]}
+export interface ServerMeeting {overview?:{participants:Array<{speaker:string;personId?:string|null;messageCount:number;speakingSeconds:number;excerpt:string}>};id:string;title:string;created_at:string;duration_seconds:number;revision:number;group_id:string|null;status:string;content:ServerContent;assets:ServerAsset[]}
 export interface ServerGroup {id:string;name:string;metadata?:Record<string,unknown>}
 export interface MeetingPage {meetings:ServerMeeting[];next:string|null}
 export interface Transfer {cleanup_status?:string|null;id:string;recording_id?:string;destination:string;title:string;state:string;error:string|null;sent:number;total:number;meeting_id:string|null}
@@ -18,11 +18,11 @@ export async function browserRequest<T>(path:string,method='GET',body?:unknown,u
   return (response.status===204?null:await response.json()) as T;
 }
 export const serverApi={
-  async attach(session:ServerConnection,owner:'meetings'|'groups',id:string,file:File,onProgress:(message:string)=>void){
+  async attach(session:ServerConnection,owner:'meetings'|'groups',id:string,file:File,onProgress:(message:string)=>void,metadata?:{kind?:string;audioTime?:number}){
     if(file.size>8*1024*1024*1024)throw new Error('Attachment exceeds the 8 GB limit.');
     const hash=sha256.create();for(let offset=0;offset<file.size;offset+=4*1024*1024){hash.update(new Uint8Array(await file.slice(offset,offset+4*1024*1024).arrayBuffer()));await new Promise(resolve=>setTimeout(resolve,0));}
     const digest=Array.from(hash.digest(),b=>b.toString(16).padStart(2,'0')).join('');
-    const asset=await this.request<ServerAsset>(session,`api/v1/${owner}/${encodeURIComponent(id)}/assets`,'POST',{key:`attachment:${digest}`,name:file.name,kind:'attachment',size:file.size,sha256:digest});
+    const asset=await this.request<ServerAsset>(session,`api/v1/${owner}/${encodeURIComponent(id)}/assets`,'POST',{key:`${metadata?.kind??'attachment'}:${digest}`,name:file.name,kind:metadata?.kind??'attachment',audio_time:metadata?.audioTime??null,size:file.size,sha256:digest});
     if(asset.complete)return;
     for(let offset=asset.offset;offset<file.size;){const chunk=file.slice(offset,offset+4*1024*1024);const size=chunk.size;const ack=await this.chunk(session,asset.id,offset,chunk);if(ack.offset!==offset+size)throw new Error('Invalid attachment upload acknowledgment.');offset+=size;onProgress(`Uploading ${file.name}: ${offset} / ${file.size} bytes`);}
     await this.request(session,`api/v1/assets/${asset.id}/finalize`,'POST');

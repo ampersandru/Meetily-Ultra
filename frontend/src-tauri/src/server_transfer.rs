@@ -41,7 +41,7 @@ pub async fn pin_current_recording() -> Result<(), String> {
                 .into()
         })
 }
-async fn target(pool: &sqlx::SqlitePool, meeting_id: &str) -> Option<RecordingTarget> {
+pub(crate) async fn target(pool: &sqlx::SqlitePool, meeting_id: &str) -> Option<RecordingTarget> {
     let folder: Option<String> = sqlx::query_scalar("SELECT folder_path FROM meetings WHERE id=?")
         .bind(meeting_id)
         .fetch_optional(pool)
@@ -275,6 +275,8 @@ async fn snapshot(
         .iter()
         .filter_map(|t| t["audio_end_time"].as_f64())
         .fold(0f64, f64::max);
+    let annotations=sqlx::query("SELECT id,transcript_id AS transcriptId,kind,quote,label,color,start_offset AS startOffset,end_offset AS endOffset FROM transcript_annotations WHERE meeting_id=?").bind(id).fetch_all(&mut *tx).await.map_err(|_|"Cannot read transcript annotations.")?.into_iter().map(row_json).collect::<Vec<_>>();
+    let speaker_turns=transcripts.iter().map(|t|json!({"id":t["id"],"speaker":t["speaker"],"audio_start_time":t["audio_start_time"],"audio_end_time":t["audio_end_time"],"text":t["transcript"].as_str().unwrap_or("").chars().take(200).collect::<String>()})).collect::<Vec<_>>();
     let title_manual=meeting.try_get::<i64,_>("title_is_manual").unwrap_or(1)!=0;
     let mut manifest = ImportMeeting {
         recording_id: format!("desktop:{id}"),
@@ -286,7 +288,7 @@ async fn snapshot(
             transcripts,
             notes,
             summary,
-            metadata: json!({"source":"desktop","local_meeting_id":id,"action_items":actions,"contact_exports":contacts,"title_manual":title_manual}),
+            metadata: json!({"source":"desktop","local_meeting_id":id,"action_items":actions,"contact_exports":contacts,"title_manual":title_manual,"imported_annotation_ids":annotations.iter().filter_map(|a|a["id"].as_str()).collect::<Vec<_>>(),"annotations":annotations,"recorded_speaker_turns":speaker_turns}),
         },
         assets: vec![],
     };
@@ -428,3 +430,20 @@ pub async fn queue_meetily_meeting(
     .map_err(|_| "Meeting snapshot task failed.")??;
     Ok(transfer)
 }
+
+/// Only an uploaded receipt for this exact account/meeting authorizes local recovery.
+#[tauri::command]
+pub async fn sync_meetily_server_marks(state:tauri::State<'_,AppState>,scope:String,meeting_id:String)->Result<Value,String>{
+ if uuid::Uuid::parse_str(&meeting_id).is_err(){return Err("Invalid remote meeting".into())}
+ let Some(receipt)=queue().list().await?.into_iter().find(|t|t.destination==scope&&t.meeting_id.as_deref()==Some(&meeting_id)&&t.state=="uploaded")else{return Ok(json!({"done":true,"changed":false}))};
+ let Some(local)=receipt.recording_id.strip_prefix("desktop:")else{return Ok(json!({"done":true,"changed":false}))};
+ let pool=state.db_manager.pool();let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM meetings WHERE id=?)").bind(local).fetch_one(pool).await.map_err(|_|"Cannot inspect local receipt")?;if !exists{return Ok(json!({"done":true,"changed":false}))}
+ let annotations=sqlx::query("SELECT a.id,a.transcript_id AS transcriptId,a.kind,a.quote,a.label,a.color,a.start_offset AS startOffset,a.end_offset AS endOffset,t.audio_start_time AS audioTime FROM transcript_annotations a LEFT JOIN transcripts t ON t.id=a.transcript_id WHERE a.meeting_id=? LIMIT 2000").bind(local).fetch_all(pool).await.map_err(|_|"Cannot read local marks")?.into_iter().map(row_json).collect::<Vec<_>>();
+ let transcripts=sqlx::query("SELECT DISTINCT t.* FROM transcripts t JOIN transcript_annotations a ON a.transcript_id=t.id WHERE a.meeting_id=? LIMIT 2000").bind(local).fetch_all(pool).await.map_err(|_|"Cannot read marked source lines")?.into_iter().map(row_json).collect::<Vec<_>>();
+ let body=json!({"recordingId":receipt.recording_id,"annotations":annotations,"transcripts":transcripts});if body.to_string().len()>2_000_000{return Err("Local marks exceed the recovery request budget; local copies were retained".into())}
+ CLIENT.request(&scope,"POST",&format!("api/v1/meetings/{meeting_id}/local-metadata"),Some(body)).await
+}
+
+pub(crate) async fn receipt_local_id(scope:&str,remote:&str)->Option<String>{queue().list().await.ok()?.into_iter().find(|t|t.destination==scope&&t.meeting_id.as_deref()==Some(remote)&&t.state=="uploaded")?.recording_id.strip_prefix("desktop:").map(str::to_owned)}
+
+#[cfg(test)]mod snapshot_contract_tests{use super::*;#[tokio::test]async fn snapshot_keeps_marks_contact_exports_and_named_ranges(){let pool=sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();sqlx::raw_sql("CREATE TABLE attachments(id TEXT,meeting_id TEXT);CREATE TABLE meetings(id TEXT,title TEXT,folder_path TEXT,created_at TEXT,group_id TEXT,title_is_manual INTEGER);CREATE TABLE groups(id TEXT,name TEXT);CREATE TABLE transcripts(id TEXT,meeting_id TEXT,transcript TEXT,speaker TEXT,audio_start_time REAL,audio_end_time REAL,timestamp TEXT);CREATE TABLE meeting_notes(meeting_id TEXT);CREATE TABLE summary_processes(meeting_id TEXT,result TEXT);CREATE TABLE action_items(meeting_id TEXT,position INTEGER);CREATE TABLE people(id TEXT,display_name TEXT);CREATE TABLE person_speakers(meeting_id TEXT,person_id TEXT,speaker_label TEXT);CREATE TABLE transcript_annotations(id TEXT,meeting_id TEXT,transcript_id TEXT,kind TEXT,quote TEXT,label TEXT,color TEXT,start_offset INTEGER,end_offset INTEGER);INSERT INTO meetings VALUES('m','Call',NULL,'2026-12-16',NULL,0);INSERT INTO transcripts VALUES('t','m','Hello world','Tracy Smith',0,5,'00:00');INSERT INTO people VALUES('p','Tracy Smith');INSERT INTO person_speakers VALUES('m','p','Tracy Smith');INSERT INTO transcript_annotations VALUES('mark','m','t','highlight','world','','yellow',6,11);").execute(&pool).await.unwrap();let (manifest,_)=snapshot(&pool,"m").await.unwrap();assert_eq!(manifest.content.metadata["annotations"][0]["transcriptId"],"t");assert_eq!(manifest.content.metadata["annotations"][0]["startOffset"],6);assert_eq!(manifest.content.metadata["contact_exports"][0]["display_name"],"Tracy Smith");assert_eq!(manifest.content.metadata["recorded_speaker_turns"][0]["speaker"],"Tracy Smith");}}

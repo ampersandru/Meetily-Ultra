@@ -38,6 +38,8 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/trash/{id}/restore", post(restore_trash))
         .route("/api/v1/meetings/{id}", get(detail).put(edit).delete(trash))
         .route("/api/v1/meetings/{id}/finalize", post(finalize_meeting))
+        .route("/api/v1/meetings/{id}/reconcile", post(reconcile))
+        .route("/api/v1/meetings/{id}/local-metadata", post(local_metadata))
         .route("/api/v1/groups", get(groups).post(create_group))
         .route(
             "/api/v1/groups/{id}",
@@ -104,36 +106,29 @@ async fn list(
     State(app): State<App>,
     headers: HeaderMap,
     Query(filter): Query<Filter>,
-) -> Result<Json<MeetingPage>, ApiError> {
+) -> Result<Json<serde_json::Value>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
     let q = filter.q.unwrap_or_default();
     if q.len() > 256 {
         return Err(bad());
     }
-    let rows=sqlx::query("SELECT id,title,created_at,duration,revision,group_id,status FROM library_meetings WHERE owner_id=? AND deleted=0 AND id>? AND (?='' OR instr(lower(title || content),lower(?))>0) AND (? IS NULL OR group_id=?) ORDER BY id LIMIT 101")
+    let rows=sqlx::query("SELECT id,title,created_at,duration,revision,group_id,status,substr(json_extract(content,'$.summary'),1,20000) AS summary,json_extract(content,'$.metadata.summary_preview') AS preview,json_extract(content,'$.metadata.person_speakers') AS people,(SELECT json_group_array(json_object('speaker',speaker,'personId',person,'messageCount',n,'speakingSeconds',seconds,'excerpt',excerpt)) FROM (SELECT json_extract(t.value,'$.speaker') AS speaker,COALESCE(json_extract(t.value,'$.person_id'),json_extract(t.value,'$.personId')) AS person,count(*) AS n,sum(MAX(0,COALESCE(json_extract(t.value,'$.audio_end_time'),json_extract(t.value,'$.end'),0)-COALESCE(json_extract(t.value,'$.audio_start_time'),json_extract(t.value,'$.start'),0))) AS seconds,substr(COALESCE(json_extract(t.value,'$.transcript'),json_extract(t.value,'$.text'),''),1,200) AS excerpt FROM json_each(library_meetings.content,'$.transcripts') t GROUP BY speaker,person LIMIT 1000)) AS participants FROM library_meetings WHERE owner_id=? AND deleted=0 AND id>? AND (?='' OR instr(lower(title || content),lower(?))>0) AND (? IS NULL OR group_id=?) ORDER BY id LIMIT 101")
         .bind(user.id).bind(filter.after.unwrap_or_default()).bind(&q).bind(&q).bind(&filter.group).bind(&filter.group).fetch_all(&app.db).await.map_err(internal)?;
     let next = if rows.len() > 100 {
         Some(rows[99].get::<String, _>("id"))
     } else {
         None
     };
-    let meetings = rows
-        .iter()
-        .take(100)
-        .map(|r| Meeting {
-            id: r.get("id"),
-            title: r.get("title"),
-            created_at: r.get("created_at"),
-            duration_seconds: r.get("duration"),
-            revision: r.get("revision"),
-            group_id: r.get("group_id"),
-            status: r.get("status"),
-            content: Default::default(),
-            assets: vec![],
-        })
-        .collect();
-    Ok(Json(MeetingPage { meetings, next }))
+    let meetings=rows.iter().take(100).map(|r|{
+        let parsed=|column:&str|r.get::<Option<String>,_>(column).and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok());
+        let raw=r.get::<Option<String>,_>("summary");
+        let summary=parsed("summary").unwrap_or_else(||raw.clone().map(serde_json::Value::String).unwrap_or_default());
+        let preview=parsed("preview").filter(|p|p["summary"]["blocks"][0]["content"].as_str().is_some_and(|s|!s.is_empty())).unwrap_or_else(||crate::summary_preview::preview(&summary));
+        serde_json::json!({"id":r.get::<String,_>("id"),"title":r.get::<String,_>("title"),"created_at":r.get::<String,_>("created_at"),"duration_seconds":r.get::<f64,_>("duration"),"revision":r.get::<i64,_>("revision"),"group_id":r.get::<Option<String>,_>("group_id"),"status":r.get::<String,_>("status"),"assets":[],"content":{"transcripts":[],"notes":null,"summary":summary,"metadata":{"summary_preview":preview,"person_speakers":parsed("people")}},"overview":{"participants":parsed("participants").unwrap_or(serde_json::json!([]))}})
+    }).collect::<Vec<_>>();
+    Ok(Json(serde_json::json!({"meetings":meetings,"next":next})))
 }
+
 async fn detail(
     State(app): State<App>,
     headers: HeaderMap,
@@ -482,6 +477,102 @@ async fn finalize_asset(
         .map_err(internal)?;
     Ok(Json(own_asset(&app, &user.id, &id).await?))
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalMetadata {
+    recording_id: String,
+    annotations: Vec<serde_json::Value>,
+    transcripts: Vec<serde_json::Value>,
+}
+async fn local_metadata(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<LocalMetadata>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    let _guard = app.storage.lock().await;
+    let m = owned(&app, &user.id, &id).await?;
+    let recording: String =
+        sqlx::query_scalar("SELECT recording_id FROM library_meetings WHERE id=? AND owner_id=?")
+            .bind(&id)
+            .bind(&user.id)
+            .fetch_one(&app.db)
+            .await
+            .map_err(internal)?;
+    if recording != input.recording_id
+        || !recording.starts_with("desktop:")
+        || input.annotations.len() > 2000
+        || input.transcripts.len() > 2000
+    {
+        return Err(bad());
+    }
+    let busy:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE meeting_id=? AND state IN('queued','running','cancel_requested'))").bind(&id).fetch_one(&app.db).await.map_err(internal)?;
+    if busy {
+        return Ok(Json(serde_json::json!({"done":false,"changed":false})));
+    }
+    let mut seen = m.content.metadata["imported_annotation_ids"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    for a in m.content.metadata["annotations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if !seen.contains(&a["id"]) {
+            seen.push(a["id"].clone())
+        }
+    }
+    let additions = input
+        .annotations
+        .into_iter()
+        .filter(|a| {
+            !seen.contains(&a["id"])
+                && a["id"]
+                    .as_str()
+                    .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+                && ["bookmark", "highlight"]
+                    .iter()
+                    .any(|kind| a["kind"] == *kind)
+                && a["quote"].as_str().is_some_and(|s| s.len() <= 200000)
+        })
+        .collect::<Vec<_>>();
+    if additions.is_empty() {
+        return Ok(Json(serde_json::json!({"done":true,"changed":false})));
+    }
+    let mut original = m.content.clone();
+    original.transcripts = input.transcripts;
+    original.metadata["annotations"] = serde_json::json!(additions);
+    crate::post_call::remap_annotations(&mut original, &m.content.transcripts);
+    let mut content = m.content.clone();
+    let mut marks = content.metadata["annotations"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    for mark in original.metadata["annotations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        seen.push(mark["id"].clone());
+        marks.push(mark.clone());
+    }
+    content.metadata["annotations"] = serde_json::json!(marks);
+    content.metadata["imported_annotation_ids"] = serde_json::json!(seen);
+    sqlx::query("UPDATE library_meetings SET content=?,revision=revision+1 WHERE id=? AND owner_id=? AND revision=?").bind(serde_json::to_string(&content).map_err(internal)?).bind(id).bind(user.id).bind(m.revision).execute(&app.db).await.map_err(internal)?;
+    Ok(Json(serde_json::json!({"done":true,"changed":true})))
+}
+async fn reconcile(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Meeting>, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    let _guard = app.storage.lock().await;
+    crate::meeting_repair::repair(&app, &user.id, &id).await?;
+    Ok(Json(owned(&app, &user.id, &id).await?))
+}
 async fn finalize_meeting(
     State(app): State<App>,
     headers: HeaderMap,
@@ -494,6 +585,11 @@ async fn finalize_meeting(
         return Err(conflict());
     }
     crate::post_call::import_contacts(&app, &user.id, &id).await?;
+    if meeting.content.metadata.get("remote_post").is_some()
+        || meeting.content.metadata.get("contact_exports").is_some()
+    {
+        crate::meeting_repair::repair(&app, &user.id, &id).await?;
+    }
     crate::post_call::admit(&app, &user.id, &id).await?;
     let meeting = owned(&app, &user.id, &id).await?;
     sqlx::query("UPDATE library_meetings SET status='ready' WHERE id=? AND owner_id=?")
@@ -851,6 +947,7 @@ async fn asset_detail(
 
 #[derive(Deserialize)]
 struct ActionFilter {
+    person: Option<String>,
     group: Option<String>,
     id: Option<String>,
 }
@@ -860,7 +957,7 @@ async fn list_actions(
     Query(filter): Query<ActionFilter>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
-    let rows=sqlx::query("SELECT m.id AS meeting_id,m.title,m.created_at,m.group_id,a.value AS item FROM library_meetings m,json_each(m.content,'$.metadata.action_items') a WHERE m.owner_id=? AND m.deleted=0 AND a.type='object' AND (? IS NULL OR m.group_id=?) AND (? IS NULL OR json_extract(a.value,'$.id')=?) ORDER BY m.created_at DESC LIMIT 1000").bind(user.id).bind(&filter.group).bind(&filter.group).bind(&filter.id).bind(&filter.id).fetch_all(&app.db).await.map_err(internal)?;
+    let rows=sqlx::query("SELECT m.id AS meeting_id,m.title,m.created_at,m.group_id,a.value AS item FROM library_meetings m,json_each(m.content,'$.metadata.action_items') a WHERE m.owner_id=? AND m.deleted=0 AND a.type='object' AND (? IS NULL OR m.group_id=?) AND (? IS NULL OR json_extract(a.value,'$.id')=?) AND (? IS NULL OR COALESCE(json_extract(a.value,'$.personId'),json_extract(a.value,'$.person_id'))=?) ORDER BY m.created_at DESC LIMIT 1000").bind(user.id).bind(&filter.group).bind(&filter.group).bind(&filter.id).bind(&filter.id).bind(&filter.person).bind(&filter.person).fetch_all(&app.db).await.map_err(internal)?;
     let mut items = vec![];
     for row in rows {
         let mut item: serde_json::Value =

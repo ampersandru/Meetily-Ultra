@@ -9,6 +9,8 @@ export interface EditorLine {
   words: string | null;
 }
 export interface Annotation {
+  audioTime?:number|null;
+  unresolved?:boolean;
   id: string;
   transcriptId: string;
   kind: "bookmark" | "highlight";

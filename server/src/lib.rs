@@ -27,6 +27,8 @@ pub mod processing;
 pub mod runtime;
 pub mod workspace;
 mod post_call;
+mod meeting_repair;
+mod summary_preview;
 mod translations;
 mod voices;
 mod mcp_settings;

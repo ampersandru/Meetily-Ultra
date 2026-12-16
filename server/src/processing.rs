@@ -595,6 +595,13 @@ async fn infer(
     }
     match p.kind.as_str() {
         "stt" => {
+            if content.metadata["recorded_speaker_turns"]
+                .as_array()
+                .is_none_or(|v| v.is_empty())
+            {
+                content.metadata["recorded_speaker_turns"]=json!(content.transcripts.iter().map(|t|json!({"id":t["id"],"speaker":t["speaker"],"audio_start_time":t["audio_start_time"],"audio_end_time":t["audio_end_time"],"source":t["source"],"text":t["transcript"].as_str().or(t["text"].as_str()).unwrap_or("")})).collect::<Vec<_>>());
+            }
+
             let sources = meeting
                 .assets
                 .iter()
@@ -673,7 +680,8 @@ async fn infer(
                     .unwrap_or(0.0)
                     .total_cmp(&b["audio_start_time"].as_f64().unwrap_or(0.0))
             });
-            crate::post_call::preserve_names(&content.transcripts, &mut transcript);
+            crate::post_call::project_speakers(&content.transcripts, &mut transcript);
+            crate::post_call::remap_annotations(&mut content, &transcript);
             if let Some(metadata) = content.metadata.as_object_mut() {
                 metadata.remove("embedding");
             }
@@ -788,6 +796,10 @@ pub async fn worker(app: App) {
     // A process restart re-admits interrupted jobs. Completed content and job state
     // share a transaction, so an acknowledged result cannot be applied twice.
     let _=sqlx::query("UPDATE processing_jobs SET state=CASE WHEN state='cancel_requested' THEN 'canceled' ELSE 'queued' END WHERE state IN ('running','cancel_requested')").execute(&app.db).await;
+    {
+        let _guard = app.storage.lock().await;
+        if let Ok(rows)=sqlx::query("SELECT id,owner_id FROM library_meetings WHERE deleted=0 AND status='ready' AND COALESCE(json_extract(content,'$.metadata.library_contract_version'),0)<2 ORDER BY created_at DESC LIMIT 1000").fetch_all(&app.db).await{for row in rows{let _=crate::meeting_repair::repair(&app,row.get::<String,_>("owner_id").as_str(),row.get::<String,_>("id").as_str()).await;}}
+    }
     // Recover the narrow crash window between a committed result and its follow-up admission.
     {
         let _guard = app.storage.lock().await;

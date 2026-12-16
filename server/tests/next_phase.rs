@@ -389,3 +389,107 @@ async fn generated_audio_server_voice_enrollment_is_durable_and_repeated_meeting
     handle.abort();
     state.close().await;
 }
+
+#[tokio::test]
+async fn actual_list_contract_exposes_previews_and_contact_membership_without_full_history() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = App::open(&temp.path().join("list.sqlite3")).await.unwrap();
+    state
+        .bootstrap("admin", "synthetic-password".into())
+        .await
+        .unwrap();
+    let app = router(state.clone());
+    let token = req(
+        &app,
+        "POST",
+        "/api/v1/session",
+        "",
+        json!({"username":"admin","password":"synthetic-password"}),
+    )
+    .await
+    .1["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for (id, name) in [("p", "Tracy Smith"), ("q", "Sabrina")] {
+        req(
+            &app,
+            "PUT",
+            &format!("/api/v1/workspace/contacts/{id}"),
+            &token,
+            json!({"revision":0,"data":{"displayName":name}}),
+        )
+        .await;
+    }
+    let created=req(&app,"POST","/api/v1/meetings",&token,json!({"recording_id":"list-contract","title":"Contract","created_at":"2026-12-16","duration_seconds":8.,"content":{"transcripts":[{"id":"t","speaker":"Tracy Smith","person_id":"p","text":"Full private source","audio_start_time":1.,"audio_end_time":5.}],"summary":{"brief":"Planning complete.","tags":["Roadmap"],"markdown":"## Summary\nPlanning complete."},"metadata":{"person_speakers":[{"personId":"p","speakerLabel":"Tracy Smith"}],"action_items":[{"id":"a","text":"Tracy task","person_id":"p"},{"id":"b","text":"Sabrina task","personId":"q"}]}}})).await.1;
+    let list = req(&app, "GET", "/api/v1/meetings", &token, Value::Null).await;
+    assert_eq!(list.0, StatusCode::OK);
+    let row = &list.1["meetings"][0];
+    assert_eq!(row["overview"]["participants"][0]["speaker"], "Tracy Smith");
+    assert_eq!(row["overview"]["participants"][0]["messageCount"], 1);
+    assert_eq!(
+        row["content"]["metadata"]["summary_preview"]["topics"]["blocks"][0]["content"],
+        "Roadmap"
+    );
+    assert!(row["content"]["transcripts"].as_array().unwrap().is_empty());
+    for (person, text) in [("p", "Tracy task"), ("q", "Sabrina task")] {
+        let rows = req(
+            &app,
+            "GET",
+            &format!("/api/v1/actions?person={person}"),
+            &token,
+            Value::Null,
+        )
+        .await
+        .1;
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        assert_eq!(rows[0]["text"], text);
+    }
+    let id = created["id"].as_str().unwrap();
+    let mark = uuid::Uuid::new_v4().to_string();
+    let payload = json!({"recordingId":"list-contract","transcripts":[],"annotations":[]});
+    assert_eq!(
+        req(
+            &app,
+            "POST",
+            &format!("/api/v1/meetings/{id}/local-metadata"),
+            &token,
+            payload
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    let recorded=req(&app,"POST","/api/v1/meetings",&token,json!({"recording_id":"desktop:marks","title":"Marks","created_at":"2026-12-16","duration_seconds":8.,"content":{"transcripts":[{"id":"new","speaker":"Guest","text":"Hello world","audio_start_time":0.,"audio_end_time":8.}],"metadata":{}}})).await.1;
+    let path = format!(
+        "/api/v1/meetings/{}/local-metadata",
+        recorded["id"].as_str().unwrap()
+    );
+    let payload = json!({"recordingId":"desktop:marks","transcripts":[{"id":"old","text":"Hello world","audio_start_time":0.,"audio_end_time":8.}],"annotations":[{"id":mark,"transcriptId":"old","kind":"highlight","quote":"world","label":"Important","color":"yellow","startOffset":6,"endOffset":11}]});
+    assert_eq!(
+        req(&app, "POST", &path, &token, payload.clone()).await.1["changed"],
+        true
+    );
+    assert_eq!(
+        req(&app, "POST", &path, &token, payload).await.1["changed"],
+        false
+    );
+    let detail = req(
+        &app,
+        "GET",
+        &format!("/api/v1/meetings/{}", recorded["id"].as_str().unwrap()),
+        &token,
+        Value::Null,
+    )
+    .await
+    .1;
+    assert_eq!(
+        detail["content"]["metadata"]["annotations"][0]["transcriptId"],
+        "new"
+    );
+    assert_eq!(
+        detail["content"]["metadata"]["annotations"][0]["startOffset"],
+        6
+    );
+    state.close().await;
+}

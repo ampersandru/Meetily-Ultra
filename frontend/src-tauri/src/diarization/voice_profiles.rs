@@ -437,6 +437,17 @@ pub async fn detach_live_voice_match(speaker_channel: String) -> Result<(), Stri
     }).await.map_err(|error| error.to_string())?
 }
 
+fn coherent_automatic_samples(person_id:&str,vectors:Vec<Vec<f32>>,profiles:&[VoiceProfile])->Vec<Vec<f32>>{
+ if automatic_samples_allowed(person_id,&vectors,profiles){return vectors}
+ if vectors.len()<5{return vec![]}
+ let mut best=Vec::new();
+ for anchor in &vectors{
+  let cluster=vectors.iter().filter(|v|similarity(anchor,v).is_some_and(|s|s>=get_voice_profiles_match_threshold())).cloned().collect::<Vec<_>>();
+  if cluster.len()>best.len()&&cluster.len()*5>=vectors.len()*4&&automatic_samples_allowed(person_id,&cluster,profiles){best=cluster;}
+ }
+ best
+}
+
 fn automatic_samples_allowed(person_id: &str, vectors: &[Vec<f32>], profiles: &[VoiceProfile]) -> bool {
     if vectors.len()<2 { return false; }
     if profiles.iter().any(|profile|profile.person_id==person_id) {
@@ -511,6 +522,9 @@ pub fn auto_save_named_voices<R: tauri::Runtime>(app: tauri::AppHandle<R>, pool:
                         return Err("New samples do not clearly confirm the existing voice. Existing samples were kept; review the speaker labels before using Learn more turns.".into());
                     }
                     store_shares(&person_id, &name, vec![share], false, false).map_err(String::from)?;
+                    if let Some(target)=crate::server_transfer::target(&pool,&meeting_id).await {
+                        crate::server_voice::publish_named(&target.destination,&person_id,&name).await.map_err(|e|format!("Voice saved locally; server publication is pending: {e}"))?;
+                    }
                     Ok(name)
                 }.await;
                 match enrollment {
@@ -898,13 +912,14 @@ async fn meeting_share_limit(
     if turns.is_empty() {
         return Err(no_clear_turn());
     }
-    let vectors = tokio::task::spawn_blocking(move || embed_turns(&track, &turns))
+    let mut vectors = tokio::task::spawn_blocking(move || embed_turns(&track, &turns))
         .await.map_err(|error| Meeting(error.to_string()))?.map_err(|error| Meeting(error.to_string()))?;
     if vectors.is_empty() {
         return Err(no_clear_turn());
     }
-    if automatic && !automatic_samples_allowed(&person_id,&vectors,&load().map_err(|e|Meeting(e.to_string()))?) {
-        return Err(Meeting("Automatic learning rejected ambiguous speech samples; existing voices were kept. Review speaker labels before learning manually.".into()));
+    if automatic {
+        vectors=coherent_automatic_samples(&person_id,vectors,&load().map_err(|e|Meeting(e.to_string()))?);
+        if vectors.is_empty(){return Err(Meeting("Automatic learning rejected ambiguous speech samples; existing voices were kept. Review speaker labels before learning manually.".into()));}
     }
     Ok((person_id, name, share_of(meeting_id, &vectors)))
 }
@@ -1506,4 +1521,23 @@ mod tests {
 pub fn export_profile(person_id:&str)->Result<VoiceProfile,String>{
  let _guard=PROFILE_WRITE.lock().map_err(|_|"Voice profile lock poisoned")?;
  load().map_err(|e|e.to_string())?.into_iter().find(|p|p.person_id==person_id).ok_or("Local voice profile not found".into())
+}
+
+/// Manual connected-client learning uses the same local WeSpeaker worker, but
+/// persists its aggregate only in the explicitly selected server contact library.
+pub async fn learn_server_track(track:PathBuf,rows:Vec<(String,Option<f64>,Option<f64>)>,speaker:String,person_id:String,name:String)->Result<VoiceProfile,String>{
+ if !enabled(){return Err("Enable Voice profiles before learning".into())}
+ if !super::pyannote_models_available(){return Err("Download the local speaker models in Transcription settings".into())}
+ let _worker=ENROLL_WORKER.lock().await;
+ let windows=spread(&enrollment_windows(&rows,&speaker),LEARN_TURNS);
+ if windows.len()<2{return Err("At least two clear non-overlapping speech windows are needed. Review labels before learning.".into())}
+ let vectors=tokio::task::spawn_blocking(move||embed_turns(&track,&windows)).await.map_err(|e|e.to_string())?.map_err(|e|e.to_string())?;
+ if !automatic_samples_allowed(&person_id,&vectors,&[]){return Err("Selected speech contains inconsistent voices; server profile was kept. Review the selected speaker ranges.".into())}
+ build_profile(person_id,name,vec![share_of("server-meeting",&vectors)]).map_err(|e|e.to_string())
+}
+#[cfg(test)]mod consensus_subset_tests{use super::*;#[test]fn rejects_minority_and_keeps_only_strong_consensus(){let mut a=vec![0.;128];a[0]=1.;let mut b=vec![0.;128];b[1]=1.;let mut rows=vec![a.clone();4];rows.push(b.clone());assert_eq!(coherent_automatic_samples("new",rows,&[]).len(),4);assert!(coherent_automatic_samples("new",vec![a.clone(),a,b.clone(),b.clone(),b],&[]).is_empty());}}
+
+pub(crate) fn retain_verified_local_enrollment(person_id:&str,name:&str,meeting:&str,profile:&VoiceProfile)->Result<(),String>{
+ let mut shares=profile.sources.clone();for share in &mut shares{share.meeting_id=meeting.into();}
+ store_shares(person_id,name,shares,false,false).map(|_|()).map_err(String::from)
 }

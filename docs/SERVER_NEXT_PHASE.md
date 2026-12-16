@@ -159,3 +159,41 @@ plus the explicit generated-audio/synthetic-endpoint server enrollment fixture.
 The CUDA native suite passed 533 tests with 18 optional fixtures ignored.
 PR #6 separately passed its exact standalone decoder and Guest-filter tests plus
 frontend TypeScript; its full native suite was not repeated on that branch.
+
+
+## Contact and recording contract repair (December 16)
+
+Meeting lists now project summary previews and bounded participant aggregates instead
+of returning empty content or downloading complete transcripts. Contact histories
+consume these aggregates; action queries filter by account and contact. Detail reads
+remain authoritative for enrollment and editing. Legacy recorded speaker evidence
+can be repaired from retained revisions without identifying anyone by channel number.
+Summary previews accept structured desktop sections, fenced JSON and markdown.
+
+Native transfers include annotations and original speaker turns. Existing verified
+same-account transfer receipts can recover missing marks from the original local
+recording. Post-transcription remaps marks only with unambiguous time/text evidence;
+unresolved marks retain their original audio anchor. Word-timed segment splitting
+preserves transcript text and source while projecting explicitly saved speaker turns.
+
+Successful native automatic voice learning queues account-scoped publication with
+restart retry. Native manual enrollment can download authorized server audio and use
+local WeSpeaker; verified same-device receipts also retain the corresponding local
+profile for later capture. Ambiguous speech is still rejected. A strict 80-percent
+coherent cohort may discard a minority outlier only with at least five original
+samples; it does not relax matching thresholds or known-voice separation checks.
+Real rejected Tracy speech and cross-machine matching remain unqualified.
+
+Connected native clients route scoped search, group attachment Ask AI, live Ask AI,
+file upload/open and saved images through server APIs. Browser recording now uses
+the shared transcript, speaker dialog, notes, marks, attachments, search and chat
+components. Draft edits persist alongside audio in IndexedDB; per-source live PCM
+uses capture timestamps and a bounded queue. Full audio survives dropped previews.
+Hardware/browser capture and macOS/Linux runtime behavior still need manual checks.
+
+Regression coverage includes the real HTTP list contract, per-contact action
+isolation, legacy mark recovery/deduplication, lossless speaker projection, native
+transfer snapshots, conservative voice cohorts and browser worklet timing. Synthetic
+fixtures establish data contracts, not real speech recognition or voice accuracy.
+
+Current slice verification: 32 server tests passed (3 optional fixtures ignored); all 96 frontend files pass including the corrected contact fixtures, and TypeScript passes. The CUDA native suite passed 535 tests with 18 optional model/audio fixtures ignored. No real recording or installed-client manual test was performed for this slice.

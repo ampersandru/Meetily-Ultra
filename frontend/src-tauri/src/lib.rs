@@ -42,6 +42,7 @@ pub mod config;
 mod server_connection;
 mod server_credentials;
 mod server_voice;
+mod server_files;
 mod server_transfer;
 mod server_transfer_cleanup;
 mod server_options;
@@ -691,7 +692,10 @@ pub fn run() {
             server_connection::meetily_server_request,
             server_connection::upload_meetily_asset_chunk,
             server_connection::cache_meetily_server_asset,
+            server_files::upload_meetily_attachments,
+            server_files::open_meetily_server_asset,
             server_transfer::list_meetily_transfers,
+            server_transfer::sync_meetily_server_marks,
             server_transfer::retry_meetily_transfers,
             server_transfer::queue_meetily_meeting,
             server_transfer::forget_uploaded_meetily_transfer,
@@ -743,6 +747,7 @@ pub fn run() {
             server_voice::get_meetily_voice_lab,
             server_voice::set_meetily_voice_lab,
             server_voice::publish_meetily_voice_profile,
+            server_voice::enroll_meetily_server_voice,
             diarization::voice_profiles::delete_voice_profile,
             save_transcript,
             analytics::commands::init_analytics,

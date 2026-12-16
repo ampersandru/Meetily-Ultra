@@ -662,3 +662,5 @@ Labs, completion automation, transcript editing/translation and document extract
 
 Legacy text decoding and the non-destructive live Guest display toggle are owned by
 [LEGACY_TEXT_AND_LIVE_FILTER.md](LEGACY_TEXT_AND_LIVE_FILTER.md).
+
+Server contact/list projections, annotation recovery and native voice publication: see [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md), `server/src/meeting_repair.rs`, `server/src/summary_preview.rs`, `frontend/src-tauri/src/server_voice.rs` and `frontend/src-tauri/src/server_files.rs`. Browser recording workspace: `frontend/src/components/server/BrowserLiveWorkspace.tsx`.

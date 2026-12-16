@@ -31,6 +31,7 @@ pub async fn connect_meetily_server(
     .await
     .map_err(|_| "Cannot update remembered login")??;
     crate::server_transfer::resume();
+    crate::server_voice::resume_publishing();
     Ok(connection)
 }
 #[tauri::command]
@@ -48,6 +49,7 @@ pub async fn get_meetily_server_connection() -> Result<Option<Connection>, Strin
                 return Err(error);
             }
             crate::server_transfer::resume();
+    crate::server_voice::resume_publishing();
         }
     }
     CLIENT.status().await
