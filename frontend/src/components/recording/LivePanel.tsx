@@ -5,7 +5,7 @@
  * notes typed during the call, and Ask AI about the call so far.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { NotebookPen, Sparkles, UserCheck, Users } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';

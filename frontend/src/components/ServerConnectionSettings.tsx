@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { serverConnection, type ServerConnection, type ServerUser } from '@/lib/server-connection';
 import {useRouter} from 'next/navigation';
+import {activateServer,activateLocal,setLibrarySession} from '@/lib/library-session';
 
 const PROFILE_KEY = 'meetily-server-login-profile-v1';
 const inputClass = 'w-full rounded-lg border border-af-border bg-af-panel px-3 py-2 text-sm text-af-text';
@@ -58,6 +59,8 @@ export function ServerConnectionSettings() {
       const session = await serverConnection.connect(address, username, secret);
       if (!mounted.current) return;
       setConnection(session); setUsers([]);
+      await activateServer(session);
+      router.push('/meetings');
       try { localStorage.setItem(PROFILE_KEY, JSON.stringify({ address: session.address, username: session.user.username })); } catch { /* Sign-in does not require storage. */ }
       if (session.capabilities.features.user_admin) {
         const members = await serverConnection.users();
@@ -93,7 +96,8 @@ export function ServerConnectionSettings() {
           <p className="text-xs text-af-text-3">The session stays in this app process. Sign in again after restarting Meetily.</p>
           <button type="button" className={buttonClass} disabled={busy} onClick={()=>router.push('/server')}>Open server library</button>
           <button type="button" className={buttonClass} disabled={busy} onClick={() => { void run(async () => {
-            try { await serverConnection.disconnect(); }
+            try { await serverConnection.disconnect();
+            await activateLocal();setLibrarySession(null,false);router.push('/'); }
             finally { if (mounted.current) { setConnection(null); setUsers([]); } }
           }); }}>Sign out</button>
           {connection.capabilities.features.user_admin && (

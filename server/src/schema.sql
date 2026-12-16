@@ -86,3 +86,8 @@ CREATE TABLE IF NOT EXISTS meeting_vectors (
     model_identity TEXT NOT NULL,
     vector TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS library_group_details (
+    group_id TEXT PRIMARY KEY REFERENCES library_groups(id) ON DELETE CASCADE,
+    metadata TEXT NOT NULL DEFAULT '{}'
+);

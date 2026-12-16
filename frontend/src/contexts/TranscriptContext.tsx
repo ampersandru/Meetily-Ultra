@@ -1,5 +1,5 @@
 'use client';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { replaceSpeakerComponent } from '@/utils/speakerUtils';
 
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, ReactNode, MutableRefObject, useMemo } from 'react';
@@ -103,7 +103,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
             // Fetch folder path from backend and update metadata
             // This ensures folder path is persisted even if app crashes
             try {
-              const { invoke } = await import('@tauri-apps/api/core');
+              const { invoke } = await import('@/lib/desktop-api');
               const folderPath = await invoke<string>('get_meeting_folder_path');
               if (folderPath) {
                 const metadata = await indexedDBService.getMeetingMetadata(meetingId);

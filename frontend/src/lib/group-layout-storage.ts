@@ -1,3 +1,5 @@
+import {librarySession} from './library-session';
+import {serverApi,type ServerGroup} from './server-api';
 import { load } from "@tauri-apps/plugin-store";
 
 // Explicit disk saves survive WebView profile changes and application restarts.
@@ -5,6 +7,8 @@ import { load } from "@tauri-apps/plugin-store";
 let pending: Promise<unknown> = Promise.resolve();
 const store = () => load("group-layouts.json", { autoSave: false, defaults: {} });
 export async function readGroupLayout(key: string): Promise<unknown> {
+  const session=librarySession();
+  if(session){const id=key.replace('meetily:group-layout:','');const group=await serverApi.request<ServerGroup>(session,`api/v1/groups/${id}`);return group.metadata?.layout??[];}
   await pending.catch(() => {});
   const disk = await store();
   const saved = await disk.get(key);
@@ -18,6 +22,8 @@ function legacyLayout(key: string): unknown {
   catch { return null; }
 }
 export function writeGroupLayout(key: string, layout: unknown): Promise<void> {
+  const session=librarySession();
+  if(session)return (async()=>{const id=key.replace('meetily:group-layout:','');const g=await serverApi.request<ServerGroup>(session,`api/v1/groups/${id}`);await serverApi.request(session,`api/v1/groups/${id}`,'PUT',{name:g.name,metadata:{...g.metadata,layout}});})();
   const next = pending.catch(() => {}).then(async () => {
     const disk = await store();
     await disk.set(key, layout);
@@ -29,6 +35,7 @@ export function writeGroupLayout(key: string, layout: unknown): Promise<void> {
 
 
 export function saveDefaultGroupLayout(layout: unknown, groupIds: string[], applyToExisting: boolean): Promise<void> {
+  if(librarySession())return Promise.reject(new Error('Server-wide default layouts are not available yet. This group layout is saved on the server.'));
   const next = pending.catch(() => {}).then(async () => {
     const disk = await store();
     const previousDefault = (await disk.get("default-layout")) ?? [];

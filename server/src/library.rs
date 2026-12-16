@@ -30,13 +30,19 @@ fn conflict() -> ApiError {
 
 pub fn routes() -> Router<App> {
     Router::new()
+        .route("/api/v1/assets", get(list_assets))
+        .route("/api/v1/actions", get(list_actions))
+        .route("/api/v1/assets/{id}", get(asset_detail))
         .route("/api/v1/meetings", get(list).post(import))
         .route("/api/v1/trash", get(list_trash))
         .route("/api/v1/trash/{id}/restore", post(restore_trash))
         .route("/api/v1/meetings/{id}", get(detail).put(edit).delete(trash))
         .route("/api/v1/meetings/{id}/finalize", post(finalize_meeting))
         .route("/api/v1/groups", get(groups).post(create_group))
-        .route("/api/v1/groups/{id}", get(group_detail))
+        .route(
+            "/api/v1/groups/{id}",
+            get(group_detail).put(update_group).delete(delete_group),
+        )
         .route("/api/v1/groups/{id}/assets", post(group_asset))
         .route("/api/v1/meetings/{id}/assets", post(meeting_asset))
         .route("/api/v1/assets/{id}/chunks", put(chunk))
@@ -285,7 +291,7 @@ async fn trash(
 async fn groups(State(app): State<App>, headers: HeaderMap) -> Result<Json<Vec<Group>>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
     let rows =
-        sqlx::query("SELECT id,name FROM library_groups WHERE owner_id=? ORDER BY name LIMIT 1000")
+        sqlx::query("SELECT g.id,g.name,COALESCE(d.metadata,'{}') AS metadata FROM library_groups g LEFT JOIN library_group_details d ON d.group_id=g.id WHERE owner_id=? ORDER BY name LIMIT 1000")
             .bind(user.id)
             .fetch_all(&app.db)
             .await
@@ -295,6 +301,7 @@ async fn groups(State(app): State<App>, headers: HeaderMap) -> Result<Json<Vec<G
             .map(|r| Group {
                 id: r.get("id"),
                 name: r.get("name"),
+                metadata: serde_json::from_str(r.get("metadata")).unwrap_or_default(),
             })
             .collect(),
     ))
@@ -302,6 +309,8 @@ async fn groups(State(app): State<App>, headers: HeaderMap) -> Result<Json<Vec<G
 #[derive(Deserialize)]
 struct GroupInput {
     name: String,
+    #[serde(default)]
+    metadata: serde_json::Value,
 }
 async fn create_group(
     State(app): State<App>,
@@ -309,15 +318,19 @@ async fn create_group(
     Json(input): Json<GroupInput>,
 ) -> Result<Json<Group>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
-    if input.name.trim().is_empty() || input.name.len() > 200 {
+    if input.name.trim().is_empty()
+        || input.name.len() > 200
+        || input.metadata.to_string().len() > 256 * 1024
+    {
         return Err(bad());
     }
     let id = Uuid::new_v4().to_string();
+    let mut tx = app.db.begin().await.map_err(internal)?;
     sqlx::query("INSERT INTO library_groups (id,owner_id,name) VALUES (?,?,?)")
         .bind(&id)
         .bind(user.id)
         .bind(&input.name)
-        .execute(&app.db)
+        .execute(&mut *tx)
         .await
         .map_err(|e| {
             if e.as_database_error()
@@ -328,9 +341,17 @@ async fn create_group(
                 internal(e)
             }
         })?;
+    sqlx::query("INSERT INTO library_group_details (group_id,metadata) VALUES (?,?)")
+        .bind(&id)
+        .bind(input.metadata.to_string())
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
     Ok(Json(Group {
         id,
         name: input.name,
+        metadata: input.metadata,
     }))
 }
 #[derive(Deserialize)]
@@ -624,7 +645,7 @@ async fn group_detail(
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
-    let row = sqlx::query("SELECT id,name FROM library_groups WHERE id=? AND owner_id=?")
+    let row = sqlx::query("SELECT g.id,g.name,COALESCE(d.metadata,'{}') AS metadata FROM library_groups g LEFT JOIN library_group_details d ON d.group_id=g.id WHERE g.id=? AND owner_id=?")
         .bind(&id)
         .bind(user.id)
         .fetch_optional(&app.db)
@@ -637,7 +658,7 @@ async fn group_detail(
         .await
         .map_err(internal)?;
     Ok(Json(
-        serde_json::json!({"id":row.get::<String,_>("id"),"name":row.get::<String,_>("name"),"assets":rows.iter().map(asset).collect::<Vec<_>>()}),
+        serde_json::json!({"id":row.get::<String,_>("id"),"name":row.get::<String,_>("name"),"metadata":serde_json::from_str::<serde_json::Value>(row.get("metadata")).map_err(internal)?,"assets":rows.iter().map(asset).collect::<Vec<_>>()}),
     ))
 }
 async fn reserve_asset(
@@ -740,4 +761,133 @@ async fn restore_trash(
         return Err(missing());
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn update_group(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<GroupInput>,
+) -> Result<Json<Group>, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    if input.name.trim().is_empty()
+        || input.name.len() > 200
+        || input.metadata.to_string().len() > 256 * 1024
+    {
+        return Err(bad());
+    }
+    let _guard = app.storage.lock().await;
+    let mut tx = app.db.begin().await.map_err(internal)?;
+    let result = sqlx::query("UPDATE library_groups SET name=? WHERE id=? AND owner_id=?")
+        .bind(&input.name)
+        .bind(&id)
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    if result.rows_affected() == 0 {
+        return Err(missing());
+    }
+    sqlx::query("INSERT INTO library_group_details (group_id,metadata) VALUES (?,?) ON CONFLICT(group_id) DO UPDATE SET metadata=excluded.metadata").bind(&id).bind(input.metadata.to_string()).execute(&mut *tx).await.map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    Ok(Json(Group {
+        id,
+        name: input.name,
+        metadata: input.metadata,
+    }))
+}
+async fn delete_group(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    let _guard = app.storage.lock().await;
+    // Retain file ownership: groups carrying attachments must not be deleted implicitly.
+    let mut tx = app.db.begin().await.map_err(internal)?;
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM library_groups WHERE id=? AND owner_id=?)")
+            .bind(&id)
+            .bind(&user.id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(internal)?;
+    if !exists {
+        return Err(missing());
+    }
+    let assets: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM library_assets WHERE group_id=?)")
+            .bind(&id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(internal)?;
+    if assets {
+        return Err(ApiError(StatusCode::CONFLICT, "group_has_attachments"));
+    }
+    sqlx::query("UPDATE library_meetings SET group_id=NULL,revision=revision+1 WHERE group_id=? AND owner_id=?").bind(&id).bind(&user.id).execute(&mut *tx).await.map_err(internal)?;
+    sqlx::query("DELETE FROM library_groups WHERE id=? AND owner_id=?")
+        .bind(id)
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn asset_detail(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Asset>, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    Ok(Json(own_asset(&app, &user.id, &id).await?))
+}
+
+#[derive(Deserialize)]
+struct ActionFilter {
+    group: Option<String>,
+    id: Option<String>,
+}
+async fn list_actions(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(filter): Query<ActionFilter>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    let rows=sqlx::query("SELECT m.id AS meeting_id,m.title,m.created_at,m.group_id,a.value AS item FROM library_meetings m,json_each(m.content,'$.metadata.action_items') a WHERE m.owner_id=? AND m.deleted=0 AND a.type='object' AND (? IS NULL OR m.group_id=?) AND (? IS NULL OR json_extract(a.value,'$.id')=?) ORDER BY m.created_at DESC LIMIT 1000").bind(user.id).bind(&filter.group).bind(&filter.group).bind(&filter.id).bind(&filter.id).fetch_all(&app.db).await.map_err(internal)?;
+    let mut items = vec![];
+    for row in rows {
+        let mut item: serde_json::Value =
+            serde_json::from_str(row.get("item")).map_err(internal)?;
+        item["meetingId"] = serde_json::json!(row.get::<String, _>("meeting_id"));
+        item["meetingTitle"] = serde_json::json!(row.get::<String, _>("title"));
+        item["meetingCreatedAt"] = serde_json::json!(row.get::<String, _>("created_at"));
+        item["groupId"] = serde_json::json!(row.get::<Option<String>, _>("group_id"));
+        items.push(item);
+    }
+    Ok(Json(serde_json::Value::Array(items)))
+}
+
+#[derive(Deserialize)]
+struct AssetFilter {
+    meeting: Option<String>,
+    group: Option<String>,
+}
+async fn list_assets(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(filter): Query<AssetFilter>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    let rows=sqlx::query("SELECT a.*,COALESCE(a.group_id,m.group_id) AS effective_group,m.title AS meeting_title FROM library_assets a LEFT JOIN library_meetings m ON m.id=a.meeting_id LEFT JOIN library_groups g ON g.id=a.group_id WHERE COALESCE(m.owner_id,g.owner_id)=? AND (m.id IS NULL OR m.deleted=0) AND a.complete=1 AND (? IS NULL OR a.meeting_id=?) AND (? IS NULL OR COALESCE(a.group_id,m.group_id)=?) ORDER BY a.name LIMIT 1000").bind(user.id).bind(&filter.meeting).bind(&filter.meeting).bind(&filter.group).bind(&filter.group).fetch_all(&app.db).await.map_err(internal)?;
+    let mut result = vec![];
+    for row in rows {
+        let mut value = serde_json::to_value(asset(&row)).map_err(internal)?;
+        value["meeting_id"] = serde_json::json!(row.get::<Option<String>, _>("meeting_id"));
+        value["group_id"] = serde_json::json!(row.get::<Option<String>, _>("effective_group"));
+        value["meeting_title"] = serde_json::json!(row.get::<Option<String>, _>("meeting_title"));
+        result.push(value);
+    }
+    Ok(Json(serde_json::Value::Array(result)))
 }

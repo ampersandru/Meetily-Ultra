@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { toast } from 'sonner';
 import { ModelConfig, ModelSettingsModal } from '@/components/ModelSettingsModal';
 import { SummarySpeakerNamesSetting } from '@/components/SummarySpeakerNamesSetting';
@@ -82,7 +82,7 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
   // Listen for model config updates from other components
   useEffect(() => {
     const setupListener = async () => {
-      const { listen } = await import('@tauri-apps/api/event');
+      const { listen } = await import('@/lib/desktop-events');
       const unlisten = await listen<ModelConfig>('model-config-updated', (event) => {
         console.log('SummaryModelSettings received model-config-updated event:', event.payload);
         setModelConfig(event.payload);
@@ -115,7 +115,7 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
       setModelConfig(config);
 
       // Emit event to sync other components
-      const { emit } = await import('@tauri-apps/api/event');
+      const { emit } = await import('@/lib/desktop-events');
       await emit('model-config-updated', config);
 
       toast.success('Model settings saved successfully');

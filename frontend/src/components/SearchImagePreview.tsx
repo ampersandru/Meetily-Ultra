@@ -1,6 +1,6 @@
 "use client";
 import { useState, useEffect } from "react";
-import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+import { invoke, convertFileSrc } from "@/lib/desktop-api";
 import { ImageIcon } from "lucide-react";
 export function SearchImagePreview({
   meetingId,

@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { listen } from "@tauri-apps/api/event";
-import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@/lib/desktop-events";
+import { invoke } from "@/lib/desktop-api";
 import { toast } from "sonner";
 import { Pause, Play, X } from "lucide-react";
 type Job = {

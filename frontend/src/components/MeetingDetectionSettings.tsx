@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import { Switch } from "./ui/switch"
 import { Badge } from "./ui/badge"
-import { invoke } from "@tauri-apps/api/core"
+import { invoke } from "@/lib/desktop-api"
 import { Radar, Workflow } from "lucide-react"
 import { toast } from "sonner"
 import { useLabs } from "@/hooks/useLabs"

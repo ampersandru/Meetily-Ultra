@@ -13,6 +13,7 @@ COPY server-client/ server-client/
 RUN cargo build --locked --release --manifest-path server/Cargo.toml
 
 FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 RUN groupadd --gid 10001 meetily && useradd --uid 10001 --gid meetily --no-create-home meetily \
     && mkdir /data && chown meetily:meetily /data
 COPY --from=builder /src/server/target/release/meetily-server /usr/local/bin/meetily-server

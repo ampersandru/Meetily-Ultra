@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/lib/desktop-api";
 import { readLiveTitle } from "./live-session";
 import { ANNOTATIONS_CHANGED, type Annotation } from "./transcript-editor";
 export interface LiveAnnotation {

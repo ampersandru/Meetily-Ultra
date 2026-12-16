@@ -23,7 +23,7 @@ import { splitTranscriptLines, useTranscriptLineLimit } from '@/lib/transcript-l
  */
 
 import { memo, startTransition, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { convertFileSrc } from '@tauri-apps/api/core';
+import { convertFileSrc } from '@/lib/desktop-api';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { motion } from 'framer-motion';
 import { Camera, ChevronDown, GitMerge, Mic } from 'lucide-react';

@@ -7,7 +7,7 @@ import {addAnnotation,ANNOTATIONS_CHANGED,TRANSCRIPT_CHANGED,type Annotation} fr
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { motion } from 'framer-motion';
-import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@/lib/desktop-api';
 import { toast } from 'sonner';
 import { Check, ChevronDown, Languages, Video } from 'lucide-react';
 import type { Summary, Transcript, TranscriptSegmentData } from '@/types';
@@ -342,7 +342,7 @@ export default function PageContent({
         summaryMaxTokens: config.summaryMaxTokens ?? null,
         claudeCliPath: config.claudeCliPath ?? null,
       });
-      const { emit } = await import('@tauri-apps/api/event');
+      const { emit } = await import('@/lib/desktop-events');
       await emit('model-config-updated', config);
       toast.success('Summary model saved');
     } catch (error) {

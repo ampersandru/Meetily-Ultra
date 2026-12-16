@@ -8,7 +8,7 @@ import {ANNOTATIONS_CHANGED,type Annotation} from '@/lib/transcript-editor';
  * | Ask AI panel. The record card floats over the transcript column.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '@/lib/desktop-events';
 import { Copy, Globe, PanelRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useTranscripts } from '@/contexts/TranscriptContext';

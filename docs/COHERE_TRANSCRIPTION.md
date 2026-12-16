@@ -184,3 +184,13 @@ Edited-segment forced alignment is an explicit meeting editor operation owned by
 `meeting_tools.rs`; see [TRANSCRIPT_WORKSPACE.md](TRANSCRIPT_WORKSPACE.md) for its
 35-second bound, source text/timestamp preservation, lifecycle/CAS guards and the
 public-fixture RTX 5080 qualification. It does not enable any Labs toggle globally.
+
+## Hosted audio.cpp STT
+
+The headless server's audio.cpp adapter is documented in
+[SERVER_SHARED_UI.md](SERVER_SHARED_UI.md). Browser WebM/Opus must be normalized to
+WAV before sending it to a WAV-only audio.cpp build. The selected `audio_cpp`
+protocol uses its details endpoint and sample-rate-based timestamps, retaining
+source offsets and labeling missing timing explicitly. This path does not compile
+or select the desktop Cohere helper. Verification used synthetic generated speech
+against a real configured Nano endpoint, not private meeting recordings.

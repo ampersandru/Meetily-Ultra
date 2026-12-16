@@ -1,8 +1,14 @@
+> The separate server workspace described in the initial draft has been replaced
+> with the actual desktop components and an API transport. Read
+> [SERVER_SHARED_UI.md](SERVER_SHARED_UI.md) for the current architecture,
+> audio.cpp/browser-audio fixes, verification and remaining backend parity limits.
+
 # Server and connected-client implementation (draft PR #7)
 
 This draft implements a private multi-user server and connected Windows/macOS/Linux
-client paths. It has not been installed or published as a release. The web workspace
-shares the desktop theme but does not yet reproduce every desktop workflow.
+client paths. It has not been installed or published as a release. Browser and
+connected native clients now reuse the desktop workspace; remaining backend
+feature gaps are listed in SERVER_SHARED_UI.md.
 
 ## Ownership and data flow
 
@@ -111,6 +117,7 @@ Still required before removing draft status:
 - End-to-end tray/meeting-detection navigation qualification while the server
   workspace is active, plus post-call handoff recovery across application exit.
 
-No real audio/model fixtures ran, no macOS runtime was exercised locally, no
-installer was installed, and no GitHub release/version increment accompanies this
-change. Keep this PR draft until these qualification gaps are resolved.
+The initial slice used no audio/model fixtures. The shared-UI correction additionally
+verified generated speech through the actual audio.cpp Nano endpoint, as recorded
+in SERVER_SHARED_UI.md. No macOS runtime was exercised locally, no installer was
+installed, and no GitHub release/version increment accompanies this change. Keep this PR draft until these qualification gaps are resolved.

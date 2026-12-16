@@ -17,8 +17,8 @@
  *    (minibar::stop_recording_from_minibar).
  */
 
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { invoke } from '@/lib/desktop-api';
+import { listen } from '@/lib/desktop-events';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, Layers, Minimize2, Mic, Pause, Play, Square } from 'lucide-react';
 import { toast } from 'sonner';

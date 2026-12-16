@@ -3,7 +3,7 @@
 import { DocumentIndexSettings } from './DocumentIndexSettings';
 import { ImageIndexSettings } from './ImageIndexSettings';
 import { useCallback, useEffect, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { toast } from 'sonner';
 import { Database, Loader2, RefreshCw, Search, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';

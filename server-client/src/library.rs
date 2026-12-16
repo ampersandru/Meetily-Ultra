@@ -65,6 +65,8 @@ pub struct Meeting {
 pub struct Group {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub metadata: Value,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MeetingPage {

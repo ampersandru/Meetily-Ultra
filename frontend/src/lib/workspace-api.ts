@@ -3,7 +3,7 @@
  * contacts, notes and action items together. Screens import from here instead
  * of calling `invoke` with ad-hoc shapes, so the Rust structs have one mirror.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import type { GroupSchedule } from '@/lib/schedule';
 import { readPendingGroup, writePendingGroup } from '@/lib/groups';
 

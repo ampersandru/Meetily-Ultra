@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
-import { listen, UnlistenFn } from '@tauri-apps/api/event';
+import { invoke } from '@/lib/desktop-api';
+import { listen, UnlistenFn } from '@/lib/desktop-events';
 
 export interface DiarizationStatusInfo {
   active_engine: string;

@@ -7,7 +7,7 @@
  * saved meetings (Rust relabels and links the contact) and live recordings.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { toast } from 'sonner';
 import { GitMerge, Unlink, UserPlus, UserRound } from 'lucide-react';
 import { cn } from '@/lib/utils';

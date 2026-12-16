@@ -12,7 +12,7 @@
 import { SearchImagePreview } from './SearchImagePreview';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import {
   ArrowUpRight,
   Bookmark,

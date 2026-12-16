@@ -6,7 +6,7 @@
  * are kept so going back to a meeting does not read it again.
  */
 import { useEffect, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 
 const KEEP = 6;
 const cache = new Map<string, number[]>();

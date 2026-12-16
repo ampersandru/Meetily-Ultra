@@ -1,6 +1,6 @@
 import { AUTO_UPDATES_ENABLED } from '@/lib/branding';
 import React, { useEffect, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { Lock, Sparkles, Cpu, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { OnboardingContainer } from '../OnboardingContainer';

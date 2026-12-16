@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/lib/desktop-api";
 import Link from "next/link";
 export function GroupSearch({ groupId }: { groupId: string }) {
   const [query, setQuery] = useState(""),

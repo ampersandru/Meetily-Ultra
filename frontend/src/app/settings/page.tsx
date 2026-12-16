@@ -5,9 +5,12 @@
  * chosen one on the right. `/settings?section=transcription` opens a section
  * directly (the home page's setup line and the command bar link here).
  */
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
+import {isRemoteLibrary,librarySession} from '@/lib/library-session';
+import {serverApi} from '@/lib/server-api';
+import {ServerModels} from '@/components/server/ServerModels';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { AudioLines, Cpu, FileAudio, Fingerprint, FlaskConical, Info, Mic, Radar, Search, Settings2, Sparkles, type LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useConfig } from '@/contexts/ConfigContext';
@@ -84,7 +87,9 @@ function SettingsInner() {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
-  const helper=params.get('helper')==='1';
+  const helper=params.get('helper')==='1'||isRemoteLibrary();
+  const session=librarySession();
+  const serverRequest=useCallback(<T,>(path:string,method='GET',body?:unknown)=>serverApi.request<T>(session!,path,method,body),[session]);
   const { transcriptModelConfig, setTranscriptModelConfig } = useConfig();
   const [active, setActive] = useState<SectionId>('general');
 
@@ -159,7 +164,7 @@ function SettingsInner() {
             <p className="mt-1 text-sm text-af-text-3">{section.description}</p>
           </header>
           <div className="af-settings space-y-5">
-            {active === 'general' && <><ServerConnectionSettings /><ClientModeSettings /><HostServerSettings /><PreferenceSettings /></>}
+            {active === 'general' && <><ServerConnectionSettings /><ClientModeSettings /><HostServerSettings />{session?.user.role==='admin'&&<ServerModels request={serverRequest}/>}<PreferenceSettings /></>}
             {active === 'recording' && (
               <>
                 <RecordingSettings />

@@ -83,12 +83,11 @@ async fn live(
         .map_err(|_| ApiError(StatusCode::BAD_GATEWAY, "selected_runtime_unavailable"))?;
     let client = http().map_err(internal)?;
     let part = reqwest::multipart::Part::bytes(bytes.to_vec()).file_name("live.wav");
-    let form = reqwest::multipart::Form::new()
-        .part("file", part)
-        .text("model", p.model.clone())
-        .text("response_format", "json");
+    let form = stt_form(&p, part, false);
     let path = if p.protocol == "whisper_cpp" {
         "inference"
+    } else if p.protocol == "audio_cpp" {
+        "audio/transcriptions/details"
     } else {
         "audio/transcriptions"
     };
@@ -154,7 +153,7 @@ async fn save_provider(
         return Err(invalid());
     }
     if !["stt", "summary", "embed", "tts"].contains(&p.kind.as_str())
-        || !["openai", "ollama", "whisper_cpp"].contains(&p.protocol.as_str())
+        || !["openai", "ollama", "whisper_cpp", "audio_cpp"].contains(&p.protocol.as_str())
         || (p.protocol == "ollama" && !["summary", "embed"].contains(&p.kind.as_str()))
         || (p.protocol == "whisper_cpp" && p.kind != "stt")
     {
@@ -383,20 +382,27 @@ async fn infer(
             }
             let mut transcript = vec![];
             for asset in sources {
-                let file = tokio::fs::File::open(app.media.join(&asset.id))
+                let prepared =
+                    crate::audio::prepare(&app.media.join(&asset.id), &app.media).await?;
+                let size = tokio::fs::metadata(&prepared.path)
+                    .await
+                    .map_err(|_| "normalized_audio_unavailable")?
+                    .len();
+                let file = tokio::fs::File::open(&prepared.path)
                     .await
                     .map_err(|_| "source_audio_unavailable")?;
                 let part = reqwest::multipart::Part::stream_with_length(
                     reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(file)),
-                    asset.size,
+                    size,
                 )
-                .file_name(asset.name.clone());
-                let form = reqwest::multipart::Form::new()
-                    .part("file", part)
-                    .text("model", p.model.clone())
-                    .text("response_format", "verbose_json");
+                .file_name("recording.wav")
+                .mime_str("audio/wav")
+                .map_err(|_| "invalid_audio_mime")?;
+                let form = stt_form(p, part, true);
                 let path = if p.protocol == "whisper_cpp" {
                     "inference"
+                } else if p.protocol == "audio_cpp" {
+                    "audio/transcriptions/details"
                 } else {
                     "audio/transcriptions"
                 };
@@ -408,7 +414,7 @@ async fn infer(
                         .map_err(|_| "selected_stt_provider_unreachable")?,
                 )
                 .await?;
-                let segments = result["segments"].as_array().cloned().unwrap_or_default();
+                let segments = stt_segments(&result)?;
                 if segments.is_empty() {
                     let text = result["text"].as_str().ok_or("stt_response_missing_text")?;
                     transcript.push(json!({"id":Uuid::new_v4().to_string(),"text":text,"speaker":if asset.kind=="microphone"{"You"}else{"Guest"},"source":asset.kind,"timing":"unavailable"}));
@@ -425,7 +431,7 @@ async fn infer(
                         return Err("stt_invalid_timestamps".into());
                     }
                     let offset = asset.audio_time.unwrap_or(0.0);
-                    transcript.push(json!({"id":Uuid::new_v4().to_string(),"text":text,"speaker":if asset.kind=="microphone"{"You"}else{"Guest"},"source":asset.kind,"audio_start_time":start+offset,"audio_end_time":end+offset,"provider_segment":segment}));
+                    transcript.push(json!({"id":Uuid::new_v4().to_string(),"text":text,"speaker":if asset.kind=="microphone"{"You"}else{"Guest"},"source":asset.kind,"audio_start_time":start+offset,"audio_end_time":end+offset,"provider_segment":segment,"words":stt_words(&result,start,end,offset)?}));
                 }
             }
             transcript.sort_by(|a, b| {
@@ -684,4 +690,121 @@ async fn runtime_unload(
         .unload()
         .map_err(|_| ApiError(StatusCode::CONFLICT, "runtime_is_in_use"))?;
     Ok(Json(json!({"unload_requested":true})))
+}
+
+fn stt_form(
+    p: &Provider,
+    part: reqwest::multipart::Part,
+    details: bool,
+) -> reqwest::multipart::Form {
+    let form = reqwest::multipart::Form::new()
+        .part("file", part)
+        .text("model", p.model.clone());
+    if p.protocol == "audio_cpp" {
+        form.text(
+            "options",
+            if details {
+                r#"{"return_timestamps":true}"#
+            } else {
+                "{}"
+            },
+        )
+    } else {
+        form.text(
+            "response_format",
+            if details { "verbose_json" } else { "json" },
+        )
+    }
+}
+fn stt_segments(value: &Value) -> Result<Vec<Value>, String> {
+    let mut segments = value["segments"].as_array().cloned().unwrap_or_default();
+    if segments.is_empty() && value["words"].as_array().is_some_and(|v| !v.is_empty()) {
+        let words = value["words"].as_array().unwrap();
+        let first = words.first().unwrap();
+        let last = words.last().unwrap();
+        segments.push(if first.get("start_sample").is_some(){json!({"text":value["text"],"start_sample":first["start_sample"],"end_sample":last["end_sample"],"words":words})}else{json!({"text":value["text"],"start":first["start"],"end":last["end"],"words":words})});
+    }
+    for segment in &mut segments {
+        if segment.get("start_sample").is_some() {
+            let rate = value["sample_rate"]
+                .as_f64()
+                .filter(|r| r.is_finite() && *r > 0.0)
+                .ok_or("stt_missing_sample_rate")?;
+            for (sample, seconds) in [("start_sample", "start"), ("end_sample", "end")] {
+                let offset = segment[sample]
+                    .as_f64()
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .ok_or("stt_invalid_sample_timestamp")?;
+                segment[seconds] = json!(offset / rate);
+            }
+        }
+    }
+    Ok(segments)
+}
+
+fn stt_words(result: &Value, start: f64, end: f64, offset: f64) -> Result<Vec<Value>, String> {
+    let mut words = vec![];
+    for (index, word) in result["words"].as_array().into_iter().flatten().enumerate() {
+        let (begin, finish) = if word.get("start_sample").is_some() {
+            let rate = result["sample_rate"]
+                .as_f64()
+                .filter(|r| r.is_finite() && *r > 0.0)
+                .ok_or("stt_missing_sample_rate")?;
+            (
+                word["start_sample"]
+                    .as_f64()
+                    .ok_or("stt_invalid_word_timing")?
+                    / rate,
+                word["end_sample"]
+                    .as_f64()
+                    .ok_or("stt_invalid_word_timing")?
+                    / rate,
+            )
+        } else {
+            (
+                word["start"].as_f64().ok_or("stt_invalid_word_timing")?,
+                word["end"].as_f64().ok_or("stt_invalid_word_timing")?,
+            )
+        };
+        if !begin.is_finite() || !finish.is_finite() || begin < 0.0 || finish < begin {
+            return Err("stt_invalid_word_timing".into());
+        }
+        if begin >= start && begin <= end {
+            words.push(json!({"wordID":format!("provider-word-{index}"),"text":word["word"].as_str().or_else(||word["text"].as_str()).unwrap_or(""),"startTime":(begin+offset)*1000.0,"endTime":(finish+offset)*1000.0}));
+        }
+    }
+    Ok(words)
+}
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+    #[test]
+    fn sample_offsets_become_seconds_and_milliseconds_without_changing_text() {
+        let original = json!({"text":"A synthetic sentence.","sample_rate":32000,"words":[{"word":"A synthetic sentence.","start_sample":8000,"end_sample":32000}]});
+        let segments = stt_segments(&original).unwrap();
+        assert_eq!(segments[0]["text"], original["text"]);
+        assert_eq!(segments[0]["start"], 0.25);
+        assert_eq!(segments[0]["end"], 1.0);
+        let words = stt_words(&original, 0.25, 1.0, 2.0).unwrap();
+        assert_eq!(words[0]["startTime"], 2250.0);
+        assert_eq!(words[0]["endTime"], 3000.0);
+    }
+    #[test]
+    fn sample_offsets_without_rate_are_not_guessed() {
+        assert!(stt_segments(
+            &json!({"text":"x","segments":[{"text":"x","start_sample":0,"end_sample":16000}]})
+        )
+        .is_err());
+    }
+    #[test]
+    fn openai_second_offsets_remain_seconds() {
+        let result =
+            json!({"text":"Same text","words":[{"word":"Same text","start":0.5,"end":2.0}]});
+        let segments = stt_segments(&result).unwrap();
+        assert_eq!(segments[0]["start"], 0.5);
+        assert_eq!(
+            stt_words(&result, 0.5, 2.0, 0.0).unwrap()[0]["endTime"],
+            2000.0
+        );
+    }
 }

@@ -4,7 +4,7 @@
  * under the meeting's title. Uses the same save dialog and formats as a
  * single meeting's export.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { exportSummaryAs, type ExportFormat } from '@/lib/exportSummary';
 import { completeSummaryMarkdown, parseSummaryData } from '@/lib/summary-markdown';
 import { getMeetingNotes, listActionItems } from '@/lib/workspace-api';

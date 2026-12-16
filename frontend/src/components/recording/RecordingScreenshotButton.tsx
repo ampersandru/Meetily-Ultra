@@ -1,6 +1,6 @@
 'use client';
 import { useRef, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { Camera } from 'lucide-react';
 import { toast } from 'sonner';
 import { Hint } from '@/components/ui/tooltip';

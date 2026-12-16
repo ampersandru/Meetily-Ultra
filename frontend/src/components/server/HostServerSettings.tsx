@@ -1,6 +1,6 @@
 'use client';
 import {useEffect,useState,type FormEvent} from 'react';
-import {invoke} from '@tauri-apps/api/core';
+import {invoke} from '@/lib/desktop-api';
 interface Status{running:boolean;address:string|null}
 export function HostServerSettings(){const [status,setStatus]=useState<Status>({running:false,address:null});const [username,setUsername]=useState('admin');const [password,setPassword]=useState('');const [port,setPort]=useState(8179);const [error,setError]=useState('');const [busy,setBusy]=useState(false);
  useEffect(()=>{void invoke<Status>('get_meetily_host_status').then(setStatus).catch(e=>setError(String(e)));},[]);

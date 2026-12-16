@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { useEffect, useState } from 'react';
 export interface CohereLabs {
   wordSpeakerTurns:boolean; shortContext:boolean; postWordTimings:boolean;

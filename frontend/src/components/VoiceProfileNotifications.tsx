@@ -1,6 +1,6 @@
 'use client';
 import { useEffect } from 'react';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '@/lib/desktop-events';
 import { toast } from 'sonner';
 import { VOICE_PROFILES_CHANGED_EVENT } from '@/lib/voice-profiles';
 export function VoiceProfileNotifications() {

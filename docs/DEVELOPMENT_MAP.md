@@ -26,7 +26,8 @@ release availability and qualification are separate facts documented below.
 Headless Docker hosting, private multi-user libraries, connected desktop clients,
 browser capture, upload ownership and remote processing are owned by
 [SERVER_CLIENT_IMPLEMENTATION.md](SERVER_CLIENT_IMPLEMENTATION.md). Read it before
-changing server/client behavior. [SERVER_CLIENT_PLAN.md](SERVER_CLIENT_PLAN.md)
+changing server/client behavior. The shared desktop/server transport and audio.cpp
+compatibility paths are owned by [SERVER_SHARED_UI.md](SERVER_SHARED_UI.md). [SERVER_CLIENT_PLAN.md](SERVER_CLIENT_PLAN.md)
 records the larger product scope; [SERVER_AUTH_FOUNDATION.md](SERVER_AUTH_FOUNDATION.md)
 records the original authentication slice and bootstrap procedure.
 

@@ -4,10 +4,11 @@ import React, { createContext, useContext, useState, useEffect, useRef, useCallb
 import { usePathname, useRouter } from 'next/navigation';
 import Analytics from '@/lib/analytics';
 import { AUTO_START_KEY } from '@/lib/recording-launch';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import { displayedSidebarWidth, previewSidebarWidth, SIDEBAR_DEFAULT, SIDEBAR_MIN, snapSidebarWidth, windowWidthForRail } from '@/hooks/useCompactChrome';
 import { onWorkspaceChange } from '@/lib/workspace-api';
+import {isRemoteLibrary} from '@/lib/library-session';
 
 
 interface SidebarItem {
@@ -146,6 +147,8 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     fetchMeetings();
   }, [serverAddress, fetchMeetings]);
+
+  useEffect(()=>{if(!isRemoteLibrary())return;const timer=setInterval(()=>void fetchMeetings(),15000);return()=>clearInterval(timer);},[fetchMeetings]);
 
   // Renames, group moves and deletes made anywhere refresh the list.
   useEffect(() => onWorkspaceChange(['meetings'], () => void fetchMeetings()), [fetchMeetings]);

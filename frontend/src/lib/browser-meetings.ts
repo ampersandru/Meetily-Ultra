@@ -52,22 +52,38 @@ export async function deleteBrowserTake(take:BrowserTake){
   const all=await chunks(take.id);for(const chunk of all)await transaction('chunks','readwrite',s=>s.delete([chunk.take,chunk.key,chunk.index]));await transaction('takes','readwrite',s=>s.delete(take.id));
 }
 export interface BrowserCapture {stop:()=>Promise<BrowserTake>;pause:()=>void;resume:()=>void}
-export async function startBrowserCapture(session:ServerConnection,title:string,shared:boolean,onWarning:(message:string)=>void,transcribe=true):Promise<BrowserCapture>{
+export async function startBrowserCapture(session:ServerConnection,title:string,shared:boolean,onWarning:(message:string)=>void,transcribe=true,onLive?:(text:string)=>void):Promise<BrowserCapture>{
   if(!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder==='undefined')throw new Error('Browser recording requires HTTPS, media permission, and MediaRecorder support.');
   const streams:MediaStream[]=[];const recorders:MediaRecorder[]=[];
   const take:BrowserTake={id:crypto.randomUUID(),scope:connectionScope(session),title,created_at:new Date().toISOString(),state:'recording',duration:0,remote_post:transcribe};
   let writes=Promise.resolve();let pending=0;let total=0;let failure:unknown;let stopped:Promise<BrowserTake>|null=null;let started=0;let context:AudioContext|null=null;let pausedAt=0;let pausedMs=0;
+  const publish=()=>window.dispatchEvent(new CustomEvent('meetily-browser-recording-state',{detail:{isRecording:!stopped,isPaused:!!pausedAt,isActive:!stopped&&!pausedAt,recordingDuration:started?(performance.now()-started)/1000:0,activeDuration:started?(performance.now()-started-pausedMs-(pausedAt?performance.now()-pausedAt:0))/1000:0}}));
+  let liveNode:AudioWorkletNode|null=null;
+  let stateTimer:ReturnType<typeof setInterval>|undefined;
   try{
     const mic=await navigator.mediaDevices.getUserMedia({audio:true});streams.push(mic);
     if(shared){const display=await navigator.mediaDevices.getDisplayMedia({video:true,audio:true});streams.push(display);if(!display.getAudioTracks().length)throw new Error('The selected shared source supplied no audio. Select a supported tab with audio sharing enabled, or use the desktop client.');}
-    if(shared){
+    if(shared||onLive){
       context=new AudioContext({sampleRate:48000});
       const output=context.createMediaStreamDestination();
-      for(const input of streams.slice(0,2)){const source=context.createMediaStreamSource(new MediaStream(input.getAudioTracks()));const gain=context.createGain();gain.gain.value=0.5;source.connect(gain).connect(output);}
-      await context.resume();streams.push(output.stream);
+      for(const input of streams.slice(0,shared?2:1)){const source=context.createMediaStreamSource(new MediaStream(input.getAudioTracks()));const gain=context.createGain();gain.gain.value=shared?0.5:1;source.connect(gain).connect(output);}
+      if(onLive){
+        try{
+          await context.audioWorklet.addModule('/meetily-live-audio.js');
+          const node=new AudioWorkletNode(context,'meetily-live-audio');liveNode=node;
+          context.createMediaStreamSource(output.stream).connect(node);const mute=context.createGain();mute.gain.value=0;node.connect(mute).connect(context.destination);
+          let inFlight=false;let warned=false;
+          node.port.onmessage=event=>{
+            if(inFlight||pausedAt||stopped)return;inFlight=true;
+            const samples=event.data as Float32Array;
+            void browserRequest<{text:string}>('api/v1/live/transcribe','POST',pcmWav(samples),session.user.id).then(result=>{if(!stopped&&!pausedAt&&result.text.trim())onLive(result.text);}).catch(error=>{if(!warned){warned=true;onWarning(`Live transcription unavailable: ${String(error)}. Recording continues; post-call transcription uses the complete saved audio.`);}}).finally(()=>{inFlight=false;});
+          };
+        }catch(error){onWarning(`Live preview unavailable: ${String(error)}. Post-call transcription is still enabled.`);}
+      }
+      await context.resume();if(shared)streams.push(output.stream);
     }
     started=performance.now();take.created_at=new Date().toISOString();
-    await save(take);
+    await save(take);publish();stateTimer=setInterval(publish,1000);
     for(let i=0;i<streams.length;i++){
       const stream=new MediaStream(streams[i].getAudioTracks());
       const type=['audio/webm;codecs=opus','audio/mp4','audio/ogg;codecs=opus'].find(t=>MediaRecorder.isTypeSupported(t));
@@ -82,15 +98,24 @@ export async function startBrowserCapture(session:ServerConnection,title:string,
       recorder.start(5000);
       for(const track of streams[i].getTracks())track.addEventListener('ended',()=>{onWarning('A capture source ended. Stopping and keeping the saved recording.');void stop();},{once:true});
     }
-  }catch(error){streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));void context?.close();throw error;}
+  }catch(error){clearInterval(stateTimer);window.dispatchEvent(new CustomEvent('meetily-browser-recording-state',{detail:{isRecording:false,isPaused:false,isActive:false}}));streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));void context?.close();throw error;}
   async function stop():Promise<BrowserTake>{
     if(stopped)return stopped;
+    clearInterval(stateTimer);
     stopped=(async()=>{
       const stoppedRecorders=Promise.all(recorders.map(r=>r.state==='inactive'?Promise.resolve():new Promise<void>(resolve=>{r.addEventListener('stop',()=>resolve(),{once:true});r.stop();})));
       streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));
       let timeout:ReturnType<typeof setTimeout>|undefined;await Promise.race([stoppedRecorders,new Promise<void>(resolve=>{timeout=setTimeout(()=>{failure??=new Error('Browser recorder finalization timed out; saved chunks are retained.');resolve();},5000);})]);clearTimeout(timeout);await context?.close();await writes;
-      take.duration=Math.max(0,(performance.now()-started-pausedMs-(pausedAt?performance.now()-pausedAt:0))/1000);take.state=failure?'interrupted':'captured';await save(take);return take;
+      take.duration=Math.max(0,(performance.now()-started-pausedMs-(pausedAt?performance.now()-pausedAt:0))/1000);take.state=failure?'interrupted':'captured';await save(take);publish();return take;
     })();return stopped;
   }
-  return {stop,pause:()=>{if(!pausedAt){pausedAt=performance.now();recorders.forEach(r=>r.state==='recording'&&r.pause());}},resume:()=>{if(pausedAt){pausedMs+=performance.now()-pausedAt;pausedAt=0;recorders.forEach(r=>r.state==='paused'&&r.resume());}}};
+  return {stop,pause:()=>{if(!pausedAt){pausedAt=performance.now();liveNode?.port.postMessage({paused:true});publish();recorders.forEach(r=>r.state==='recording'&&r.pause());}},resume:()=>{if(pausedAt){pausedMs+=performance.now()-pausedAt;pausedAt=0;liveNode?.port.postMessage({paused:false});publish();recorders.forEach(r=>r.state==='paused'&&r.resume());}}};
+}
+
+function pcmWav(samples:Float32Array):Blob{
+ const bytes=new ArrayBuffer(44+samples.length*2);const view=new DataView(bytes);
+ const text=(offset:number,value:string)=>{for(let i=0;i<value.length;i++)view.setUint8(offset+i,value.charCodeAt(i));};
+ text(0,'RIFF');view.setUint32(4,36+samples.length*2,true);text(8,'WAVE');text(12,'fmt ');view.setUint32(16,16,true);view.setUint16(20,1,true);view.setUint16(22,1,true);view.setUint32(24,16000,true);view.setUint32(28,32000,true);view.setUint16(32,2,true);view.setUint16(34,16,true);text(36,'data');view.setUint32(40,samples.length*2,true);
+ for(let i=0;i<samples.length;i++)view.setInt16(44+i*2,Math.round(Math.max(-1,Math.min(1,samples[i]))*32767),true);
+ return new Blob([bytes],{type:'audio/wav'});
 }

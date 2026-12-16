@@ -11,12 +11,12 @@ import AnalyticsProvider from '@/components/AnalyticsProvider'
 import { Toaster, toast } from 'sonner'
 import { X } from 'lucide-react'
 import "sonner/dist/styles.css"
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { Suspense, useState, useEffect, useCallback, useRef } from 'react'
 import { attachmentDropHref, attachmentDropTarget, routeFileDrop } from '@/lib/attachment-drop';
 import { usePathname, useRouter } from 'next/navigation'
 import { launchRecording, requestRecordingStop } from '@/lib/recording-launch'
-import { listen, UnlistenFn } from '@tauri-apps/api/event'
-import { invoke } from '@tauri-apps/api/core'
+import { listen, UnlistenFn } from '@/lib/desktop-events'
+import { invoke } from '@/lib/desktop-api'
 import { applyAppTheme, getSavedAppTheme, themeInfo, THEME_BOOT_SCRIPT, useAppTheme } from '@/lib/app-theme'
 import { COMPACT_MIN_WIDTH } from '@/hooks/useCompactChrome'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -43,6 +43,9 @@ import { VoiceProfileNotifications } from '@/components/VoiceProfileNotification
 import { GroupEditorHost } from '@/components/groups/GroupEditor'
 import { RecordingNotice } from '@/components/RecordingNotice'
 import {isNative} from '@/lib/server-api'
+import {SharedServerLayout} from '@/components/server/SharedServerLayout'
+import {ServerMeetingStatus} from '@/components/server/ServerMeetingStatus'
+import {LIBRARY_CHANGED,librarySession,restoreLibrary} from '@/lib/library-session'
 
 // Development only: in a plain browser (no Tauri bridge) serve sample data so
 // screens can be reviewed at http://localhost:3118. Stripped from production.
@@ -147,16 +150,15 @@ function ConditionalImportDialog({
 // export { metadata } from './metadata'
 
 export default function RootLayout({children}:{children:React.ReactNode}){
-  const pathname=usePathname();const router=useRouter();
-  const [ready,setReady]=useState(false);
-  useEffect(()=>{
-    const capture=typeof location!=='undefined'&&new URLSearchParams(location.search).get('capture')==='server';
-    if(isNative()&&pathname==='/'&&!capture&&localStorage.getItem('meetily-active-library')==='server'){router.replace('/server');}
-    else setReady(true);
-  },[pathname,router]);
-  if((pathname??'').startsWith('/server'))return <html lang="en" suppressHydrationWarning><head><script dangerouslySetInnerHTML={{__html:THEME_BOOT_SCRIPT}}/></head><body className="font-sans antialiased">{children}<WindowControls/></body></html>;
-  if(!ready)return <html lang="en"><body><p>Opening Meetily…</p></body></html>;
-  return <DesktopRootLayout>{children}</DesktopRootLayout>;
+  const [remote,setRemote]=useState<boolean|null>(null);
+  const [connected,setConnected]=useState(false);
+  useEffect(()=>{let active=true;const load=async()=>{const enabled=!isNative()||localStorage.getItem('meetily-active-library')==='server';let session=librarySession();if(enabled&&!session){try{session=await restoreLibrary();}catch{session=null;}}if(active){setConnected(!!session);setRemote(enabled);}};void load();window.addEventListener(LIBRARY_CHANGED,load);return()=>{active=false;window.removeEventListener(LIBRARY_CHANGED,load);};},[]);
+  const pathname=usePathname();
+  if(remote===null)return <html lang="en"><body/></html>;
+  if(!isNative()||pathname==='/server'||(remote&&!connected))return <SharedServerLayout>{children}</SharedServerLayout>;
+  // Connected native clients keep the complete desktop lifecycle (tray, capture,
+  // meeting detection and post-call ownership). Only data commands use the API.
+  return <DesktopRootLayout key={remote?'server':'local'}>{children}</DesktopRootLayout>;
 }
 
 function DesktopRootLayout({
@@ -573,7 +575,7 @@ function DesktopRootLayout({
                                 ) : (
                                   <div className="flex min-h-0 min-w-0 h-screen overflow-hidden">
                                     <Sidebar />
-                                    <MainContent>{children}</MainContent>
+                                    <MainContent>{children}{librarySession()&&<Suspense fallback={null}><ServerMeetingStatus/></Suspense>}</MainContent>
                                     <VoiceProfileNotifications />
 
 

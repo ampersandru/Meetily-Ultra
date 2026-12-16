@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { useLabs } from '@/hooks/useLabs';
 import { Button } from '@/components/ui/button';
 interface Suggestion { person_id: string; name: string; score: number }

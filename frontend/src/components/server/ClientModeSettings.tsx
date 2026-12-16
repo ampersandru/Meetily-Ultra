@@ -1,6 +1,6 @@
 'use client';
 import {useEffect,useState} from 'react';
-import {invoke} from '@tauri-apps/api/core';
+import {invoke} from '@/lib/desktop-api';
 export interface ClientOptions{enabled:boolean;auto_upload:boolean;live:'local'|'server'|'off';post:'local'|'server'}
 export function ClientModeSettings(){
  const [options,setOptions]=useState<ClientOptions|null>(null);const [error,setError]=useState('');const [busy,setBusy]=useState(false);

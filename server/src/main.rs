@@ -50,16 +50,31 @@ async fn main() -> Result<(), String> {
     let mut routes = router(app.clone());
     if let Ok(web) = env::var("MEETILY_WEB_DIR") {
         let directory = PathBuf::from(web);
-        routes = routes
-            .route(
-                "/",
-                axum::routing::get(|| async { axum::response::Redirect::temporary("/server") }),
-            )
-            .route_service(
-                "/server",
-                tower_http::services::ServeFile::new(directory.join("server.html")),
-            )
-            .fallback_service(tower_http::services::ServeDir::new(directory));
+        // Next's static export emits route.html files. Direct navigation and
+        // browser refresh must resolve the same pages as client-side routing.
+        routes = routes.route_service(
+            "/",
+            tower_http::services::ServeFile::new(directory.join("index.html")),
+        );
+        for page in [
+            "server",
+            "server/transfers",
+            "server/trash",
+            "meetings",
+            "meeting-details",
+            "groups",
+            "settings",
+            "attachments",
+            "contacts",
+            "actions",
+            "person",
+        ] {
+            routes = routes.route_service(
+                &format!("/{page}"),
+                tower_http::services::ServeFile::new(directory.join(format!("{page}.html"))),
+            );
+        }
+        routes = routes.fallback_service(tower_http::services::ServeDir::new(directory));
     }
     let shutdown = app.shutdown.clone();
     axum::serve(listener, routes)

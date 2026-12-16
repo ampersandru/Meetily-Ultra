@@ -1,13 +1,13 @@
-import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+import * as nativeCore from '@tauri-apps/api/core';
 import { serverConnection, type ServerConnection } from './server-connection';
 import {sha256} from '@noble/hashes/sha2.js';
 
 export interface ServerAsset {id:string;key:string;name:string;kind:string;size:number;sha256:string;offset:number;complete:boolean;audio_time:number|null}
 export interface ServerContent {transcripts:Array<Record<string,unknown>>;notes:unknown;summary:unknown;metadata:unknown}
 export interface ServerMeeting {id:string;title:string;created_at:string;duration_seconds:number;revision:number;group_id:string|null;status:string;content:ServerContent;assets:ServerAsset[]}
-export interface ServerGroup {id:string;name:string}
+export interface ServerGroup {id:string;name:string;metadata?:Record<string,unknown>}
 export interface MeetingPage {meetings:ServerMeeting[];next:string|null}
-export interface Transfer {id:string;destination:string;title:string;state:string;error:string|null;sent:number;total:number;meeting_id:string|null}
+export interface Transfer {id:string;recording_id?:string;destination:string;title:string;state:string;error:string|null;sent:number;total:number;meeting_id:string|null}
 export const isNative = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 export const connectionScope = (session:ServerConnection) => `${session.address}|${session.user.id}`;
 
@@ -41,18 +41,18 @@ export const serverApi={
   },
   async logout(){if(isNative())return serverConnection.disconnect();await browserRequest('api/v1/session','DELETE');},
   request<T>(session:ServerConnection,path:string,method='GET',body?:unknown):Promise<T>{
-    return isNative()?invoke<T>('meetily_server_request',{scope:connectionScope(session),path,method,body:body??null}):browserRequest<T>(path,method,body,session.user.id);
+    return isNative()?nativeCore.invoke<T>('meetily_server_request',{scope:connectionScope(session),path,method,body:body??null}):browserRequest<T>(path,method,body,session.user.id);
   },
   async chunk(session:ServerConnection,id:string,offset:number,blob:Blob):Promise<ServerAsset>{
-    if(isNative())return invoke('upload_meetily_asset_chunk',{scope:connectionScope(session),id,offset,bytes:Array.from(new Uint8Array(await blob.arrayBuffer()))});
+    if(isNative())return nativeCore.invoke('upload_meetily_asset_chunk',{scope:connectionScope(session),id,offset,bytes:Array.from(new Uint8Array(await blob.arrayBuffer()))});
     return browserRequest(`api/v1/assets/${id}/chunks?offset=${offset}`,'PUT',blob,session.user.id);
   },
   async asset(session:ServerConnection,asset:ServerAsset):Promise<string>{
     if(!isNative())return `/api/v1/assets/${encodeURIComponent(asset.id)}/content`;
-    const path=await invoke<string>('cache_meetily_server_asset',{scope:connectionScope(session),asset});return convertFileSrc(path);
+    const path=await nativeCore.invoke<string>('cache_meetily_server_asset',{scope:connectionScope(session),asset});return nativeCore.convertFileSrc(path);
   },
-  transfers:()=>invoke<Transfer[]>('list_meetily_transfers'),
-  queue:(session:ServerConnection,meetingId:string)=>invoke<Transfer>('queue_meetily_meeting',{destination:connectionScope(session),meetingId}),
+  transfers:()=>nativeCore.invoke<Transfer[]>('list_meetily_transfers'),
+  queue:(session:ServerConnection,meetingId:string)=>nativeCore.invoke<Transfer>('queue_meetily_meeting',{destination:connectionScope(session),meetingId}),
 };
 
 export function transcriptText(row:Record<string,unknown>):string{return String(row.transcript??row.text??'');}

@@ -4,7 +4,7 @@
  * names; the summary is read from whatever format it is stored in.
  */
 import { useCallback } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { toast } from 'sonner';
 import Analytics from '@/lib/analytics';
 import { exportSummaryAs, type ExportFormat } from '@/lib/exportSummary';

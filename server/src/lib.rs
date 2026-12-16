@@ -1,3 +1,4 @@
+mod audio;
 use argon2::{password_hash::SaltString, Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use axum::{
     extract::{DefaultBodyLimit, Path, State},

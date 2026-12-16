@@ -5,7 +5,7 @@ import { Transcript, Summary } from "@/types";
 import PageContent from "./page-content";
 import { useRouter, useSearchParams } from "next/navigation";
 import Analytics from "@/lib/analytics";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/lib/desktop-api";
 import { PostCallHandoffCard } from "@/components/PostCallHandoffCard";
 import { Spinner } from "@/components/ui/spinner";
 import { useConfig } from "@/contexts/ConfigContext";
@@ -122,7 +122,7 @@ function MeetingDetailsContent() {
         await invoke('api_save_model_config', fallbackConfig);
         if (!isCurrentSetup()) return;
         setModelConfig(fallbackConfig);
-        const { emit } = await import('@tauri-apps/api/event');
+        const { emit } = await import('@/lib/desktop-events');
         if (!isCurrentSetup()) return;
         await emit('model-config-updated', fallbackConfig);
         if (!isCurrentSetup()) return;
@@ -346,8 +346,11 @@ function MeetingDetailsContent() {
     };
 
     loadData();
+    const updated=(event:Event)=>{if((event as CustomEvent).detail?.meetingId===meetingId)void fetchMeetingSummary();};
+    window.addEventListener('meetily-server-content-updated',updated);
     return () => {
       active = false;
+      window.removeEventListener('meetily-server-content-updated',updated);
     };
   }, [meetingId]);
 

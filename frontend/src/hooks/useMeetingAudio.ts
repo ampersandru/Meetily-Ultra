@@ -7,7 +7,7 @@
  * and scrubber move smoothly.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { convertFileSrc } from '@tauri-apps/api/core';
+import { convertFileSrc } from '@/lib/desktop-api';
 import { getMeetingAudio } from '@/lib/workspace-api';
 
 export type AudioStatus = 'loading' | 'ready' | 'unavailable' | 'error';

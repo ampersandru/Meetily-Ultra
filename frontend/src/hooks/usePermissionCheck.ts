@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { usePlatform } from './usePlatform';
+import {isNative} from '@/lib/server-api';
 
 export interface PermissionStatus {
   hasMicrophone: boolean;
@@ -32,6 +33,10 @@ export function usePermissionCheck() {
     if (lastKnown === null) setStatus(prev => ({ ...prev, isChecking: true, error: null }));
 
     try {
+      if(!isNative()){
+        const result={hasMicrophone:!!navigator.mediaDevices?.getUserMedia,hasSystemAudio:!!navigator.mediaDevices?.getDisplayMedia};
+        setStatus({...result,isChecking:false,error:null});return result;
+      }
       // Get audio devices to check for microphone and system audio availability
       const devices = await invoke<Array<{ name: string; device_type: 'Input' | 'Output' }>>('get_audio_devices');
 

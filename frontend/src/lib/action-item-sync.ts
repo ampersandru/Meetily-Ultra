@@ -7,7 +7,7 @@
  * `original_markdown`. Summaries without a recognisable action section are
  * never modified.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { extractActionItems, fingerprint, locateInTranscript } from '@/lib/action-items';
 import { completeSummaryMarkdown, parseSummaryData } from '@/lib/summary-markdown';
 import { announceChange, listUnsyncedActionMeetings, syncAiActionItems, type ActionItem } from '@/lib/workspace-api';

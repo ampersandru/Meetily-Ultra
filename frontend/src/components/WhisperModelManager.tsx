@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { listen } from '@tauri-apps/api/event';
-import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@/lib/desktop-events';
+import { invoke } from '@/lib/desktop-api';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
 import { Check, HardDrive, Target, Zap } from 'lucide-react';

@@ -5,7 +5,7 @@ import { useUpdateCheck } from '@/hooks/useUpdateCheck';
 import { UpdateInfo } from '@/services/updateService';
 import { UpdateDialog } from './UpdateDialog';
 import { setUpdateDialogCallback, showUpdateNotification } from './UpdateNotification';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { AUTO_UPDATES_ENABLED } from '@/lib/branding';
 import { usePlatform } from '@/hooks/usePlatform';
 import { toast } from 'sonner';

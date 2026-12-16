@@ -1,7 +1,9 @@
 "use client";
 import { AttachmentPreview } from "./AttachmentPreview";
+import {librarySession} from "@/lib/library-session";
+import {serverApi} from "@/lib/server-api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+import { invoke, convertFileSrc } from "@/lib/desktop-api";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
@@ -56,6 +58,7 @@ export function AttachmentsPanel({
     [busy, setBusy] = useState(false),
     [details, setDetails] = useState<Details | null>(null),
     [error, setError] = useState("");
+  const fileInput = useRef<HTMLInputElement>(null);
   const active = useRef(true);
   const version = useRef(0);
   const video = useRef<HTMLVideoElement>(null);
@@ -155,6 +158,7 @@ export function AttachmentsPanel({
     <section className="min-w-0 space-y-3 p-4 text-sm">
       <ConfirmDialog open={deleteIds!==null} onOpenChange={open=>{if(!open)setDeleteIds(null);}} variant="danger" title={`Delete ${deleteIds?.length??0} attachments?`} description="This permanently removes the selected attachments, their saved files and indexed content. This cannot be undone." confirmLabel="Delete attachments" onConfirm={()=>action("delete",deleteIds??[])}/>
 
+      <input ref={fileInput} type="file" multiple className="hidden" aria-label="Upload server attachments" onChange={event=>{const files=Array.from(event.target.files??[]);const session=librarySession();if(!session)return;setBusy(true);void (async()=>{try{for(const file of files)await serverApi.attach(session,meetingId?'meetings':'groups',(meetingId??groupId)!,file,()=>{});await load();}catch(e){setError(String(e));}finally{setBusy(false);event.target.value='';}})();}}/>
       <header className="flex flex-wrap items-center gap-2">
         <h2 className="mr-auto flex items-center gap-2 font-medium">
           <Paperclip size={16} />
@@ -164,6 +168,7 @@ export function AttachmentsPanel({
           size="sm"
           disabled={busy}
           onClick={async () => {
+            if(librarySession()){fileInput.current?.click();return;}
             setBusy(true);
             try {
               await invoke("add_attachments", {

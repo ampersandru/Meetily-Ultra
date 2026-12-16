@@ -3,7 +3,7 @@ import { AttachmentPreview } from "@/components/AttachmentPreview";
 import { SearchImagePreview } from "@/components/SearchImagePreview";
 import { SearchVideoPreview } from "@/components/SearchVideoPreview";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/lib/desktop-api";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import {
