@@ -1243,3 +1243,95 @@ pub(crate) async fn embed_query(app: &App, text: &str) -> Result<(String, Vec<f6
         values,
     ))
 }
+
+/// Batch passage embeddings using the same selected endpoint identity and lease.
+pub(crate) async fn embed_batch(
+    app: &App,
+    texts: &[String],
+) -> Result<(String, Vec<Vec<f64>>), ApiError> {
+    if texts.is_empty() || texts.len() > 128 {
+        return Err(invalid());
+    }
+    let _permit = app
+        .inference
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| ApiError(StatusCode::TOO_MANY_REQUESTS, "inference_busy"))?;
+    let raw: String = sqlx::query_scalar("SELECT config FROM model_providers WHERE kind='embed' ORDER BY (id=(SELECT provider_id FROM model_defaults WHERE kind=model_providers.kind)) DESC,id LIMIT 1")
+        .fetch_optional(&app.db)
+        .await
+        .map_err(internal)?
+        .ok_or(ApiError(StatusCode::CONFLICT, "embedding_provider_not_configured"))?;
+    let p: Provider = serde_json::from_str(&raw).map_err(internal)?;
+    let _lease = app
+        .runtimes
+        .acquire(&p)
+        .await
+        .map_err(|_| ApiError(StatusCode::BAD_GATEWAY, "selected_runtime_unavailable"))?;
+    let (path, body) = if p.protocol == "ollama" {
+        (
+            "api/embed",
+            json!({"model":p.model,"input":texts,"keep_alive":p.idle_seconds}),
+        )
+    } else {
+        ("embeddings", json!({"model":p.model,"input":texts}))
+    };
+    let result = json_response(
+        request(&http().map_err(internal)?, &p, path)
+            .timeout(Duration::from_secs(120))
+            .json(&body)
+            .send()
+            .await
+            .map_err(internal)?,
+    )
+    .await
+    .map_err(|_| ApiError(StatusCode::BAD_GATEWAY, "embedding_provider_failed"))?;
+    let raw_vectors: Vec<&Value> = if p.protocol == "ollama" {
+        result["embeddings"]
+            .as_array()
+            .ok_or_else(invalid)?
+            .iter()
+            .collect()
+    } else {
+        let mut items = result["data"]
+            .as_array()
+            .ok_or_else(invalid)?
+            .iter()
+            .collect::<Vec<_>>();
+        if items.iter().any(|v|!v["index"].is_null()){
+            let mut indices=items.iter().filter_map(|v|v["index"].as_u64()).collect::<Vec<_>>();indices.sort_unstable();
+            if indices!=(0..texts.len() as u64).collect::<Vec<_>>(){return Err(ApiError(StatusCode::BAD_GATEWAY,"embedding_batch_invalid_indices"));}
+        }
+        items.sort_by_key(|v| v["index"].as_u64().unwrap_or(0));
+        items.into_iter().map(|v| &v["embedding"]).collect()
+    };
+    if raw_vectors.len() != texts.len() {
+        return Err(ApiError(
+            StatusCode::BAD_GATEWAY,
+            "embedding_batch_count_mismatch",
+        ));
+    }
+    let mut vectors = Vec::with_capacity(raw_vectors.len());
+    for vector in raw_vectors {
+        let values: Vec<f64> = vector
+            .as_array()
+            .ok_or_else(invalid)?
+            .iter()
+            .map(|v| v.as_f64().filter(|n| n.is_finite()).ok_or_else(invalid))
+            .collect::<Result<_, _>>()?;
+        if values.is_empty()
+            || values.len() > 16384
+            || !values.iter().map(|n| n * n).sum::<f64>().is_finite()
+            || values.iter().map(|n| n * n).sum::<f64>() <= 1e-12
+        {
+            return Err(invalid());
+        }
+        vectors.push(values);
+    }
+    Ok((
+        hex::encode(Sha256::digest(
+            format!("{}|{}|{}", p.protocol, p.base_url, p.model).as_bytes(),
+        )),
+        vectors,
+    ))
+}

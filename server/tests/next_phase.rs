@@ -1,3 +1,5 @@
+use sha2::Digest;
+static DOCUMENT_FIXTURE:tokio::sync::Mutex<()>=tokio::sync::Mutex::const_new(());
 use axum::{
     body::{to_bytes, Body},
     http::{Request, StatusCode},
@@ -199,6 +201,7 @@ async fn recording_pipeline_preserves_contacts_generates_previews_indexes_and_tr
 }
 #[tokio::test]
 async fn legacy_attachment_job_is_durable_deduplicated_and_preserves_previous_index_on_failure() {
+ let _fixture=DOCUMENT_FIXTURE.lock().await;
     use sha2::{Digest, Sha256};
     let temp = tempfile::tempdir().unwrap();
     let db = temp.path().join("documents.sqlite3");
@@ -510,4 +513,318 @@ async fn endpoint_model_discovery_is_bounded_admin_only_and_supports_manual_fall
  let result=req(&app,"POST","/api/v1/providers/test",&token,input).await;assert_eq!(result.0,StatusCode::OK);assert_eq!(result.1["models"],json!(["alpha","beta"]));assert_eq!(result.1["inferenceTested"],false);
  let runtime=req(&app,"GET","/api/v1/voice-runtime",&token,Value::Null).await;assert_eq!(runtime.0,StatusCode::OK);assert_eq!(runtime.1["gpu"],false);assert_eq!(runtime.1["status"]["state"],"not_prepared");
  worker.abort();
+}
+
+#[tokio::test]
+async fn legacy_schema_migration_enables_attachment_evidence_with_owner_isolation() {
+ let _fixture=DOCUMENT_FIXTURE.lock().await;
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+    let temp = tempfile::tempdir().unwrap();
+    let db_path = temp.path().join("legacy.sqlite3");
+    // Create a legacy database missing library_assets.group_id and attachment_passages.embedding.
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            SqliteConnectOptions::new()
+                .filename(&db_path)
+                .create_if_missing(true),
+        )
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "
+        CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, role TEXT NOT NULL, disabled INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
+        CREATE TABLE library_groups (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL);
+        CREATE TABLE library_meetings (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, recording_id TEXT NOT NULL, title TEXT NOT NULL, created_at TEXT NOT NULL, duration REAL NOT NULL, revision INTEGER NOT NULL DEFAULT 1, group_id TEXT, status TEXT NOT NULL DEFAULT 'ready', content TEXT NOT NULL, manifest_hash TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE library_assets (id TEXT PRIMARY KEY, meeting_id TEXT, asset_key TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL, offset INTEGER NOT NULL DEFAULT 0, complete INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE attachment_indexes (asset_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, text TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, indexed_at INTEGER NOT NULL);
+        CREATE TABLE attachment_passages (asset_id TEXT PRIMARY KEY, passages TEXT NOT NULL);
+        ",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+
+    let state = App::open(&db_path).await.unwrap();
+    state
+        .bootstrap("admin", "synthetic-password".into())
+        .await
+        .unwrap();
+    let app = router(state.clone());
+    let admin_token = req(
+        &app,
+        "POST",
+        "/api/v1/session",
+        "",
+        json!({"username":"admin","password":"synthetic-password"}),
+    )
+    .await
+    .1["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        req(
+            &app,
+            "POST",
+            "/api/v1/users",
+            &admin_token,
+            json!({"username":"member","password":"member-password","role":"member"}),
+        )
+        .await
+        .0,
+        StatusCode::CREATED
+    );
+    let member_token = req(
+        &app,
+        "POST",
+        "/api/v1/session",
+        "",
+        json!({"username":"member","password":"member-password"}),
+    )
+    .await
+    .1["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Search on an empty/missing meeting scope must not fail with attachment_evidence_query_failed.
+    let empty_search = req(
+        &app,
+        "POST",
+        "/api/v1/search",
+        &admin_token,
+        json!({"query":"quarterly","meetingId":"missing-id"}),
+    )
+    .await;
+    assert_eq!(empty_search.0, StatusCode::OK);
+
+    // Upload and index an attachment for admin, then verify admin sees it and member does not.
+    let data = b"Quarterly budget forecast marker";
+    let hash = hex::encode(sha2::Sha256::digest(data));
+    let meeting = req(
+        &app,
+        "POST",
+        "/api/v1/meetings",
+        &admin_token,
+        json!({"recording_id":"legacy-att","title":"Legacy","created_at":"2026-12-16","duration_seconds":0.,"content":{},"assets":[{"key":"att:txt","name":"notes.txt","kind":"attachment","size":data.len(),"sha256":hash}]}),
+    )
+    .await
+    .1;
+    let asset = meeting["assets"][0]["id"].as_str().unwrap();
+    let _ = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/api/v1/assets/{asset}/chunks?offset=0"))
+                .header("authorization", format!("Bearer {admin_token}"))
+                .body(Body::from(data.to_vec()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        req(
+            &app,
+            "POST",
+            &format!("/api/v1/assets/{asset}/finalize"),
+            &admin_token,
+            Value::Null,
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        req(
+            &app,
+            "POST",
+            &format!("/api/v1/assets/{asset}/index"),
+            &admin_token,
+            Value::Null,
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    std::env::set_var("MEETILY_DOCUMENT_BIN", env!("CARGO_BIN_EXE_meetily-server"));
+    assert!(meetily_server::documents::run_one(&state).await.unwrap());
+    std::env::remove_var("MEETILY_DOCUMENT_BIN");
+
+    let detail=req(&app,"GET",&format!("/api/v1/assets/{asset}/index"),&admin_token,Value::Null).await;
+    let jobs=req(&app,"GET","/api/v1/attachment-indexes",&admin_token,Value::Null).await;
+    assert_eq!(detail.1["status"],"indexed","{detail:?} {jobs:?}");
+    let admin_hits = req(
+        &app,
+        "POST",
+        "/api/v1/search",
+        &admin_token,
+        json!({"query":"forecast"}),
+    )
+    .await;
+    assert_eq!(admin_hits.0, StatusCode::OK);
+    assert_eq!(admin_hits.1.as_array().unwrap().len(), 1);
+
+    let member_hits = req(
+        &app,
+        "POST",
+        "/api/v1/search",
+        &member_token,
+        json!({"query":"forecast"}),
+    )
+    .await;
+    assert_eq!(member_hits.0, StatusCode::OK);
+    assert!(member_hits.1.as_array().unwrap().is_empty());
+    state.close().await;
+}
+
+#[tokio::test]
+async fn large_attachment_over_200kb_batches_embeddings_and_is_searchable() {
+ let _fixture=DOCUMENT_FIXTURE.lock().await;
+    use axum::routing::post;
+    use sha2::{Digest, Sha256};
+    use std::sync::{atomic::{AtomicUsize, Ordering}, Arc};
+
+    let batch_calls = Arc::new(AtomicUsize::new(0));
+    let batch_calls_clone = batch_calls.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/v1", listener.local_addr().unwrap());
+    let provider = Router::new().route(
+        "/v1/embeddings",
+        post(move |Json(body): Json<Value>| {
+            let counter = batch_calls_clone.clone();
+            async move {
+                let inputs = body["input"].as_array().cloned().unwrap_or_else(|| vec![body["input"].clone()]);
+                if inputs.len() > 1 {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                }
+                let data = inputs
+                    .iter()
+                    .enumerate()
+                    .map(|(i, _)| json!({"index": i, "embedding": [1.0, 0.0]}))
+                    .collect::<Vec<_>>();
+                Json(json!({"data": data}))
+            }
+        }),
+    );
+    let handle = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+
+    let temp = tempfile::tempdir().unwrap();
+    let state = App::open(&temp.path().join("large_doc.sqlite3")).await.unwrap();
+    state
+        .bootstrap("admin", "synthetic-password".into())
+        .await
+        .unwrap();
+    let app = router(state.clone());
+    let token = req(
+        &app,
+        "POST",
+        "/api/v1/session",
+        "",
+        json!({"username":"admin","password":"synthetic-password"}),
+    )
+    .await
+    .1["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        req(
+            &app,
+            "PUT",
+            "/api/v1/providers",
+            &token,
+            json!({"id":"embed","kind":"embed","protocol":"openai","base_url":address,"model":"fixture"}),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    // >250KB text document (>140 passages at 1800 chars each).
+    let mut text = "alpha beta gamma delta ".repeat(12_000);
+    text.push_str(" unique-tail-marker-2026");
+    let data = text.as_bytes();
+    assert!(data.len() > 250_000);
+    let hash = hex::encode(Sha256::digest(data));
+    let meeting = req(
+        &app,
+        "POST",
+        "/api/v1/meetings",
+        &token,
+        json!({"recording_id":"large-att","title":"Large Doc","created_at":"2026-12-16","duration_seconds":0.,"content":{},"assets":[{"key":"att:large","name":"large.txt","kind":"attachment","size":data.len(),"sha256":hash}]}),
+    )
+    .await
+    .1;
+    let asset = meeting["assets"][0]["id"].as_str().unwrap();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/api/v1/assets/{asset}/chunks?offset=0"))
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::from(data.to_vec()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        req(
+            &app,
+            "POST",
+            &format!("/api/v1/assets/{asset}/finalize"),
+            &token,
+            Value::Null,
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        req(
+            &app,
+            "POST",
+            &format!("/api/v1/assets/{asset}/index"),
+            &token,
+            Value::Null,
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    std::env::set_var("MEETILY_DOCUMENT_BIN", env!("CARGO_BIN_EXE_meetily-server"));
+    assert!(meetily_server::documents::run_one(&state).await.unwrap());
+    std::env::remove_var("MEETILY_DOCUMENT_BIN");
+
+    assert!(batch_calls.load(Ordering::SeqCst) >= 1, "expected batched embedding requests");
+    let detail = req(
+        &app,
+        "GET",
+        &format!("/api/v1/assets/{asset}/index"),
+        &token,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(detail.0, StatusCode::OK);
+    assert!(detail.1["chunks"].as_array().unwrap().len() > 128);
+    assert_eq!(detail.1["incompleteCoverage"], false);
+
+    let hits = req(
+        &app,
+        "POST",
+        "/api/v1/search",
+        &token,
+        json!({"query":"unique-tail-marker-2026"}),
+    )
+    .await;
+    assert_eq!(hits.0, StatusCode::OK);
+    assert!(!hits.1.as_array().unwrap().is_empty());
+
+    handle.abort();
+    state.close().await;
 }

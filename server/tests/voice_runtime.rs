@@ -9,26 +9,11 @@ fn generated_audio_runs_real_cpu_wespeaker_with_desktop_profile_dimensions() {
     };
     let executable = std::env::var("MEETILY_SERVER_BIN").expect("MEETILY_SERVER_BIN");
     let models = std::env::var("MEETILY_VOICE_MODELS").expect("MEETILY_VOICE_MODELS");
-    let samples = (0..48000)
-        .map(|i| ((i as f64 * 220. * std::f64::consts::TAU / 16000.).sin() * 8000.) as i16)
-        .collect::<Vec<_>>();
-    let size = (samples.len() * 2) as u32;
-    let mut wav = vec![];
-    wav.extend(b"RIFF");
-    wav.extend((size + 36).to_le_bytes());
-    wav.extend(b"WAVEfmt ");
-    wav.extend(16u32.to_le_bytes());
-    wav.extend(1u16.to_le_bytes());
-    wav.extend(1u16.to_le_bytes());
-    wav.extend(16000u32.to_le_bytes());
-    wav.extend(32000u32.to_le_bytes());
-    wav.extend(2u16.to_le_bytes());
-    wav.extend(16u16.to_le_bytes());
-    wav.extend(b"data");
-    wav.extend(size.to_le_bytes());
-    for s in samples {
-        wav.extend(s.to_le_bytes());
-    }
+    // Production uses FFmpeg stdout, whose RIFF/data lengths are 0xffffffff.
+    // A manually constructed seekable WAV would miss the reported failure.
+    let ffmpeg=std::env::var_os("MEETILY_FFMPEG_BIN").unwrap_or_else(||"ffmpeg".into());
+    let generated=Command::new(ffmpeg).args(["-nostdin","-v","error","-f","lavfi","-i","sine=frequency=220:duration=3","-ac","1","-ar","16000","-f","wav","pipe:1"]).output().unwrap();
+    assert!(generated.status.success());let wav=generated.stdout;
     let mut command = Command::new(executable);
     command
         .args(["--meetily-voice-embed", &models])

@@ -92,7 +92,7 @@ export async function serverCommand(command:string,args:Record<string,any>={}){
  case 'api_generate_summary':case 'api_process_summary':case 'api_process_transcript':{const job=await queue('summary');return {...job,process_id:job.id};}
  case 'api_cancel_summary':{const jobs=await request<any[]>('api/v1/jobs');for(const job of jobs.filter(j=>j.meeting_id===args.meetingId&&j.kind==='summary'&&['queued','running'].includes(j.state)))await request(`api/v1/jobs/${job.id}/cancel`,'POST');return;}
  case 'get_group_annotations':return [];
- case 'get_attachment_details':{const asset=await request<ServerAsset>(`api/v1/assets/${args.id}`);const index=await request<any>(`api/v1/assets/${args.id}/index`);return {attachment:{id:asset.id,filename:asset.name,kind:asset.name.split('.').pop(),sizeBytes:asset.size,aiEnabled:index.aiEnabled,status:index.status},path:await serverApi.asset(session,asset),chunks:index.chunks};}
+ case 'get_attachment_details':{const asset=await request<ServerAsset>(`api/v1/assets/${args.id}`);const index=await request<any>(`api/v1/assets/${args.id}/index`);return {attachment:{id:asset.id,filename:asset.name,kind:asset.name.split('.').pop(),sizeBytes:asset.size,aiEnabled:index.aiEnabled,status:index.status},path:await serverApi.asset(session,asset),chunks:index.chunks,incompleteCoverage:index.incompleteCoverage,embeddedPassages:index.embeddedPassages,totalPassages:index.totalPassages};}
 
  case 'get_transcript_document':return remoteDocument(await meeting());
  case 'edit_transcript':return remoteDocument(await edit(m=>mutateRemoteTranscript(m,args.revision,args.expected,args.edit)));

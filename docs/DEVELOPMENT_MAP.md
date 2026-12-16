@@ -666,3 +666,5 @@ Legacy text decoding and the non-destructive live Guest display toggle are owned
 Server contact/list projections, annotation recovery and native voice publication: see [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md), `server/src/meeting_repair.rs`, `server/src/summary_preview.rs`, `frontend/src-tauri/src/server_voice.rs` and `frontend/src-tauri/src/server_files.rs`. Browser recording workspace: `frontend/src/components/server/BrowserLiveWorkspace.tsx`.
 
 Built-in headless CPU voice preparation/extraction: `server/src/voice_runtime.rs` (shared desktop DSP, pinned assets, explicit CPU status); browser device lifecycle: `components/server/BrowserDevices.tsx` and `lib/browser-meetings.ts`. See the follow-up in [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md).
+
+Legacy server upgrades: `server/src/migrations.rs`; FFmpeg pipe WAV compatibility and bounded document embedding batches are covered in the Gemini reviewed repair slice of [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md). Contact meeting-count invalidation is owned by `contexts/WorkspaceContext.tsx`.

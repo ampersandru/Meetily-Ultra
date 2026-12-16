@@ -388,11 +388,13 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
         }
     }
     // Indexed attachments stay opt-in for AI and obey exactly the same owner/scope.
-    let rows=sqlx::query("SELECT i.asset_id,i.text,p.embedding,p.passages,a.name,a.meeting_id,a.group_id,m.title,m.group_id AS meeting_group FROM attachment_indexes i JOIN library_assets a ON a.id=i.asset_id LEFT JOIN attachment_passages p ON p.asset_id=i.asset_id LEFT JOIN library_meetings m ON m.id=a.meeting_id WHERE i.owner_id=? AND i.enabled=1 AND i.indexed_at>0 AND length(i.text)+COALESCE(length(p.passages),0)<=8388608 AND (a.meeting_id IS NULL OR m.deleted=0) ORDER BY i.indexed_at DESC,i.asset_id LIMIT 100").bind(owner).fetch_all(&app.db).await.map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"attachment_evidence_query_failed"))?;
+    // Passage JSON includes vectors; budget the complete candidate set in SQL
+    // before fetch_all allocates it, rather than reading 100 oversized indexes.
+    let rows=sqlx::query("SELECT * FROM (SELECT i.asset_id,i.text,p.embedding,p.passages,a.name,a.meeting_id,a.group_id,m.title,m.group_id AS meeting_group,i.indexed_at,SUM(length(CAST(i.text AS BLOB))+COALESCE(length(CAST(p.passages AS BLOB)),0)+COALESCE(length(CAST(p.embedding AS BLOB)),0)) OVER(ORDER BY i.indexed_at DESC,i.asset_id) AS candidate_bytes FROM attachment_indexes i JOIN library_assets a ON a.id=i.asset_id LEFT JOIN attachment_passages p ON p.asset_id=i.asset_id LEFT JOIN library_meetings m ON m.id=a.meeting_id WHERE i.owner_id=? AND i.enabled=1 AND i.indexed_at>0 AND (a.meeting_id IS NULL OR m.deleted=0)) WHERE candidate_bytes<=67108864 ORDER BY indexed_at DESC,asset_id LIMIT 100").bind(owner).fetch_all(&app.db).await.map_err(|e|{eprintln!("Attachment evidence database query failed: {e}");ApiError(StatusCode::INTERNAL_SERVER_ERROR,"attachment_evidence_query_failed")})?;
     if scope.person_id.is_none() {
         let mut attachment_bytes=0usize;
         for row in rows {
-            attachment_bytes+=row.get::<String,_>("text").len()+row.get::<Option<String>,_>("passages").map_or(0,|s|s.len());if attachment_bytes>8388608{break;}
+            attachment_bytes+=row.get::<String,_>("text").len()+row.get::<Option<String>,_>("passages").map_or(0,|s|s.len());if attachment_bytes>67108864{break;}
             let id: String = row.get("asset_id");
             if let Some((identity, query)) = &embedding {
                 if let Some(raw) = row.get::<Option<String>, _>("embedding") {
@@ -1045,19 +1047,37 @@ async fn index_detail(
     .fetch_optional(&app.db)
     .await
     .map_err(internal)?;
-    let saved: Option<String> =
-        sqlx::query_scalar("SELECT passages FROM attachment_passages WHERE asset_id=?")
-            .bind(&id)
-            .fetch_optional(&app.db)
-            .await
-            .map_err(internal)?;
-    let parts = saved.and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok());
+    let saved_row = sqlx::query(
+        "SELECT passages,embedding FROM attachment_passages WHERE asset_id=?",
+    )
+    .bind(&id)
+    .fetch_optional(&app.db)
+    .await
+    .map_err(internal)?;
+    let parts = saved_row
+        .as_ref()
+        .and_then(|r| serde_json::from_str::<Vec<Value>>(r.get("passages")).ok());
+    let embedding_meta = saved_row
+        .as_ref()
+        .and_then(|r| r.get::<Option<String>, _>("embedding"))
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok());
+    let embedded_passages = embedding_meta
+        .as_ref()
+        .and_then(|m| m["embedded_passages"].as_u64());
+    let total_passages = embedding_meta
+        .as_ref()
+        .and_then(|m| m["total_passages"].as_u64());
+    let incomplete_coverage = embedding_meta
+        .as_ref()
+        .and_then(|m| m["complete"].as_bool())
+        .map(|complete| !complete)
+        .unwrap_or(false);
     Ok(Json(match row {
         Some(row) => {
             let text: String = row.get("text");
             if let Some(parts) = parts {
                 return Ok(Json(
-                    json!({"aiEnabled":row.get::<i64,_>("enabled")!=0,"status":"indexed","chunks":parts.iter().enumerate().map(|(i,p)|json!({"id":format!("{id}:{i}"),"location":p["location"],"text":p["text"],"time":p["location"].as_str().and_then(|s|s.strip_prefix("Video ")).and_then(|s|s.strip_suffix('s')).and_then(|s|s.parse::<f64>().ok()),"preview":false})).collect::<Vec<_>>()}),
+                    json!({"aiEnabled":row.get::<i64,_>("enabled")!=0,"status":"indexed","incompleteCoverage":incomplete_coverage,"embeddedPassages":embedded_passages,"totalPassages":total_passages,"chunks":parts.iter().enumerate().map(|(i,p)|json!({"id":format!("{id}:{i}"),"location":p["location"],"text":p["text"],"time":p["location"].as_str().and_then(|s|s.strip_prefix("Video ")).and_then(|s|s.strip_suffix('s')).and_then(|s|s.parse::<f64>().ok()),"preview":false})).collect::<Vec<_>>()}),
                 ));
             }
             json!({"aiEnabled":row.get::<i64,_>("enabled")!=0,"status":if row.get::<i64,_>("indexed_at")>0{"indexed"}else{"stored"},"chunks":text.chars().collect::<Vec<_>>().chunks(1800).enumerate().map(|(index,part)|json!({"id":format!("{id}:{index}"),"location":format!("Text chunk {}",index+1),"text":part.iter().collect::<String>(),"time":null,"preview":false})).collect::<Vec<_>>()})

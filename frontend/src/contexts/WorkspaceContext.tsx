@@ -17,6 +17,7 @@ import {
   type GroupSummary,
 } from '@/lib/workspace-api';
 import { backfillActionItems } from '@/lib/action-item-sync';
+import {LIBRARY_CHANGED} from '@/lib/library-session';
 
 interface WorkspaceContextValue {
   groups: GroupSummary[];
@@ -37,35 +38,66 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [people, setPeople] = useState<ContactRow[]>([]);
   const [peopleLoaded, setPeopleLoaded] = useState(false);
   const backfillStarted = useRef(false);
+  const mounted = useRef(true);
+  const groupsRequestId = useRef(0);
+  const peopleRequestId = useRef(0);
 
   const refreshGroups = useCallback(async () => {
+    const requestId = ++groupsRequestId.current;
     try {
-      setGroups(await listGroups());
+      const next = await listGroups();
+      if (!mounted.current || requestId !== groupsRequestId.current) return;
+      setGroups(next);
     } catch (error) {
+      if (!mounted.current || requestId !== groupsRequestId.current) return;
       console.error('Failed to load groups', error);
     } finally {
-      setGroupsLoaded(true);
+      if (mounted.current && requestId === groupsRequestId.current) {
+        setGroupsLoaded(true);
+      }
     }
   }, []);
 
   const refreshPeople = useCallback(async () => {
+    const requestId = ++peopleRequestId.current;
     try {
-      setPeople(await listPeople());
+      const next = await listPeople();
+      if (!mounted.current || requestId !== peopleRequestId.current) return;
+      setPeople(next);
     } catch (error) {
+      if (!mounted.current || requestId !== peopleRequestId.current) return;
       console.error('Failed to load contacts', error);
     } finally {
-      setPeopleLoaded(true);
+      if (mounted.current && requestId === peopleRequestId.current) {
+        setPeopleLoaded(true);
+      }
     }
   }, []);
 
   useEffect(() => {
+    mounted.current = true;
     void refreshGroups();
     void refreshPeople();
     const offGroups = onWorkspaceChange(['groups', 'meetings'], () => void refreshGroups());
-    const offPeople = onWorkspaceChange(['people'], () => void refreshPeople());
+    const offPeople = onWorkspaceChange(['people', 'meetings'], () => void refreshPeople());
+    const resetForAccountSwitch = () => {
+      groupsRequestId.current += 1;
+      peopleRequestId.current += 1;
+      setGroups([]);
+      setPeople([]);
+      setGroupsLoaded(false);
+      setPeopleLoaded(false);
+      void refreshGroups();
+      void refreshPeople();
+    };
+    window.addEventListener(LIBRARY_CHANGED, resetForAccountSwitch);
     return () => {
+      mounted.current = false;
+      groupsRequestId.current += 1;
+      peopleRequestId.current += 1;
       offGroups();
       offPeople();
+      window.removeEventListener(LIBRARY_CHANGED, resetForAccountSwitch);
     };
   }, [refreshGroups, refreshPeople]);
 

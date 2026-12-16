@@ -284,40 +284,78 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
         tokio::fs::create_dir(&work)
             .await
             .map_err(|_| "document_scratch_unavailable")?;
+        let max_text_bytes = std::env::var("MEETILY_ATTACHMENT_MAX_TEXT_BYTES")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(4 * 1024 * 1024)
+            .clamp(200_000, 16 * 1024 * 1024);
+        let max_passages = std::env::var("MEETILY_ATTACHMENT_MAX_PASSAGES")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(10_000)
+            .clamp(128, 20_000);
+        let embed_batch_size = std::env::var("MEETILY_ATTACHMENT_EMBED_BATCH_SIZE")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(32)
+            .clamp(1, 128);
+        let max_embed_passages = std::env::var("MEETILY_ATTACHMENT_MAX_EMBED_PASSAGES")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(1_000)
+            .clamp(1, max_passages);
+
         let parts = extract(app, &asset, &a.name, &work).await?;
         let text = parts
             .iter()
             .map(|p| format!("{}: {}", p.location, p.text))
             .collect::<Vec<_>>()
             .join("\n");
-        if text.len() > 200000 {
-            return Err("attachment_extracted_text_exceeds_200kb".into());
+        if text.len() > max_text_bytes {
+            return Err("attachment_extracted_text_exceeds_limit".into());
         }
         let configured: bool =
             sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM model_providers WHERE kind='embed')")
                 .fetch_one(&app.db)
                 .await
                 .map_err(|_| "provider_lookup_failed")?;
-        let began = std::time::Instant::now();
         let mut encoded = vec![];
-        let mut aggregate: Vec<f64> = vec![];
-        let mut model_identity = None;
-        let mut count = 0;
+        let mut embeddable_indices = vec![];
         for part in &parts {
             let chars = part.text.chars().collect::<Vec<_>>();
             for chunk in chars.chunks(1800) {
+                if encoded.len() >= max_passages {
+                    return Err("attachment_passage_limit_exceeded".into());
+                }
+                let chunk_text = chunk.iter().collect::<String>();
+                if !chunk_text.trim().is_empty() {
+                    embeddable_indices.push(encoded.len());
+                }
+                encoded.push(json!({"location":part.location,"text":chunk_text}));
+            }
+        }
+        let began = std::time::Instant::now();
+        let mut aggregate: Vec<f64> = vec![];
+        let mut model_identity = None;
+        let mut embedded_count = 0usize;
+        let total_embeddable = embeddable_indices.len();
+        if configured && !embeddable_indices.is_empty() {
+            let target = total_embeddable.min(max_embed_passages);
+            for batch_indices in embeddable_indices[..target].chunks(embed_batch_size) {
                 if began.elapsed() > Duration::from_secs(900) {
-                    return Err("attachment_embedding_time_budget".into());
+                    if embedded_count == 0 {
+                        return Err("attachment_embedding_time_budget".into());
+                    }
+                    break;
                 }
-                if encoded.len() >= 128 {
-                    return Err("attachment_passage_limit_128".into());
-                }
-                let text = chunk.iter().collect::<String>();
-                let mut value = json!({"location":part.location,"text":text});
-                if configured && !text.trim().is_empty() {
-                    let (identity, vector) = crate::processing::embed_query(app, &text)
-                        .await
-                        .map_err(|_| "attachment_embedding_failed")?;
+                let batch_texts = batch_indices
+                    .iter()
+                    .map(|&idx| encoded[idx]["text"].as_str().unwrap_or("").to_string())
+                    .collect::<Vec<_>>();
+                let (identity, vectors) = crate::processing::embed_batch(app, &batch_texts)
+                    .await
+                    .map_err(|_| "attachment_embedding_failed")?;
+                for (&idx, vector) in batch_indices.iter().zip(vectors.into_iter()) {
                     if vector.len() > 4096 {
                         return Err("attachment_embedding_dimension_limit_4096".into());
                     }
@@ -327,25 +365,35 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
                         return Err("attachment_embedding_model_changed".into());
                     }
                     if aggregate.is_empty() {
-                        aggregate = vec![0.; vector.len()]
+                        aggregate = vec![0.; vector.len()];
                     }
                     for (sum, v) in aggregate.iter_mut().zip(&vector) {
-                        *sum += v
+                        *sum += v;
                     }
-                    count += 1;
-                    model_identity = Some(identity);
-                    value["embedding"] = json!(vector);
+                    embedded_count += 1;
+                    model_identity = Some(identity.clone());
+                    encoded[idx]["embedding"] = json!(vector);
                 }
-                encoded.push(value);
             }
+        }
+        let serialized_passages = json!(encoded).to_string();
+        if serialized_passages.len() > 32 * 1024 * 1024 {
+            return Err("attachment_passages_storage_limit_exceeded".into());
         }
         let embedding = model_identity.map(|identity| {
             for v in &mut aggregate {
-                *v /= count.max(1) as f64
+                *v /= embedded_count.max(1) as f64;
             }
-            json!({"model_identity":identity,"vector":aggregate}).to_string()
+            json!({
+                "model_identity": identity,
+                "vector": aggregate,
+                "embedded_passages": embedded_count,
+                "total_passages": total_embeddable,
+                "complete": embedded_count == total_embeddable
+            })
+            .to_string()
         });
-        Ok((text, json!(encoded).to_string(), embedding))
+        Ok((text, serialized_passages, embedding))
     }
     .await;
     // Scratch path is generated here beneath media, never supplied by clients.

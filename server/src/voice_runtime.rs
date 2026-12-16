@@ -199,15 +199,25 @@ async fn run(dir: &Path, bytes: Vec<u8>) -> Result<Value, String> {
             .read_to_end(&mut body)
             .await
             .map_err(|_| "voice_runtime_output")?;
-        let status = child.wait().await.map_err(|_| "voice_runtime_wait")?;
+        let status = child.wait().await.map_err(|_| "voice_runtime_wait".to_string())?;
         if !status.success() {
-            return Err("voice_runtime_failed_check_onnxruntime_cpu_library");
+            if let Ok(val) = serde_json::from_slice::<Value>(&body) {
+                if let Some(code) = val["error"].as_str() {
+                    if !code.is_empty()
+                        && code.len() <= 80
+                        && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    {
+                        return Err(code.to_string());
+                    }
+                }
+            }
+            return Err("voice_runtime_failed_check_onnxruntime_cpu_library".to_string());
         }
-        serde_json::from_slice(&body).map_err(|_| "voice_runtime_invalid_output")
+        serde_json::from_slice(&body).map_err(|_| "voice_runtime_invalid_output".to_string())
     })
     .await;
     match result {
-        Ok(r) => r.map_err(str::to_owned),
+        Ok(r) => r,
         Err(_) => {
             let _ = child.kill().await;
             let _ = child.wait().await;
@@ -215,67 +225,140 @@ async fn run(dir: &Path, bytes: Vec<u8>) -> Result<Value, String> {
         }
     }
 }
+
+/// Bounded RIFF PCM16 mono 16kHz WAV parser that supports streamed FFmpeg pipe output
+/// where the `data` chunk length is unknown (`0xffffffff`).
+pub fn parse_wav_pcm16_mono_16k(bytes: &[u8]) -> Result<Vec<f32>, &'static str> {
+    if bytes.len()>512000{return Err("voice_input_too_large");}
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err("voice_wav_invalid_header");
+    }
+    let mut pos = 12usize;
+    let mut fmt_valid = false;
+    let mut samples: Option<Vec<f32>> = None;
+    while pos + 8 <= bytes.len() {
+        let chunk_id = &bytes[pos..pos + 4];
+        let chunk_size = u32::from_le_bytes(
+            bytes[pos + 4..pos + 8]
+                .try_into()
+                .map_err(|_| "voice_wav_invalid_header")?,
+        );
+        let start = pos + 8;
+        if chunk_id == b"fmt " {
+            if chunk_size < 16 {
+                return Err("voice_wav_invalid_fmt");
+            }
+            let end = start
+                .checked_add(chunk_size as usize)
+                .filter(|&e| e <= bytes.len())
+                .ok_or("voice_wav_truncated_fmt")?;
+            let audio_format = u16::from_le_bytes([bytes[start], bytes[start + 1]]);
+            let channels = u16::from_le_bytes([bytes[start + 2], bytes[start + 3]]);
+            let sample_rate = u32::from_le_bytes([
+                bytes[start + 4],
+                bytes[start + 5],
+                bytes[start + 6],
+                bytes[start + 7],
+            ]);
+            let bits_per_sample = u16::from_le_bytes([bytes[start + 14], bytes[start + 15]]);
+            if audio_format != 1 || channels != 1 || sample_rate != 16000 || bits_per_sample != 16 {
+                return Err("voice_wav_unsupported_format");
+            }
+            fmt_valid = true;
+            pos = end.saturating_add((chunk_size as usize) & 1);
+        } else if chunk_id == b"data" {
+            if !fmt_valid {
+                return Err("voice_wav_missing_fmt");
+            }
+            let end = if chunk_size == u32::MAX {
+                bytes.len()
+            } else {
+                start
+                    .checked_add(chunk_size as usize)
+                    .filter(|&e| e <= bytes.len())
+                    .ok_or("voice_wav_truncated_data")?
+            };
+            if (end-start)%2!=0{return Err("voice_wav_unaligned_pcm");}
+            let pcm = bytes[start..end]
+                .chunks_exact(2)
+                .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
+                .collect::<Vec<_>>();
+            samples = Some(pcm);
+            break;
+        } else {
+            let end = start
+                .checked_add(chunk_size as usize)
+                .filter(|&e| e <= bytes.len())
+                .ok_or("voice_wav_truncated_chunk")?;
+            pos = end.saturating_add((chunk_size as usize) & 1);
+        }
+    }
+    if !fmt_valid {
+        return Err("voice_wav_missing_fmt");
+    }
+    let samples = samples.ok_or("voice_wav_missing_data")?;
+    if samples.len() < 32000 {
+        return Err("voice_wav_insufficient_speech");
+    }
+    Ok(samples)
+}
+
 pub fn child_main() -> Result<bool, String> {
     if std::env::args().nth(1).as_deref() != Some("--meetily-voice-embed") {
         return Ok(false);
     }
     let dir = PathBuf::from(std::env::args().nth(2).ok_or("Missing voice directory")?);
-    let result = (|| -> anyhow::Result<Value> {
+    let result: Result<Value, &'static str> = (|| {
         if !verified(&dir) {
-            anyhow::bail!("voice model checksum failed")
+            return Err("voice_model_checksum_failed");
         }
         use ort::{
             execution_providers::CPUExecutionProvider, inputs, session::Session, value::TensorRef,
         };
-        let mut session = Session::builder()?
-            .with_execution_providers([CPUExecutionProvider::default().build()])?
-            .with_intra_threads(2)?
-            .commit_from_file(dir.join(ASSETS[0].0))?;
+        let mut session = Session::builder()
+            .map_err(|_| "voice_runtime_failed_check_onnxruntime_cpu_library")?
+            .with_execution_providers([CPUExecutionProvider::default().build()])
+            .map_err(|_| "voice_runtime_failed_check_onnxruntime_cpu_library")?
+            .with_intra_threads(2)
+            .map_err(|_| "voice_runtime_failed_check_onnxruntime_cpu_library")?
+            .commit_from_file(dir.join(ASSETS[0].0))
+            .map_err(|_| "voice_runtime_failed_check_onnxruntime_cpu_library")?;
         let mut bytes = vec![];
         use std::io::Read;
-        std::io::stdin().take(512001).read_to_end(&mut bytes)?;
+        std::io::stdin()
+            .take(512001)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "voice_runtime_input")?;
         if bytes.len() > 512000 {
-            anyhow::bail!("voice input too large")
+            return Err("voice_input_too_large");
         }
         if bytes.is_empty() {
             return Ok(json!({"executionProvider":"CPUExecutionProvider","gpu":false}));
         }
-        // FFmpeg emits PCM16 mono at 16kHz. Walk RIFF chunks (not a fixed 44-byte header).
-        let mut pos = 12;
-        let mut samples = vec![];
-        while pos + 8 <= bytes.len() {
-            let n = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into()?) as usize;
-            let start = pos + 8;
-            let end = start + n;
-            if end > bytes.len() {
-                anyhow::bail!("invalid wav")
-            };
-            if &bytes[pos..pos + 4] == b"data" {
-                samples = bytes[start..end]
-                    .chunks_exact(2)
-                    .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.)
-                    .collect();
-                break;
-            }
-            pos = end + (n % 2);
-        }
-        if samples.len() < 32000 {
-            anyhow::bail!("insufficient speech")
-        }
+        let samples = parse_wav_pcm16_mono_16k(&bytes)?;
         let features = dsp::compute_fbank(&samples);
         let flat = features.iter().flatten().copied().collect();
-        let input = ndarray::Array3::from_shape_vec((1, features.len(), 80), flat)?;
-        let output = session.run(inputs!["fbank"=>TensorRef::from_array_view(input.view())?])?;
+        let input = ndarray::Array3::from_shape_vec((1, features.len(), 80), flat)
+            .map_err(|_| "voice_feature_shape_failed")?;
+        let tensor = TensorRef::from_array_view(input.view())
+            .map_err(|_| "voice_inference_failed")?;
+        let output = session
+            .run(inputs!["fbank" => tensor])
+            .map_err(|_| "voice_inference_failed")?;
         let raw = output["embedding"]
-            .try_extract_array::<f32>()?
+            .try_extract_array::<f32>()
+            .map_err(|_| "voice_inference_failed")?
             .iter()
             .copied()
             .collect::<Vec<_>>();
-        let (mean, _) = arrays::read_npz_array(&dir.join(ASSETS[1].0), "mean1")?;
-        let (lda, shape) = arrays::read_npz_array(&dir.join(ASSETS[1].0), "lda")?;
-        let (mean2, _) = arrays::read_npz_array(&dir.join(ASSETS[1].0), "mean2")?;
+        let (mean, _) = arrays::read_npz_array(&dir.join(ASSETS[1].0), "mean1")
+            .map_err(|_| "voice_transform_load_failed")?;
+        let (lda, shape) = arrays::read_npz_array(&dir.join(ASSETS[1].0), "lda")
+            .map_err(|_| "voice_transform_load_failed")?;
+        let (mean2, _) = arrays::read_npz_array(&dir.join(ASSETS[1].0), "mean2")
+            .map_err(|_| "voice_transform_load_failed")?;
         if shape != vec![256, 128] || raw.len() != 256 || mean.len() != 256 || mean2.len() != 128 {
-            anyhow::bail!("voice transform mismatch")
+            return Err("voice_transform_mismatch");
         }
         let mut v = vec![0f32; 128];
         for i in 0..256 {
@@ -288,7 +371,7 @@ pub fn child_main() -> Result<bool, String> {
         }
         let norm = v.iter().map(|n| n * n).sum::<f32>().sqrt();
         if !norm.is_finite() || norm <= 1e-6 {
-            anyhow::bail!("invalid voice")
+            return Err("voice_embedding_invalid");
         };
         for n in &mut v {
             *n /= norm;
@@ -297,5 +380,79 @@ pub fn child_main() -> Result<bool, String> {
             json!({"model":crate::voices::MODEL,"embedding":v,"executionProvider":"CPUExecutionProvider","gpu":false}),
         )
     })();
-    match result{Ok(v)=>{println!("{v}");Ok(true)},Err(_)=>Err("Built-in CPU voice runtime failed; check verified model files and ONNX Runtime library".into())}
+    match result {
+        Ok(v) => {
+            println!("{v}");
+            Ok(true)
+        }
+        Err(code) => {
+            println!("{}", json!({"error": code}));
+            Err(code.into())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wav_validation_rejects_bad_headers_formats_and_short_audio() {
+        assert_eq!(
+            parse_wav_pcm16_mono_16k(b"not-a-wav"),
+            Err("voice_wav_invalid_header")
+        );
+        let mut bad_rate = vec![];
+        bad_rate.extend_from_slice(b"RIFF");
+        bad_rate.extend_from_slice(&36u32.to_le_bytes());
+        bad_rate.extend_from_slice(b"WAVEfmt ");
+        bad_rate.extend_from_slice(&16u32.to_le_bytes());
+        bad_rate.extend_from_slice(&1u16.to_le_bytes());
+        bad_rate.extend_from_slice(&1u16.to_le_bytes());
+        bad_rate.extend_from_slice(&8000u32.to_le_bytes());
+        bad_rate.extend_from_slice(&16000u32.to_le_bytes());
+        bad_rate.extend_from_slice(&2u16.to_le_bytes());
+        bad_rate.extend_from_slice(&16u16.to_le_bytes());
+        bad_rate.extend_from_slice(b"data");
+        bad_rate.extend_from_slice(&0u32.to_le_bytes());
+        assert_eq!(
+            parse_wav_pcm16_mono_16k(&bad_rate),
+            Err("voice_wav_unsupported_format")
+        );
+    }
+
+    #[test]
+    #[ignore = "Requires FFmpeg; generated tone only, run explicitly"]
+    fn streamed_ffmpeg_pipe_wav_parses_unknown_data_length() {
+        let output = std::process::Command::new(crate::audio::ffmpeg())
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=3",
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-f",
+                "wav",
+                "pipe:1",
+            ])
+            .output()
+            .expect("ffmpeg must be available to generate streamed pipe WAV");
+        assert!(output.status.success(), "ffmpeg failed");
+        let bytes = output.stdout;
+        let data_pos = bytes
+            .windows(4)
+            .position(|w| w == b"data")
+            .expect("data chunk missing");
+        let data_len = u32::from_le_bytes(bytes[data_pos + 4..data_pos + 8].try_into().unwrap());
+        assert_eq!(data_len, u32::MAX, "expected streamed unknown data length");
+        let samples = parse_wav_pcm16_mono_16k(&bytes).expect("streamed WAV should parse");
+        assert!(samples.len() >= 47000 && samples.len() <= 49000);
+    }
 }

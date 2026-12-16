@@ -23,6 +23,7 @@ use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 mod library;
+mod migrations;
 pub mod processing;
 pub mod runtime;
 pub mod workspace;
@@ -140,6 +141,7 @@ impl App {
             .execute(&db)
             .await
             .map_err(internal)?;
+        migrations::run(&db).await.map_err(internal)?;
         let media = path
             .parent()
             .unwrap_or_else(|| FilePath::new("."))

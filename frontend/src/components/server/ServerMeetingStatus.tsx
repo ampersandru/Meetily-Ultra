@@ -15,7 +15,7 @@ export function ServerMeetingStatus(){
  useEffect(()=>{
   if(path!=='/meeting-details'||!id||!session)return;let active=true;previousRevision.current=null;
   const load=async()=>{try{
-   if(isLocalCapture(id)){if(isNative()){const transfers=await serverApi.transfers();const copy=transfers.find(t=>(t.recording_id===`desktop:${id}`||t.recording_id===id)&&t.state==='uploaded');if(active&&copy?.meeting_id)router.replace(`/meeting-details?id=${copy.meeting_id}`);}return;}
+   if(isLocalCapture(id)){if(isNative()){const transfers=await serverApi.transfers();const copy=transfers.find(t=>(t.recording_id===`desktop:${id}`||t.recording_id===id)&&t.state==='uploaded');if(active&&copy?.meeting_id){announceChange('meetings');router.replace(`/meeting-details?id=${copy.meeting_id}`);}}return;}
    const key=`${connectionScope(session)}|${id}`;if(isNative()&&!synced.current.has(key)){try{const result=await nativeInvoke<{done:boolean;changed:boolean}>('sync_meetily_server_marks',{scope:connectionScope(session),meetingId:id});if(result.done)synced.current.add(key);if(result.changed){window.dispatchEvent(new CustomEvent('meetily-server-content-updated',{detail:{meetingId:id}}));announceChange('meetings');}}catch{synced.current.add(key);}}
    const m=await request<ServerMeeting>(`api/v1/meetings/${id}`);if(!active)return;setMeeting(m);
    if(previousRevision.current!==null&&previousRevision.current!==m.revision){window.dispatchEvent(new CustomEvent('meetily-server-content-updated',{detail:{meetingId:id}}));announceChange('meetings');}

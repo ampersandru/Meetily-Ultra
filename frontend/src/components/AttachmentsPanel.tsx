@@ -35,7 +35,7 @@ type Chunk = {
   time: number | null;
   preview: boolean;
 };
-type Details = { attachment: Attachment; path: string; chunks: Chunk[] };
+type Details = { attachment: Attachment; path: string; chunks: Chunk[]; incompleteCoverage?:boolean; embeddedPassages?:number; totalPassages?:number };
 export function AttachmentsPanel({
   meetingId,
   groupId,
@@ -328,6 +328,7 @@ export function AttachmentsPanel({
               }}
             />
           )}
+          {details.incompleteCoverage&&<p role="status" className="text-xs text-amber-600">Semantic coverage: {details.embeddedPassages} of {details.totalPassages} passages. Keyword search includes extracted text; semantic results cover only these embedded passages.</p>}
           {!details.chunks.length && (
             <p className="text-xs text-af-text-3">
               Not indexed yet. Select the attachment and choose Index.

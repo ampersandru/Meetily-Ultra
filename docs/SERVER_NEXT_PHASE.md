@@ -257,3 +257,56 @@ Native voice Lab now lists pending/failed account-scoped publications and suppor
 Follow-up verification: 98 isolated frontend files and TypeScript passed; 533 CUDA native tests passed (18 optional fixtures ignored); 33 server tests passed (four optional fixtures ignored, including the new CPU fixture by default). The explicitly run real WeSpeaker CPU fixture passed with generated three-second tone, pinned model files and 128 normalized finite outputs. A separate synthetic HTTP activation check passed verified models -> CPU session -> Ready -> selected provider. These establish runtime/data contracts, not real speaker accuracy. Browser hardware switching, Docker/Unraid CPU runtime and the real server after redeploy remain unqualified.
 
 The production server-web export also passed. No installer was built or installed for this follow-up, and the running test server was not redeployed.
+
+
+## Gemini Neon implementation and reviewed repair slice
+
+Gemini gemini-4-neon (LOW thinking) proposed the migration, streamed WAV parser,
+large-document embedding batches and contact invalidation implementation. Review
+corrected the frontend event to LIBRARY_CHANGED, replaced an incompatible Jest
+fixture with isolated Bun regressions, serialized test-owned parser environment,
+corrected the legacy fixture's complete-at-reservation default, validated batch
+indices, and budgeted passage JSON/vector retrieval before allocation.
+
+Startup now transactionally adds missing legacy asset/group/audio-time and
+attachment embedding/index columns without deleting existing files or data. New
+empty databases had hidden this compatibility gap. A legacy database regression
+exercises search and owner isolation after upgrade. The actual test server still
+requires redeployment before its attachment-evidence failure can be rechecked.
+
+The CPU child accepts bounded FFmpeg pipe WAV's unknown data-chunk length after
+validating PCM16, mono and 16kHz, and reports content-free input/model/inference
+error codes rather than labeling every error as a missing CPU library. Recognition
+thresholds/voice identity policy remain unchanged. Real model qualification now
+feeds actual FFmpeg stdout, not only a hand-built seekable WAV.
+
+Document indexing defaults to 4 MiB extracted UTF-8 text (configurable up to 16 MiB),
+10,000 passages (up to 20,000), 32 passages per embedding request (1–128), and 1,000
+embedded passages (configurable to the passage budget). Deployment variables:
+MEETILY_ATTACHMENT_MAX_TEXT_BYTES, MEETILY_ATTACHMENT_MAX_PASSAGES,
+MEETILY_ATTACHMENT_EMBED_BATCH_SIZE, MEETILY_ATTACHMENT_MAX_EMBED_PASSAGES.
+All extracted passages retain keyword evidence; semantic coverage reports actual
+embedded/total counts and the shared attachment preview displays partial coverage.
+Batches validate count/order, finite dimensions and stable provider identity; the
+aggregate averages passage vectors. Job failure retains the previous index.
+Stored passage JSON remains capped at 32 MiB; retrieval budgets candidate text,
+passages and vectors at 64 MiB before fetching them. Candidate count/time/parser
+limits still apply, so this is bounded retrieval rather than unlimited recall.
+
+Contact lists refresh on meeting changes as well as contact changes. Account/library
+switches clear records and invalidate requests; generation guards prevent an older
+response overwriting a newer count. Transfer handoff announces the meeting change.
+
+A read-only audit of the running Windows Test instance found ten uploaded packages
+whose server asset metadata matched their manifest hashes/sizes. Nine consented
+cleanup receipts had zero inventoried originals/staged media remaining; one older
+upload lacked a cleanup receipt and retained files/staging. One pending package
+was correctly retained. Five voice publications were queued at audit time; eight
+local/server aggregate pairs matched by name/model/vector among fourteen local and
+thirteen server profiles. These are point-in-time observations, not a claim that all
+local content or all profiles had moved. Local DB rows/text and untransferred files
+are intentionally retained; no private audit content or biometric vectors are committed.
+
+Verified for this reviewed slice: 36 server tests passed (five optional fixtures ignored by default), 99 isolated frontend files and TypeScript passed, and production server-web export passed. Explicit FFmpeg pipe parser and real CPU WeSpeaker tests both passed with generated tone and verified public model files. Native application code was unchanged in this slice; its earlier 533-test result was not repeated. No real speaker-accuracy, live redeployment or Unraid runtime qualification is claimed.
+
+A later local audit showed eleven uploaded packages, no pending transfers, and an empty voice publication queue; only the older receipt-less staging copy remained. A final authenticated server/profile comparison was blocked when the prior test login began returning HTTP 401. The earlier ten-package remote hash/size audit remains the completed remote verification.
