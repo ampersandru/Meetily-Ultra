@@ -1,7 +1,7 @@
 'use client';
 import {useEffect,useState} from 'react';
 import {invoke} from '@/lib/desktop-api';
-export interface ClientOptions{enabled:boolean;auto_upload:boolean;live:'local'|'server'|'off';post:'local'|'server'}
+export interface ClientOptions{enabled:boolean;auto_upload:boolean;delete_after_upload?:boolean;live:'local'|'server'|'off';post:'local'|'server'}
 export function ClientModeSettings(){
  const [options,setOptions]=useState<ClientOptions|null>(null);const [error,setError]=useState('');const [busy,setBusy]=useState(false);
  useEffect(()=>{let active=true;void invoke<ClientOptions>('get_meetily_client_options').then(o=>{if(active)setOptions(o);}).catch(e=>{if(active)setError(String(e));});return()=>{active=false;};},[]);

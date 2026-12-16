@@ -119,3 +119,50 @@ transcript/notes/playback controls, direct-page refresh and the complete shared
 group layout. Actual microphone permission/capture was not re-recorded during
 this verification; live preview is covered by the real HTTP WAV contract and
 worklet fixture, not an installed-device latency benchmark.
+
+## Connected settings and processing follow-up
+
+PR #6 is merged, retaining both the transport facade and its native live-recovery,
+confirmed-voice-learning and display-row bookmark/highlight fixes. Browser transcript
+views consume those same display components. Native live recovery remains native.
+
+Helper settings keep Cohere live/post-call configuration and global vocabulary on
+the capture device through an explicit IPC allowlist. Labs is available to helpers;
+local Cohere alignment, batching and VAD experiments apply to local processing.
+Server AI models expose validated audio.cpp timestamp, chunking, 1–35-second context
+and transcript-mode options. Jobs snapshot these options with the selected provider.
+Unsupported native experiments are not claimed as compatible endpoint capabilities.
+Browser settings reuse Midnight/Vanilla/Charcoal and add browser-only transcript
+scrubbing, word-highlighting and clean-display preferences.
+
+Server summaries skip local Ollama/CLI/built-in availability checks. A pending local
+capture ID explicitly rejects server summary/indexing until its verified transfer
+produces a server ID; the server placeholder can never be passed to a local LLM.
+Meeting index actions enqueue the server embedding job with the current revision.
+Index details and running-job indicators use server content/jobs, and helper Search
+shows server index coverage rather than editable local embedding settings. An
+authenticated `/api/v1/model-settings` exposes task/model/protocol to members;
+provider addresses, API keys and admin configuration remain private. This phase
+does not implement server semantic retrieval, attachment vectorization or backfill.
+
+Native audio transports return raw cached paths to the shared player/waveform hook;
+URL conversion occurs only at the media element. Only the primary audio and optional
+video are downloaded. Asset protocol authorization grants the exact cached file.
+Unknown/infinite container duration falls back to saved meeting duration. On native
+media decode failure, one retry asks the native owner for a PCM16 stereo/48 kHz
+cache copy. FFmpeg is serialized, limited to 120 seconds and 1 GiB, killed/reaped
+on timeout, and publishes by rename only after success. Originals are retained;
+failure stays visible and never starts transcription. Browser playback keeps its
+authenticated same-origin content URL.
+
+Opt-in verified-transfer cleanup is described in MEETING_FILE_DELETION.md. The
+installed Test app and deployed server require rebuilt binaries/images for these
+changes; source checks do not establish installed-client or macOS/Linux qualification.
+
+Follow-up qualification on Windows: 89 isolated frontend test files plus the new
+shared-theme test passed separately (90 files total); the final production static
+export passed. The merged native suite passed 530 tests with 18 opt-in fixtures
+ignored by default. Default server tests passed (16 total), including provider
+metadata permissions, bounded options and upload-payload release. These use
+synthetic data. Real model inference, installed-client playback/capture and macOS/
+Linux runtime qualification have not been rerun for this phase.

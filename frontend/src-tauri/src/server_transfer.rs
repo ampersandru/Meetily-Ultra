@@ -16,6 +16,8 @@ pub struct RecordingTarget {
     pub destination: String,
     pub post: String,
     pub auto_upload: bool,
+    #[serde(default)]
+    pub delete_after_upload: bool,
 }
 pub async fn pin_current_recording() -> Result<(), String> {
     let options = crate::server_options::read().await;
@@ -28,6 +30,7 @@ pub async fn pin_current_recording() -> Result<(), String> {
         destination,
         post: options.post,
         auto_upload: options.auto_upload,
+        delete_after_upload: options.delete_after_upload,
     };
     let data =
         serde_json::to_vec(&target).map_err(|_| "Cannot serialize recording destination.")?;
@@ -60,6 +63,7 @@ pub async fn get_meetily_post_call_target(
 }
 #[tauri::command]
 pub async fn complete_meetily_post_call(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     meeting_id: String,
 ) -> Result<bool, String> {
@@ -76,7 +80,12 @@ pub async fn complete_meetily_post_call(
         if target.post == "server" {
             manifest.content.metadata["remote_post"] = Value::Bool(true);
         }
-        queue().enqueue(target.destination, manifest, files).await?;
+        let originals = files.clone();
+        let transfer = queue().enqueue(target.destination, manifest, files).await?;
+        if target.delete_after_upload {
+            crate::server_transfer_cleanup::prepare(&app, &pool, &meeting_id, &transfer, originals)
+                .await?;
+        }
         resume();
         Ok::<_, String>(())
     })
@@ -108,7 +117,25 @@ pub fn resume() {
                 let spool = queue();
                 if let Ok(transfers) = spool.list().await {
                     for transfer in transfers {
-                        if transfer.destination != identity || transfer.state == "uploaded" {
+                        if transfer.destination != identity {
+                            continue;
+                        }
+                        if transfer.state == "uploaded" {
+                            crate::server_transfer_cleanup::complete(&transfer).await;
+                            if crate::server_transfer_cleanup::status(&transfer.id)
+                                .await
+                                .as_deref()
+                                == Some("Transferred files removed; local meeting retained")
+                            {
+                                if let Err(error) =
+                                    spool.release_uploaded_payload(&transfer.id).await
+                                {
+                                    log::warn!(
+                                        "Verified transfer staging cleanup failed: {}",
+                                        error
+                                    );
+                                }
+                            }
                             continue;
                         }
                         let (count, last) = attempts.entry(transfer.id.clone()).or_insert((
@@ -134,16 +161,25 @@ pub fn resume() {
 static RETRY_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static PREPARE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 #[tauri::command]
-pub async fn list_meetily_transfers() -> Result<Vec<Transfer>, String> {
+pub async fn list_meetily_transfers(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<Value>, String> {
+    crate::server_transfer_cleanup::initialize(state.db_manager.pool()).await;
     let Some(scope) = CLIENT.identity().await else {
         return Ok(vec![]);
     };
-    Ok(queue()
+    let mut rows = vec![];
+    for transfer in queue()
         .list()
         .await?
         .into_iter()
         .filter(|t| t.destination == scope)
-        .collect())
+    {
+        let mut row = serde_json::to_value(&transfer).map_err(|e| e.to_string())?;
+        row["cleanup_status"] = json!(crate::server_transfer_cleanup::status(&transfer.id).await);
+        rows.push(row);
+    }
+    Ok(rows)
 }
 #[tauri::command]
 pub async fn forget_uploaded_meetily_transfer(id: String) -> Result<(), String> {
@@ -352,6 +388,7 @@ async fn snapshot(
 }
 #[tauri::command]
 pub async fn queue_meetily_meeting(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     meeting_id: String,
     destination: String,
@@ -367,7 +404,18 @@ pub async fn queue_meetily_meeting(
     let transfer = tauri::async_runtime::spawn(async move {
         let _prepare = PREPARE.lock().await;
         let (manifest, files) = snapshot(&pool, &meeting_id).await?;
+        let originals = files.clone();
+        let existing = queue()
+            .list()
+            .await?
+            .iter()
+            .any(|t| t.destination == destination && t.recording_id == manifest.recording_id);
+        let options = crate::server_options::read().await;
         let transfer = queue().enqueue(destination, manifest, files).await?;
+        if options.delete_after_upload && !existing {
+            crate::server_transfer_cleanup::prepare(&app, &pool, &meeting_id, &transfer, originals)
+                .await?;
+        }
         resume();
         Ok::<_, String>(transfer)
     })

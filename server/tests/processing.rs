@@ -88,6 +88,49 @@ async fn processing_uses_selected_endpoint_retains_revisions_and_never_overwrite
         .1
         .to_string()
         .contains("test-only-key"));
+    req(
+        &app,
+        "POST",
+        "/api/v1/users",
+        &token,
+        json!({"username":"member","password":"synthetic-test-password","role":"member"}),
+    )
+    .await;
+    let member = req(
+        &app,
+        "POST",
+        "/api/v1/session",
+        "",
+        json!({"username":"member","password":"synthetic-test-password"}),
+    )
+    .await
+    .1["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        req(&app, "GET", "/api/v1/model-settings", &member, Value::Null)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        req(&app, "GET", "/api/v1/providers", &member, Value::Null)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let public = req(&app, "GET", "/api/v1/model-settings", &token, Value::Null).await;
+    assert_eq!(public.0, StatusCode::OK);
+    assert_eq!(public.1["summary"]["model"], "fake-model");
+    assert!(!public.1.to_string().contains("test-only-key"));
+    assert!(!public.1.to_string().contains("base_url"));
+    assert_eq!(
+        req(&app, "GET", "/api/v1/model-settings", "", Value::Null)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
     let content = json!({"transcripts":[{"id":"original","text":"Synthetic words","speaker":"You + Speaker 1","audio_start_time":1.25,"words":[{"wordID":"a","startTime":1250,"endTime":1500}]}],"notes":{"markdown":"private notes"},"summary":"old summary","metadata":{"source":"microphone"}});
     let meeting=req(&app,"POST","/api/v1/meetings",&token,json!({"recording_id":"one","title":"Fixture","created_at":"2026-12-15","duration_seconds":4.0,"content":content})).await.1;
     let id = meeting["id"].as_str().unwrap();

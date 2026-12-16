@@ -7,7 +7,7 @@ export interface ServerContent {transcripts:Array<Record<string,unknown>>;notes:
 export interface ServerMeeting {id:string;title:string;created_at:string;duration_seconds:number;revision:number;group_id:string|null;status:string;content:ServerContent;assets:ServerAsset[]}
 export interface ServerGroup {id:string;name:string;metadata?:Record<string,unknown>}
 export interface MeetingPage {meetings:ServerMeeting[];next:string|null}
-export interface Transfer {id:string;recording_id?:string;destination:string;title:string;state:string;error:string|null;sent:number;total:number;meeting_id:string|null}
+export interface Transfer {cleanup_status?:string|null;id:string;recording_id?:string;destination:string;title:string;state:string;error:string|null;sent:number;total:number;meeting_id:string|null}
 export const isNative = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 export const connectionScope = (session:ServerConnection) => `${session.address}|${session.user.id}`;
 
@@ -47,9 +47,12 @@ export const serverApi={
     if(isNative())return nativeCore.invoke('upload_meetily_asset_chunk',{scope:connectionScope(session),id,offset,bytes:Array.from(new Uint8Array(await blob.arrayBuffer()))});
     return browserRequest(`api/v1/assets/${id}/chunks?offset=${offset}`,'PUT',blob,session.user.id);
   },
-  async asset(session:ServerConnection,asset:ServerAsset):Promise<string>{
+  async assetPath(session:ServerConnection,asset:ServerAsset,compatiblePlayback=false):Promise<string>{
     if(!isNative())return `/api/v1/assets/${encodeURIComponent(asset.id)}/content`;
-    const path=await nativeCore.invoke<string>('cache_meetily_server_asset',{scope:connectionScope(session),asset});return nativeCore.convertFileSrc(path);
+    return nativeCore.invoke<string>('cache_meetily_server_asset',{scope:connectionScope(session),asset,compatiblePlayback});
+  },
+  async asset(session:ServerConnection,asset:ServerAsset):Promise<string>{
+    const path=await this.assetPath(session,asset);return isNative()?nativeCore.convertFileSrc(path):path;
   },
   transfers:()=>nativeCore.invoke<Transfer[]>('list_meetily_transfers'),
   queue:(session:ServerConnection,meetingId:string)=>nativeCore.invoke<Transfer>('queue_meetily_meeting',{destination:connectionScope(session),meetingId}),

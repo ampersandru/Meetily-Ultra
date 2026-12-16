@@ -50,13 +50,13 @@ transcription. Recording-only/server live modes skip local ASR initialization;
 server failure never silently switches engines. Final audio upload is authoritative.
 The existing post-call worker hands remote processing to the durable native spool.
 A queued snapshot stays tied to its original address/account; login changes cannot
-redirect it. Originals remain local. Upload retries are bounded; users can retry
+redirect it. Originals remain local unless per-recording verified-transfer cleanup is explicitly enabled. Upload retries are bounded; users can retry
 and remove verified uploaded staging copies. The spool admits at most 200 packages
 and 50 GiB. A snapshot is a copy, not continuous bidirectional synchronization.
 
 Local/Server appears above Settings. Local disables helper routing and shows only
 local content; server browsing never merges libraries. Helper settings retain
-General, Recording, Transcription, Meeting detection and About. Existing standalone
+General, Recording, Transcription, Search, Meeting detection, Labs and About. Existing standalone
 preferences/onboarding are retained. General can start a separate loopback server
 using a bundled sidecar and separate data directory; shutdown is graceful then
 bounded. Platform packages include the sidecar and generated static server UI.
@@ -64,7 +64,7 @@ bounded. Platform packages include the sidecar and generated static server UI.
 ## Processing and deployment
 
 Administrators configure STT, summary, embeddings and TTS endpoints. Protocols are
-OpenAI-compatible, Ollama and whisper.cpp as applicable. Saving a provider selects
+OpenAI-compatible, Ollama, audio.cpp and whisper.cpp as applicable. Saving a provider selects
 that task's default. API keys are redacted; changing destination does not carry a
 secret to the new URL. Jobs snapshot configuration, persist through restart, run
 one at a time, retain earlier transcript/content revisions and support cancellation.
@@ -121,3 +121,22 @@ The initial slice used no audio/model fixtures. The shared-UI correction additio
 verified generated speech through the actual audio.cpp Nano endpoint, as recorded
 in SERVER_SHARED_UI.md. No macOS runtime was exercised locally, no installer was
 installed, and no GitHub release/version increment accompanies this change. Keep this PR draft until these qualification gaps are resolved.
+
+## Shared UI follow-up phase
+
+The connected-client follow-up merges PR #6 and adds the desktop theme picker to
+browser settings, browser playback/transcript display Labs, native helper Cohere
+post-call/vocabulary settings and local Cohere Labs access. Server AI models have
+validated audio.cpp chunk/timestamp/transcript options. Summary readiness checks
+and meeting indexing use the selected server executor; pending capture IDs cannot
+invoke the local LLM with server placeholder configuration. Authenticated members
+can see task/model/protocol without provider secrets or addresses.
+
+Native server audio uses exact cached-file authorization, raw paths for waveform
+consumers and one bounded PCM decode retry for incompatible media. Verified upload
+cleanup is opt-in, pinned before transfer, checks remote assets and current local
+ownership, retains local text/shared files and releases uploaded spool media while
+keeping the durable remote-ID receipt. See SERVER_SHARED_UI.md and
+MEETING_FILE_DELETION.md for interfaces, tests and remaining limits. Neither the
+running installed Test client nor the Unraid deployment is updated merely by
+merging this source change. Rebuild both to qualify this phase end to end.

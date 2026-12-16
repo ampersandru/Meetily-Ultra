@@ -7,6 +7,8 @@
  * and scrubber move smoothly.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {isRemoteLibrary} from '@/lib/library-session';
+import {isNative} from '@/lib/server-api';
 import { convertFileSrc } from '@/lib/desktop-api';
 import { getMeetingAudio } from '@/lib/workspace-api';
 
@@ -100,10 +102,25 @@ export function useMeetingAudio(meetingId: string | null | undefined): MeetingAu
           element.src = convertFileSrc(audio.path);
           element.onloadedmetadata = () => {
             if (cancelled) return;
-            setDuration(Number.isFinite(element.duration) ? element.duration : 0);
+            setDuration(Number.isFinite(element.duration) && element.duration > 0 ? element.duration : Math.max(0, audio.durationSeconds || 0));
             setStatus('ready');
           };
-          element.onerror = () => !cancelled && setStatus('error');
+          let retried = false;
+          element.onerror = () => {
+            if (cancelled) return;
+            if (retried || !isNative() || !isRemoteLibrary()) { setStatus('error'); return; }
+            retried = true;
+            setStatus('loading');
+            // Some WebViews cannot decode a browser/provider container. Native
+            // owns one bounded PCM cache conversion; the original remains intact.
+            void getMeetingAudio(meetingId, true).then(fallback => {
+              if (cancelled) return;
+              if (!fallback.path) { setStatus('error'); return; }
+              setPath(fallback.path);
+              element.src = convertFileSrc(fallback.path);
+              element.load();
+            }).catch(() => !cancelled && setStatus('error'));
+          };
           element.onplay = () => setPlaying(true);
           element.onpause = () => setPlaying(false);
           element.onended = () => setPlaying(false);

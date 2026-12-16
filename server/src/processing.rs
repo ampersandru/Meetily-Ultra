@@ -26,6 +26,8 @@ pub struct Provider {
     pub api_key: Option<String>,
     #[serde(default = "default_idle")]
     pub idle_seconds: u32,
+    #[serde(default)]
+    pub options: Value,
 }
 fn default_idle() -> u32 {
     300
@@ -35,6 +37,7 @@ fn invalid() -> ApiError {
 }
 pub fn routes() -> Router<App> {
     Router::new()
+        .route("/api/v1/model-settings", get(model_settings))
         .route("/api/v1/runtime", get(runtime_status))
         .route("/api/v1/runtime/unload", post(runtime_unload))
         .route("/api/v1/providers", get(providers).put(save_provider))
@@ -110,6 +113,23 @@ async fn live(
         json!({"text":text,"latency_ms":began.elapsed().as_millis()}),
     ))
 }
+// Members need execution metadata, never provider credentials or network addresses.
+async fn model_settings(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    app.authenticate(&headers).await?;
+    let configs = sqlx::query_scalar::<_, String>("SELECT config FROM model_providers ORDER BY (id=(SELECT provider_id FROM model_defaults WHERE kind=model_providers.kind)) DESC,id")
+        .fetch_all(&app.db).await.map_err(internal)?;
+    let mut settings = serde_json::Map::new();
+    for raw in configs {
+        let p: Provider = serde_json::from_str(&raw).map_err(internal)?;
+        settings
+            .entry(p.kind.clone())
+            .or_insert_with(|| json!({"model":p.model,"protocol":p.protocol}));
+    }
+    Ok(Json(Value::Object(settings)))
+}
 async fn providers(
     State(app): State<App>,
     headers: HeaderMap,
@@ -133,6 +153,7 @@ async fn save_provider(
     Json(mut p): Json<Provider>,
 ) -> Result<Json<Provider>, ApiError> {
     app.admin(&headers).await?;
+    validate_options(&p)?;
     let url = reqwest::Url::parse(&p.base_url).map_err(|_| invalid())?;
     if !["http", "https"].contains(&url.scheme())
         || url.host_str().is_none()
@@ -155,7 +176,7 @@ async fn save_provider(
     if !["stt", "summary", "embed", "tts"].contains(&p.kind.as_str())
         || !["openai", "ollama", "whisper_cpp", "audio_cpp"].contains(&p.protocol.as_str())
         || (p.protocol == "ollama" && !["summary", "embed"].contains(&p.kind.as_str()))
-        || (p.protocol == "whisper_cpp" && p.kind != "stt")
+        || (["whisper_cpp", "audio_cpp"].contains(&p.protocol.as_str()) && p.kind != "stt")
     {
         return Err(invalid());
     }
@@ -513,10 +534,10 @@ async fn infer(
             if let Some(metadata) = metadata {
                 metadata.insert(
                     "embedding".into(),
-                    json!({"model_identity":model_identity,"vector":vector}),
+                    json!({"model_identity":model_identity,"model":p.model,"indexed_at":now(),"vector":vector}),
                 );
             } else {
-                content.metadata = json!({"embedding":{"model_identity":model_identity,"vector":vector},"previous_metadata":content.metadata});
+                content.metadata = json!({"embedding":{"model_identity":model_identity,"model":p.model,"indexed_at":now(),"vector":vector},"previous_metadata":content.metadata});
             }
         }
         "tts" => {
@@ -692,6 +713,37 @@ async fn runtime_unload(
     Ok(Json(json!({"unload_requested":true})))
 }
 
+fn validate_options(p: &Provider) -> Result<(), ApiError> {
+    if p.options.is_null() {
+        return Ok(());
+    }
+    let options = p.options.as_object().ok_or_else(invalid)?;
+    if options.is_empty() {
+        return Ok(());
+    }
+    if p.protocol != "audio_cpp" || p.kind != "stt" {
+        return Err(invalid());
+    }
+    for (key, value) in options {
+        let valid = match key.as_str() {
+            "return_timestamps" => value.is_boolean(),
+            "audio_chunk_duration_sec" => value
+                .as_f64()
+                .is_some_and(|v| v.is_finite() && (1.0..=35.0).contains(&v)),
+            "audio_chunk_mode" => value
+                .as_str()
+                .is_some_and(|v| ["auto", "quiet_energy", "vad", "fixed", "none"].contains(&v)),
+            "transcript_mode" => value
+                .as_str()
+                .is_some_and(|v| ["verbatim", "clean"].contains(&v)),
+            _ => false,
+        };
+        if !valid {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
 fn stt_form(
     p: &Provider,
     part: reqwest::multipart::Part,
@@ -701,14 +753,9 @@ fn stt_form(
         .part("file", part)
         .text("model", p.model.clone());
     if p.protocol == "audio_cpp" {
-        form.text(
-            "options",
-            if details {
-                r#"{"return_timestamps":true}"#
-            } else {
-                "{}"
-            },
-        )
+        let mut options = p.options.as_object().cloned().unwrap_or_default();
+        options.entry("return_timestamps").or_insert(json!(details));
+        form.text("options", Value::Object(options).to_string())
     } else {
         form.text(
             "response_format",
@@ -778,6 +825,24 @@ fn stt_words(result: &Value, start: f64, end: f64, offset: f64) -> Result<Vec<Va
 #[cfg(test)]
 mod contract_tests {
     use super::*;
+    #[test]
+    fn cohere_endpoint_options_are_bounded_and_task_specific() {
+        let mut provider:Provider=serde_json::from_value(json!({"id":"stt","kind":"stt","protocol":"audio_cpp","base_url":"http://localhost/v1","model":"nano","options":{"return_timestamps":true,"audio_chunk_duration_sec":35,"audio_chunk_mode":"vad","transcript_mode":"verbatim"}})).unwrap();
+        assert!(validate_options(&provider).is_ok());
+        for options in [
+            json!({"audio_chunk_duration_sec":36}),
+            json!({"unknown":true}),
+            json!({"return_timestamps":"yes"}),
+            json!({"audio_chunk_mode":"invalid"}),
+        ] {
+            provider.options = options;
+            assert!(validate_options(&provider).is_err());
+        }
+        provider.options = json!({"return_timestamps":true});
+        provider.kind = "summary".into();
+        assert!(validate_options(&provider).is_err());
+    }
+
     #[test]
     fn sample_offsets_become_seconds_and_milliseconds_without_changing_text() {
         let original = json!({"text":"A synthetic sentence.","sample_rate":32000,"words":[{"word":"A synthetic sentence.","start_sample":8000,"end_sample":32000}]});

@@ -401,6 +401,13 @@ async fn immutable_native_queue_survives_restart_and_refuses_a_different_account
         )
         .await
         .unwrap();
+    assert!(queue.release_uploaded_payload(&transfer.id).await.is_err());
+    assert!(temp
+        .path()
+        .join("spool")
+        .join(&transfer.id)
+        .join("asset-0")
+        .exists());
     std::fs::write(source, b"changed local original").unwrap();
     client.disconnect().await.unwrap();
     assert!(queue.run(&client, &transfer.id).await.is_err());
@@ -412,6 +419,21 @@ async fn immutable_native_queue_survives_restart_and_refuses_a_different_account
         .unwrap();
     let completed = queue.run(&client, &transfer.id).await.unwrap();
     assert_eq!(completed.state, "uploaded");
+    queue.release_uploaded_payload(&transfer.id).await.unwrap();
+    assert!(!temp
+        .path()
+        .join("spool")
+        .join(&transfer.id)
+        .join("asset-0")
+        .exists());
+    assert!(temp
+        .path()
+        .join("spool")
+        .join(&transfer.id)
+        .join("state.json")
+        .exists());
+    queue.release_uploaded_payload(&transfer.id).await.unwrap();
+
     assert_eq!(
         queue.run(&client, &transfer.id).await.unwrap().meeting_id,
         completed.meeting_id

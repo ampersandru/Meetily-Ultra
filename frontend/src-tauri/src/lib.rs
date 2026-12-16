@@ -41,6 +41,7 @@ pub mod claude_cli;
 pub mod config;
 mod server_connection;
 mod server_transfer;
+mod server_transfer_cleanup;
 mod server_options;
 mod server_host;
 pub mod cohere;

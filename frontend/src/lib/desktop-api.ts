@@ -58,7 +58,18 @@ export async function serverCommand(command:string,args:Record<string,any>={}){
  case 'api_get_meeting_group':{const m=await meeting();const g=(await groups()).find(g=>g.id===m.group_id);return g?groupSummary(g,[]):null;}
  case 'api_set_meeting_group':await edit(m=>{m.group_id=args.groupId;});return;
  case 'api_set_meetings_group':for(const id of args.meetingIds)await edit(m=>{m.group_id=args.groupId;},id);return args.meetingIds.length;
- case 'api_get_meeting_audio':{const m=await meeting();const asset=async(kind:string)=>{const a=m.assets.find(a=>a.complete&&a.kind===kind);return a?serverApi.asset(session,a):null;};return {path:await asset('audio')??await asset('microphone')??await asset('system'),micPath:await asset('microphone'),systemPath:await asset('system'),videoPath:await asset('video')};}
+ case 'api_get_meeting_audio':{
+  const m=await meeting();
+  const primary=['audio','microphone','system'].map(kind=>m.assets.find(a=>a.complete&&a.kind===kind)).find(Boolean);
+  const video=m.assets.find(a=>a.complete&&a.kind==='video');
+  const path=primary?await serverApi.assetPath(session,primary,!!args.compatiblePlayback):null;
+  return {durationSeconds:m.duration_seconds,path,micPath:primary?.kind==='microphone'?path:null,systemPath:primary?.kind==='system'?path:null,videoPath:video?await serverApi.assetPath(session,video):null};
+ }
+ case 'index_meeting_embeddings':return queue('embed');
+ case 'get_indexing_meetings':return (await request<any[]>('api/v1/jobs')).filter(j=>j.kind==='embed'&&['queued','running'].includes(j.state)).map(j=>j.meeting_id);
+ case 'get_meeting_index_status':return Array.isArray(object(object((await meeting()).content.metadata).embedding).vector);
+ case 'get_meeting_index_details':{const [m,models]=await Promise.all([meeting(),request<any>('api/v1/model-settings')]);const embedding=object(object(m.content.metadata).embedding);const vector=embedding.vector;const text=transcripts(m).map(t=>t.text).join(' ');return {provider:'server',activeModel:models.embed?.model??null,transcriptSegments:m.content.transcripts.length,transcriptCharacters:text.length,records:Array.isArray(vector)?[{source:'meeting',model:embedding.model??embedding.model_identity,chunks:1,dimensions:vector.length,characters:text.length,bytes:vector.length*8,indexedAt:embedding.indexed_at??null}]:[]};}
+ case 'get_embedding_index_stats':{const [meetings,models]=await Promise.all([allMeetings(),request<any>('api/v1/model-settings')]);const count=meetings.filter(m=>Array.isArray(object(object(m.content.metadata).embedding).vector)).length;return {totalMeetings:meetings.length,indexedMeetings:count,totalChunks:count,activeModelId:models.embed?.model??null};}
  case 'get_background_activity':return (await request<any[]>('api/v1/jobs')).map(j=>({id:j.id,label:j.kind,stage:j.error??j.kind,status:j.state}));
  case 'control_background_activity':if(args.action==='cancel'&&args.id)return request(`api/v1/jobs/${args.id}/cancel`,'POST');throw new Error('This server task action is unavailable.');
  case 'api_list_action_items':{const rows=args.meetingId?actionRows(await meeting()):await request<any[]>(`api/v1/actions${args.groupId?`?group=${encodeURIComponent(args.groupId)}`:''}`);return rows.filter(a=>!args.openOnly||!a.done).slice(0,args.limit??1000);}
@@ -88,7 +99,11 @@ export async function serverCommand(command:string,args:Record<string,any>={}){
  }
 }
 export async function invoke<T=unknown>(command:string,args?:Record<string,any>,options?:any):Promise<T>{
- if(isRemoteLibrary()&&!isLocalCapture(args?.meetingId)&&(args?.meetingId||args?.groupId||command.includes('attachment')||command.startsWith('api_')||['get_background_activity','control_background_activity','list_attachments','get_transcript_annotations','list_meeting_translations','list_meeting_images','get_transcript_document','get_meetily_post_call_target'].includes(command)))return await serverCommand(command,args) as T;
+ if(isNative()&&['api_get_transcript_config','api_save_transcript_config','api_get_post_call_transcript_config','api_save_post_call_transcript_config','api_get_vocabulary','api_save_global_vocabulary'].includes(command)&&!args?.meetingId)return nativeCore.invoke<T>(command,args,options);
+ // A recording has a local identity until upload verification. Starting server
+ // inference here used to invoke the local LLM with the server placeholder config.
+ if(isRemoteLibrary()&&isLocalCapture(args?.meetingId)&&['api_process_transcript','api_generate_summary','api_process_summary','index_meeting_embeddings'].includes(command))throw new Error('Wait for the verified server transfer before summarizing or indexing this meeting.');
+ if(isRemoteLibrary()&&!isLocalCapture(args?.meetingId)&&(args?.meetingId||args?.groupId||command.includes('attachment')||command.startsWith('api_')||['get_indexing_meetings','get_embedding_index_stats','get_background_activity','control_background_activity','list_attachments','get_transcript_annotations','list_meeting_translations','list_meeting_images','get_transcript_document','get_meetily_post_call_target'].includes(command)))return await serverCommand(command,args) as T;
  if(isNative()||!isRemoteLibrary())return nativeCore.invoke<T>(command,args,options);
  // Browser-only device/runtime preferences have no native owner. Mutations are
  // rejected, never represented as a successful local configuration write.

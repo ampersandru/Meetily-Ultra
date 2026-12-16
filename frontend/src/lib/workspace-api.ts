@@ -238,13 +238,14 @@ export const saveMeetingNotes = (meetingId: string, markdown: string | null, jso
   invoke<void>('api_save_meeting_notes', { meetingId, markdown, json });
 
 export interface MeetingAudio {
+  durationSeconds?: number;
   path: string | null;
   videoPath?: string | null;
   micPath: string | null;
   systemPath: string | null;
 }
 
-export const getMeetingAudio = (meetingId: string) => invoke<MeetingAudio>('api_get_meeting_audio', { meetingId });
+export const getMeetingAudio = (meetingId: string, compatiblePlayback = false) => invoke<MeetingAudio>('api_get_meeting_audio', { meetingId, ...(compatiblePlayback ? {compatiblePlayback:true} : {}) });
 
 // ---- YouTube URL Ingestion ------------------------------------------------------
 

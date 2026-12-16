@@ -641,3 +641,11 @@ integration qualification are recorded in [PR3_NATIVE_BUILD.md](PR3_NATIVE_BUILD
 [TRANSCRIPT_WORKSPACE.md](TRANSCRIPT_WORKSPACE.md) owns canonical transcript edits,
 original snapshots, bounded undo/redo, find/replace, bookmarks/highlights, source-
 aware translation invalidation and the persistent serial file-import queue.
+
+### Server follow-up ownership
+
+[SERVER_SHARED_UI.md](SERVER_SHARED_UI.md) also owns connected-client Cohere/Labs
+routing, browser theme/display preferences, server summary/index execution and the
+native media decode retry. `server_transfer_cleanup.rs` owns opt-in exact-file
+cleanup after verified upload; see [MEETING_FILE_DELETION.md](MEETING_FILE_DELETION.md)
+for consent pinning, durable receipts, ownership checks and remaining limits.

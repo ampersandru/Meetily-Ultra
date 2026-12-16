@@ -28,6 +28,8 @@ import { MeetingDetectionSettings } from '@/components/MeetingDetectionSettings'
 import { OptionalModelDownloads } from '@/components/OptionalModelDownloads';
 import { LocalStackStatus } from '@/components/LocalStackStatus';
 import { McpServerSettings } from '@/components/McpServerSettings';
+import {TransferCleanupSettings} from '@/components/server/TransferCleanupSettings';
+import {ServerIndexSettings} from '@/components/server/ServerIndexSettings';
 import { SearchSettings } from '@/components/SearchSettings';
 import { AboutSettings } from '@/components/AboutSettings';
 import { VoiceProfilesSettings } from '@/components/VoiceProfilesSettings';
@@ -132,7 +134,7 @@ function SettingsInner() {
       <nav aria-label="Settings sections" className="w-60 shrink-0 overflow-y-auto border-r border-af-border px-3 pb-6 pt-8">
         <h1 className="px-3 text-lg font-semibold tracking-tight text-af-text">Settings</h1>
         <ul className="mt-4 space-y-0.5">
-          {SECTIONS.filter(section=>!helper||['general','recording','transcription','detection','about'].includes(section.id)).map(({ id, label, hint, icon: Icon }) => {
+          {SECTIONS.filter(section=>!helper||['general','recording','transcription','detection','search','labs','about'].includes(section.id)).map(({ id, label, hint, icon: Icon }) => {
             const selected = id === active;
             return (
               <li key={id}>
@@ -167,7 +169,7 @@ function SettingsInner() {
             {active === 'general' && <><ServerConnectionSettings /><ClientModeSettings /><HostServerSettings />{session?.user.role==='admin'&&<ServerModels request={serverRequest}/>}<PreferenceSettings /></>}
             {active === 'recording' && (
               <>
-                <RecordingSettings />
+                <RecordingSettings />{helper&&<TransferCleanupSettings/>}
                 <AppAudioCard />
                 <ImportCard />
               </>
@@ -183,7 +185,7 @@ function SettingsInner() {
             {active === 'summaries' && <SummaryModelSettings />}
             {active === 'search' && (
               <>
-                <SearchSettings />
+                {helper?<ServerIndexSettings/>:<SearchSettings />}
               </>
             )}
             {active === 'detection' && <MeetingDetectionSettings />}

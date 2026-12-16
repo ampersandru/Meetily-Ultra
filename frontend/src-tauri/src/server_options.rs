@@ -7,6 +7,7 @@ pub struct ClientOptions {
     pub configured: bool,
     pub enabled: bool,
     pub auto_upload: bool,
+    pub delete_after_upload: bool,
     pub live: String,
     pub post: String,
 }
@@ -16,6 +17,7 @@ impl Default for ClientOptions {
             configured: false,
             enabled: false,
             auto_upload: false,
+            delete_after_upload: false,
             live: "local".into(),
             post: "local".into(),
         }
@@ -44,6 +46,9 @@ pub async fn save_meetily_client_options(
             .map_err(|_| "Cannot initialize the helper's local recording database.")?;
         app.manage(crate::state::AppState { db_manager });
     }
+    if let Some(state) = app.try_state::<crate::state::AppState>() {
+        crate::server_transfer_cleanup::initialize(state.db_manager.pool()).await;
+    }
     if crate::audio::recording_commands::is_capture_busy() {
         return Err("Finish recording before changing execution modes.".into());
     }
@@ -65,4 +70,16 @@ pub async fn save_meetily_client_options(
         .await
         .map_err(|_| "Cannot commit client options.")?;
     Ok(options)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn existing_settings_never_enable_file_cleanup() {
+        let options: ClientOptions =
+            serde_json::from_str(r#"{"enabled":true,"auto_upload":true}"#).unwrap();
+        assert!(!options.delete_after_upload);
+        assert!(!ClientOptions::default().delete_after_upload);
+    }
 }

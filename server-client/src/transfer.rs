@@ -30,6 +30,8 @@ pub struct Transfer {
     pub error: Option<String>,
     pub sent: u64,
     pub total: u64,
+    #[serde(default)]
+    pub payload_released: bool,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Package {
@@ -90,6 +92,52 @@ impl Queue {
         tokio::fs::remove_dir_all(child)
             .await
             .map_err(|_| "Cannot remove uploaded staging copy.".into())
+    }
+    /// Keep the durable receipt/remote ID while releasing verified media copies.
+    pub async fn release_uploaded_payload(&self, id: &str) -> Result<(), String> {
+        let mut package = self.load(id).await?;
+        if package.transfer.state != "uploaded" {
+            return Err("Only verified uploaded payloads can be released".into());
+        }
+        if package.transfer.payload_released {
+            return Ok(());
+        }
+        let root = tokio::fs::canonicalize(&self.root)
+            .await
+            .map_err(|e| e.to_string())?;
+        let folder = self.root.join(id);
+        let metadata = tokio::fs::symlink_metadata(&folder)
+            .await
+            .map_err(|e| e.to_string())?;
+        let resolved = tokio::fs::canonicalize(&folder)
+            .await
+            .map_err(|e| e.to_string())?;
+        if metadata.file_type().is_symlink() || resolved.parent() != Some(root.as_path()) {
+            return Err("Redirected transfer storage; payload retained".into());
+        }
+        for index in 0..package.manifest.assets.len() {
+            let asset = resolved.join(format!("asset-{index}"));
+            match tokio::fs::symlink_metadata(&asset).await {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.to_string()),
+                Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {}
+                _ => return Err("Redirected staged asset; payload retained".into()),
+            }
+            if tokio::fs::canonicalize(&asset)
+                .await
+                .map_err(|e| e.to_string())?
+                .parent()
+                != Some(resolved.as_path())
+            {
+                return Err("Staged asset outside transfer storage".into());
+            }
+            tokio::fs::remove_file(asset)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        package.transfer.payload_released = true;
+        self.save(&package).await?;
+        Ok(())
     }
     pub fn new(root: PathBuf) -> Self {
         Self { root }
@@ -154,6 +202,7 @@ impl Queue {
         let remaining_budget = 50 * 1024 * 1024 * 1024u64
             - existing
                 .iter()
+                .filter(|t| !t.payload_released)
                 .map(|t| t.total)
                 .sum::<u64>()
                 .min(50 * 1024 * 1024 * 1024);
@@ -164,7 +213,12 @@ impl Queue {
             return Ok(transfer.clone());
         }
         if existing.len() >= 200
-            || existing.iter().map(|t| t.total).sum::<u64>() >= 50 * 1024 * 1024 * 1024
+            || existing
+                .iter()
+                .filter(|t| !t.payload_released)
+                .map(|t| t.total)
+                .sum::<u64>()
+                >= 50 * 1024 * 1024 * 1024
         {
             return Err("Transfer spool budget reached. Remove verified uploaded staging copies before queuing more.".into());
         }
@@ -223,6 +277,7 @@ impl Queue {
             error: None,
             sent: 0,
             total: manifest.assets.iter().map(|a| a.size).sum(),
+            payload_released: false,
         };
         tokio::fs::rename(&staging, self.root.join(&id))
             .await
