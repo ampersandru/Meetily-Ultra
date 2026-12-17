@@ -10,6 +10,8 @@ use std::{io::Read, path::Path};
 pub struct Part {
     pub location: String,
     pub text: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub filename_only: bool,
 }
 /// Retry only structural xref failures. Repoint a temporary byte buffer at an
 /// existing traditional xref table; never rewrite objects or the source file.
@@ -81,6 +83,7 @@ fn passages(parts: Vec<Part>) -> Result<Vec<Part>> {
             out.push(Part {
                 location: part.location.clone(),
                 text: chars[offset..end].iter().collect(),
+                filename_only: part.filename_only,
             });
             ensure!(out.len() <= 20000, "Too many document passages");
             if end == chars.len() {
@@ -154,6 +157,26 @@ fn xml_text(text: &str) -> Result<String> {
         .collect::<Vec<_>>()
         .join(" "))
 }
+pub fn safe_filename(name: &Path) -> String {
+    let raw = name.to_string_lossy();
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or("");
+    let clean: String = base.chars().filter(|c| !c.is_control()).collect();
+    let trimmed = clean.trim();
+    if trimmed.is_empty() {
+        "unnamed".into()
+    } else {
+        trimmed.to_string()
+    }
+}
+fn is_docx_zip(path: &Path) -> bool {
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let Ok(mut zip) = zip::ZipArchive::new(file) else {
+        return false;
+    };
+    zip.len() <= 10000 && zip.by_name("word/document.xml").is_ok()
+}
 #[cfg(test)]
 pub fn extract(path: &Path) -> Result<Vec<Part>> {
     ensure!(
@@ -184,6 +207,7 @@ pub fn extract_named(path:&Path,name:&Path)->Result<Vec<Part>>{
             .map(|(i, text)| Part {
                 location: format!("Page {}", i + 1),
                 text,
+                filename_only: false,
             })
             .collect();
         return passages(parts);
@@ -198,16 +222,19 @@ pub fn extract_named(path:&Path,name:&Path)->Result<Vec<Part>>{
         return passages(vec![Part {
             location: "Text".into(),
             text,
+            filename_only: false,
         }]);
     }
+    let ext = if ext == "doc" && is_docx_zip(path) {
+        "docx"
+    } else {
+        ext
+    };
     if !["docx", "pptx", "xlsx"].contains(&ext) {
         return Ok(vec![Part {
             location: "Filename only (unsupported format)".into(),
-            text: path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned(),
+            text: safe_filename(name),
+            filename_only: true,
         }]);
     }
     let mut zip = zip::ZipArchive::new(std::fs::File::open(path)?)?;
@@ -242,6 +269,7 @@ pub fn extract_named(path:&Path,name:&Path)->Result<Vec<Part>>{
                 parts.push(Part {
                     location: name.clone(),
                     text: xml_text(&read(name)?)?,
+                    filename_only: false,
                 });
             }
         }
@@ -261,6 +289,7 @@ pub fn extract_named(path:&Path,name:&Path)->Result<Vec<Part>>{
                 parts.push(Part {
                     location: format!("Slide {num}"),
                     text: xml_text(&read(name)?)?,
+                    filename_only: false,
                 });
             }
         }
@@ -336,6 +365,7 @@ pub fn extract_named(path:&Path,name:&Path)->Result<Vec<Part>>{
                 parts.push(Part {
                     location: format!("Worksheet {label}"),
                     text: lines.join("\n"),
+                    filename_only: false,
                 });
             }
         }
@@ -352,6 +382,7 @@ mod tests {
         let parts = passages(vec![Part {
             location: "Page 8".into(),
             text,
+            filename_only: false,
         }])
         .unwrap();
         assert!(parts.last().unwrap().text.ends_with("tail-marker"));
@@ -362,6 +393,33 @@ mod tests {
     #[test]
     fn entity_declarations_are_rejected() {
         assert!(xml_text("<!DOCTYPE x><a:t>bad</a:t>").is_err());
+    }
+    #[test]
+    fn unsupported_fallback_uses_original_name_not_uuid_storage_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let uuid_path = dir.path().join("550e8400-e29b-41d4-a716-446655440000");
+        std::fs::write(&uuid_path, b"\xd0\xcf\x11\xe0synthetic-legacy-doc").unwrap();
+        let parts = extract_named(&uuid_path, Path::new("original.doc")).unwrap();
+        assert_eq!(parts.len(), 1);
+        assert!(parts[0].filename_only);
+        assert_eq!(parts[0].text, "original.doc");
+        assert!(!parts[0].text.contains("550e8400"));
+    }
+    #[test]
+    fn mislabeled_docx_zip_with_doc_extension_extracts_xml_passages() {
+        let dir = tempfile::tempdir().unwrap();
+        let uuid_path = dir.path().join("660e8400-e29b-41d4-a716-446655440000");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&uuid_path).unwrap());
+        zip.start_file("word/document.xml", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        use std::io::Write;
+        zip.write_all(b"<w:document xmlns:w='w'><w:p><w:t>Mislabeled DOCX body</w:t></w:p></w:document>")
+            .unwrap();
+        zip.finish().unwrap();
+        let parts = extract_named(&uuid_path, Path::new("mislabeled.doc")).unwrap();
+        assert_eq!(parts.len(), 1);
+        assert!(!parts[0].filename_only);
+        assert!(parts[0].text.contains("Mislabeled DOCX body"));
     }
 }
 

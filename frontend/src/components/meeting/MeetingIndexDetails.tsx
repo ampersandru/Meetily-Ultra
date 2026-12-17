@@ -83,6 +83,7 @@ export function MeetingIndexDetails({
                   className="rounded border border-af-border p-3"
                 >
                   <strong>{row.source}</strong>
+                  {row.requiresReindex&&<p role="status" className="text-xs text-amber-600">Embedding model or input format changed. Reindex this meeting to include it in semantic search.</p>}
                   {row.incompleteCoverage&&<p role="status" className="text-xs text-amber-600">Semantic coverage: {row.embeddedPassages} of {row.totalPassages} passages. Keyword search includes current text; semantic search covers embedded passages only.</p>}
                   <p className="break-all text-xs">
                     {row.model}

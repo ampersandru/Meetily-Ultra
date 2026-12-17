@@ -24,7 +24,7 @@ export const serverApi={
     const hash=sha256.create();for(let offset=0;offset<file.size;offset+=4*1024*1024){hash.update(new Uint8Array(await file.slice(offset,offset+4*1024*1024).arrayBuffer()));await new Promise(resolve=>setTimeout(resolve,0));}
     const digest=Array.from(hash.digest(),b=>b.toString(16).padStart(2,'0')).join('');
     const asset=await this.request<ServerAsset>(session,`api/v1/${owner}/${encodeURIComponent(id)}/assets`,'POST',{key:`${metadata?.kind??'attachment'}:${digest}`,name:file.name,kind:metadata?.kind??'attachment',audio_time:metadata?.audioTime??null,size:file.size,sha256:digest});
-    if(asset.complete)return;
+    if(asset.complete){await this.request(session,`api/v1/assets/${asset.id}/finalize`,'POST');return;}
     for(let offset=asset.offset;offset<file.size;){const chunk=file.slice(offset,offset+4*1024*1024);const size=chunk.size;const ack=await this.chunk(session,asset.id,offset,chunk);if(ack.offset!==offset+size)throw new Error('Invalid attachment upload acknowledgment.');offset+=size;onProgress(`Uploading ${file.name}: ${offset} / ${file.size} bytes`);}
     await this.request(session,`api/v1/assets/${asset.id}/finalize`,'POST');
   },

@@ -27,3 +27,4 @@
 !frontend/src-tauri/src/diarization/dsp.rs
 !frontend/src-tauri/src/embeddings/
 !frontend/src-tauri/src/embeddings/ranking.rs
+!frontend/src-tauri/src/embeddings/formatting.rs

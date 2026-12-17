@@ -12,16 +12,17 @@ builds and published releases. PR7 remains a draft; no release/version bump is m
 - [x] P2 busy-server behavior, larger documents and model configuration.
 - [x] P2 built-in CPU voice runtime.
 
-The latest regressions are exceptions to those confirmations and need retesting
-with both rebuilt components; no previous acceptance is silently discarded.
+The latest report also confirms notes/crash recovery, private default layouts,
+additive voice enrollment/account isolation and correct long-transcript translation.
+New fixes below still need acceptance after rebuilding both components.
 
 ## P1: immediate regression acceptance
 
-- [ ] Reopen the previously crashing 8:07 PM meeting in browser and Windows; notes
+- [x] Reopen the previously crashing 8:07 PM meeting in browser and Windows; notes
       survive editing/restart and malformed recovery cannot overwrite originals.
-- [ ] Save default group layout from Windows; test new-groups-only, all-existing,
+- [x] Save default group layout from Windows; test new-groups-only, all-existing,
       another client and another account, including a concurrent default save.
-- [ ] Learn additional contact turns without reducing an existing richer enrollment;
+- [x] Learn additional contact turns without reducing an existing richer enrollment;
       retry the same meeting without duplicate counts. Explicit replacement remains
       separate. Test subsequent matching and two-client/account profile isolation.
 - [ ] Regenerate action items: headings such as Process Review remain unassigned;
@@ -29,15 +30,25 @@ with both rebuilt components; no previous acceptance is silently discarded.
 - [ ] Browser permissions/shared audio, pause/resume and crash/reload recovery on
       actual browsers; macOS/Linux capture/playback/cleanup/remembered login.
 
+- [ ] Retest group people/presence, default summary action extraction/owner links and
+      action-only generation without changing the summary. Reopen after generation;
+      edited/manual/completed tasks must remain and old summaries must not overwrite.
+- [ ] Upload meeting/group attachments from browser and Windows: auto-index activity,
+      retry/dedup/restart, disabled policy/AI selection and original CSV download name.
+
 ## P2: deeper processing parity
 
 - [ ] Reindex existing meetings for new timestamped passage vectors; qualify semantic
       search/Ask AI on realistic mixed libraries and unrelated distractors. Verify
       person/group/attachment scope, model/dimension changes and partial coverage.
       Implementation: shared desktop calibration/OCR/anchors, 128 meeting passages,
-      32-input batches and visible index coverage. Larger corpus coverage remains open.
-- [ ] Translate long meetings/long turns in Spanish and other languages, including
-      omitted/truncated output and cancellation; verify complete original-ID mapping.
+      32-input batches and visible index coverage. EmbeddingGemma now shares desktop
+      query/document formatting; older raw indexes must be rebuilt. Numeric/UUID-only
+      attachment noise is excluded from semantic hits; filename-only evidence is labeled.
+      Larger corpus coverage remains open.
+- [x] Long-transcript translation works correctly (user confirmation).
+- [ ] Broader multilingual, omitted/truncated-output and cancellation acceptance;
+      verify complete original-ID mapping under provider failure/concurrent edits.
       Implementation: 16-row/6,000-character batches, long-turn fragments, bounded
       adaptive retries, atomic revision checks and a ten-minute job budget.
 - [ ] Qualify real overlapping edit/split/merge/undo/redo and mark/translation
@@ -61,6 +72,9 @@ with both rebuilt components; no previous acceptance is silently discarded.
       credential expiry with pending transfers; retain original destination ownership.
 - [ ] Realistic large-library pagination/contact aggregates/group attachments and
       refresh performance; replace bounded scans/polling when measurements justify it.
+      Implemented this slice: group-scoped overview requests, SQL aggregate index stats
+      instead of library scans, transactional/deduplicated auto-index admission and
+      bounded startup recovery (up to 500 eligible attachments).
 
 No GPU voice engine, cross-platform hardware qualification or backup system is
 claimed complete by the current changes.

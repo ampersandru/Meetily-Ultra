@@ -112,8 +112,13 @@ PDF text, DOCX/PPTX/XLSX (including macro-containing XML variants without execut
 macros), text/CSV/TSV/Markdown/JSON/XML/HTML. Text supports strict UTF-8, Unicode BOMs
 and printable Windows-1252; malformed Unicode/binary controls fail explicitly.
 Other legacy encodings must be exported to UTF-8. Page/slide/sheet locations stay
-with evidence and index details. Unsupported legacy Office formats are filename
-only, as on desktop.
+with evidence and index details. Mislabeled DOCX ZIPs with a `.doc` extension use
+the bounded DOCX XML path. Legacy binary `.doc` extraction uses optional bounded
+`antiword` (`MEETILY_ANTIWORD` or `PATH`, installed in Linux Docker alongside OCR
+tools; Windows-hosted deployments require a converter configured or saving as
+`.docx`). Unsupported formats or unavailable converters record the safe original
+filename (never the storage UUID) with explicit `filename_only` metadata, retain
+filename keyword discoverability, and are excluded from semantic embedding/search.
 
 OCR uses deployment Tesseract; scanned-PDF rendering uses pdftoppm, and video frame
 sampling uses FFmpeg. Docker installs these tools; native-host deployments must
@@ -464,3 +469,102 @@ fixture passed legacy 30-turn baseline retention and repeated-meeting idempotenc
 No real speaker-accuracy, GPU voice, macOS/Linux hardware, installed app or deployed
 Unraid upgrade qualification ran. The live server diagnosis reproduced the original
 crash; the running server was not redeployed by these changes.
+
+## Main-release comparison: groups, actions and attachment retrieval
+
+Compared against the current main Meetily Ultra branch (`codex/meetily-ultra`,
+2a82d129), not a merge of unrelated upstream code. Gemini Neon wrote implementation
+patches; review corrected malformed model-patch JSON, test fixtures, job ownership,
+strict AI-response validation, input formatting and transaction boundaries.
+
+- Groups: the server adapter returned empty frequent/rare/present arrays. It now
+  projects account contacts from overview participant IDs, explicit speaker links
+  and unique exact names, matching native attendance thresholds and counting each
+  person once per meeting. Full-group statistics precede UI filtering. Requests
+  use server group filtering and lightweight overviews, not full transcript fetches.
+- Owners: the previous fix over-restricted valid contacts to meeting speaker links.
+  Stable desktop resolves an explicit speaker alias first, then an exact known
+  contact name. Server paths now do the same, never creating contacts from task
+  headings, retaining unresolved labels for review and preserving manual/edited/done
+  tasks. Ambiguous duplicate names remain unassigned.
+- Default summaries: server prompts discarded speaker names and left extraction
+  dependent on an open page. Summary/action-only prompts now retain saved speaker
+  labels/times, require structured action arrays and persist rows in the durable
+  server job transaction. Markdown list/table extraction remains compatible. No
+  transcript text/source/time is rewritten. Unknown action-only responses fail
+  without clearing previous tasks; an explicit empty array is a valid empty result.
+- Generate action items only: the shared meeting action section queues the selected
+  server LLM, preserving summary/title/notes and edited/manual/completed tasks.
+  The UI observer is account/meeting scoped; navigation does not cancel durable
+  server work. Server rows are authoritative, so opening an older summary cannot
+  run a frontend extraction that overwrites newer action-only results. Existing
+  legacy server summaries can be regenerated or use the new action-only option.
+- Standalone desktop also implements the command. A native-owned task uses the
+  configured LLM, bounded context batches, a 200 KB/25,000-row transcript cap and
+  ten-minute deadline. Its canonical transcript hash is checked inside the same
+  transaction that replaces untouched AI rows. WebView closure does not own those
+  writes; desktop-process restart recovery is not claimed for this native operation.
+
+Attachment regressions and processing depth:
+
+- Successful verification automatically admits a durable document-index job by
+  default. The private Indexing setting can disable it; AI-disabled attachments,
+  recording sidecars/audio and over-64-MiB parser inputs are excluded. Index/job
+  creation is transactional and active/completed work deduplicates. Finalization
+  retries (including verified duplicate uploads) retry admission without resending
+  bytes. A failed admission is reported without losing the verified original.
+  Startup repairs up to 500 eligible missed admissions; failed jobs remain visible
+  for explicit retry and an old successful index survives extraction failure.
+- `extract_named` incorrectly used the UUID storage path for unsupported formats;
+  it now uses the original safe filename and explicit filename-only metadata. Such
+  evidence is never semantically embedded or treated as document content. DOCX ZIPs
+  mislabeled `.doc` use normal XML parsing. Legacy binary Word supports a bounded
+  antiword child (30 seconds/output bound); Docker installs antiword. Windows-hosted
+  servers can set MEETILY_ANTIWORD to an installed converter. Missing conversion
+  produces an actionable filename-only result, not fabricated content. Reindex old
+  unsupported/UUID indexes after deployment to replace their extracted evidence.
+- Downloads provide a sanitized quoted ASCII filename plus RFC 5987 UTF-8 filename*,
+  preserving original bytes, owner checks, ranged playback and media inline behavior.
+- Attachment search carries filename, location, stable chunk/asset IDs and group
+  links in the desktop DTO. The command bar shows filenames and excerpts and opens
+  the correct attachment/chunk. One strongest passage per file prevents long CSVs
+  crowding out other files; overwhelmingly numeric/identifier-only evidence is
+  excluded from semantic ranking while numeric keyword queries still work. Short
+  place/person names and non-Latin prose remain semantic evidence. This heuristic
+  is not a guarantee of actual model relevance or exhaustive tabular reasoning.
+
+EmbeddingGemma parity and index lifecycle:
+
+The main desktop applies asymmetric prefixes: `task: search result | query: ...`
+and `title: ... | text: ...`. Server meeting/document/query requests previously sent
+raw strings. Both now share pure `embeddings/formatting.rs`. Server auto-detection
+uses EmbeddingGemma model names; administrators can choose Auto/Plain/EmbeddingGemma
+for aliases. Generic OpenAI embedding models remain raw. The formatted space gets a
+versioned model identity; old raw Gemma vectors cannot be mixed with new query
+vectors. Original stored passages remain unformatted. Reindex both meetings and
+attachments after deploying this format change. Index details warn when the active
+model/format identity differs. Endpoint/model discovery does not establish quality.
+
+P3 scale slice: `/api/v1/index-stats` computes private SQL aggregates for the active
+embedding identity, replacing repeated meeting-library downloads in settings.
+Provider addresses/keys are not exposed to members; safe format and identity
+metadata supports stale-index feedback. Contact/group membership and search remain
+account scoped. Configurable quotas/retention, broader fairness, backup/restore and
+real large-library/container qualification remain in the checklist.
+
+Qualification: generated synthetic HTTP embeddings/LLM responses establish input
+format, identity separation, task persistence/preservation, malformed-response refusal,
+source/owner contracts and account isolation. Synthetic converter fixtures establish
+bounded child/format behavior; no real resume, binary Word document or private
+recording was used. Real model retrieval/owner accuracy, Linux antiword execution,
+OCR, installed clients and deployed-server upgrade acceptance remain separate.
+
+Validation for this regression slice: 70 default server tests passed (five optional
+fixtures ignored); 539 native CUDA tests passed (18 optional fixtures ignored);
+108/108 isolated frontend files, TypeScript and final production web export passed.
+The later focused transport/ownership group passed 22 tests and the final formatted
+embedding/statistics integration fixture passed. Generated LLM/vector/converter
+fixtures establish interfaces and data ownership, not real model accuracy. Optional
+real audio/model fixtures and physical macOS/Linux/Unraid qualification were not
+run for this slice. No app installation or published release is implied by the
+separate staged RTX 5080 CUDA Test packaging worker.

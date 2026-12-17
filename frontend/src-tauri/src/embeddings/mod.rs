@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod config;
+pub mod formatting;
 pub mod indexer;
 pub mod provider;
 pub mod search;

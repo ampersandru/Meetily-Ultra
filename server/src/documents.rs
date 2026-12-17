@@ -29,25 +29,114 @@ pub fn child_main() -> bool {
     println!("{out}");
     true
 }
-pub async fn enqueue(app: &App, owner: &str, id: &str) -> Result<(), ApiError> {
-    let _lock = app.storage.lock().await;
-    let a = crate::library::own_asset(app, owner, id).await?;
-    if !a.complete
-        || a.size > 64 * 1024 * 1024
-        || !["attachment", "image", "video"].contains(&a.kind.as_str())
-        || a.key == a.name
+fn is_sidecar(a: &meetily_server_client::library::Asset) -> bool {
+    a.kind == "recording_metadata"
+        || (a.key == a.name
             && [
                 "metadata.json",
                 "transcript.json",
                 "transcripts.json",
                 "transcript.txt",
             ]
-            .contains(&a.name.as_str())
+            .contains(&a.name.as_str()))
+}
+async fn auto_index_enabled(app: &App, owner: &str) -> Result<bool, ApiError> {
+    let payload: Option<String> = sqlx::query_scalar(
+        "SELECT payload FROM workspace_documents WHERE owner_id=? AND kind='preferences' AND id='attachment-indexing'",
+    )
+    .bind(owner)
+    .fetch_optional(&app.db)
+    .await
+    .map_err(internal)?;
+    let Some(raw) = payload else {
+        return Ok(true);
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return Ok(true);
+    };
+    if val.get("autoIndex").and_then(Value::as_bool) == Some(false)
+        || val.get("enabled").and_then(Value::as_bool) == Some(false)
+    {
+        return Ok(false);
+    }
+    Ok(true)
+}
+/// Durable auto-index admission after verified attachment finalization.
+/// Never holds `app.storage` across caller recursion; respects user preferences and AI selection.
+pub async fn enqueue_auto(
+    app: &App,
+    owner: &str,
+    a: &meetily_server_client::library::Asset,
+) -> Result<bool, ApiError> {
+    if !a.complete || a.size > 64 * 1024 * 1024 || a.kind != "attachment" || is_sidecar(a) {
+        return Ok(false);
+    }
+    if !auto_index_enabled(app, owner).await? {
+        return Ok(false);
+    }
+    let _lock = app.storage.lock().await;
+    let existing_index: Option<(i64, i64)> = sqlx::query_as(
+        "SELECT enabled,indexed_at FROM attachment_indexes WHERE asset_id=? AND owner_id=?",
+    )
+    .bind(&a.id)
+    .bind(owner)
+    .fetch_optional(&app.db)
+    .await
+    .map_err(internal)?;
+    if let Some((enabled, indexed_at)) = existing_index {
+        if enabled == 0 || indexed_at > 0 {
+            return Ok(false);
+        }
+    }
+    let has_job: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM attachment_jobs WHERE asset_id=? AND owner_id=? AND state IN ('queued','running','done'))",
+    )
+    .bind(&a.id)
+    .bind(owner)
+    .fetch_one(&app.db)
+    .await
+    .map_err(internal)?;
+    if has_job {
+        return Ok(false);
+    }
+    let mut tx=app.db.begin().await.map_err(internal)?;
+    sqlx::query("INSERT INTO attachment_indexes(asset_id,owner_id,text,enabled,indexed_at) VALUES(?,?,'',1,0) ON CONFLICT(asset_id) DO NOTHING").bind(&a.id).bind(owner).execute(&mut *tx).await.map_err(internal)?;
+    sqlx::query(
+        "INSERT OR IGNORE INTO attachment_jobs(id,owner_id,asset_id,created_at) VALUES(?,?,?,?)",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(owner)
+    .bind(&a.id)
+    .bind(now())
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    Ok(true)
+}
+pub async fn enqueue(app: &App, owner: &str, id: &str) -> Result<(), ApiError> {
+    let _lock = app.storage.lock().await;
+    let a = crate::library::own_asset(app, owner, id).await?;
+    if !a.complete
+        || a.size > 64 * 1024 * 1024
+        || !["attachment", "image", "video"].contains(&a.kind.as_str())
+        || is_sidecar(&a)
     {
         return Err(ApiError(
             StatusCode::UNPROCESSABLE_ENTITY,
             "attachment_not_ready_or_exceeds_64mb",
         ));
+    }
+    let active: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM attachment_jobs WHERE asset_id=? AND owner_id=? AND state IN ('queued','running'))",
+    )
+    .bind(id)
+    .bind(owner)
+    .fetch_one(&app.db)
+    .await
+    .map_err(internal)?;
+    if active {
+        return Ok(());
     }
     sqlx::query("INSERT INTO attachment_indexes(asset_id,owner_id,text,enabled,indexed_at) VALUES(?,?,'',1,0) ON CONFLICT(asset_id) DO NOTHING").bind(id).bind(owner).execute(&app.db).await.map_err(internal)?;
     sqlx::query(
@@ -127,6 +216,39 @@ async fn ocr(path: &Path) -> Result<String, String> {
     .await?;
     String::from_utf8(bytes).map_err(|_| "ocr_output_not_utf8".into())
 }
+async fn legacy_doc_extract(
+    path: &Path,
+    name: &str,
+) -> Result<Vec<crate::document_parser::Part>, String> {
+    let program = std::env::var_os("MEETILY_ANTIWORD")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| "antiword".into());
+    let args = vec![
+        "-m".into(),
+        "UTF-8.txt".into(),
+        path.as_os_str().into(),
+    ];
+    match command(program, args, 30).await {
+        Ok(bytes) => {
+            let text = String::from_utf8(bytes).map_err(|_| "legacy_doc_output_not_utf8".to_string())?;
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return Err("legacy_doc_empty_output".into());
+            }
+            Ok(vec![crate::document_parser::Part {
+                location: "Legacy Word (.doc)".into(),
+                text: trimmed.to_string(),
+                filename_only: false,
+            }])
+        }
+        Err(e) if e == "document_tool_unavailable" => Ok(vec![crate::document_parser::Part {
+            location: "Filename only (legacy .doc converter unavailable; configure MEETILY_ANTIWORD or save as .docx)".into(),
+            text: crate::document_parser::safe_filename(Path::new(name)),
+            filename_only: true,
+        }]),
+        Err(e) => Err(format!("legacy_doc_{e}")),
+    }
+}
 async fn extract(
     app: &App,
     id: &str,
@@ -140,6 +262,7 @@ async fn extract(
         return Ok(vec![crate::document_parser::Part {
             location: "Image OCR".into(),
             text: ocr(&source).await?,
+            filename_only: false,
         }]);
     }
     if ["mp4", "webm", "mkv", "mov", "avi"].contains(&ext.as_str()) {
@@ -173,6 +296,7 @@ async fn extract(
             parts.push(crate::document_parser::Part {
                 location: format!("Video {}s", (i - 1) * 30),
                 text: ocr(&file).await?,
+                filename_only: false,
             });
         }
         return Ok(parts);
@@ -242,9 +366,13 @@ async fn extract(
                         .trim_start_matches("page-")
                 ),
                 text: ocr(&path).await?,
+                filename_only: false,
             });
         }
         return Ok(result);
+    }
+    if ext == "doc" && parts.iter().all(|p| p.filename_only) {
+        return legacy_doc_extract(&app.media.join(id), name).await;
     }
     Ok(parts)
 }
@@ -272,6 +400,21 @@ pub async fn worker(app: App) {
     )
     .execute(&app.db)
     .await;
+    // Recover completed attachments that missed auto-index admission across a crash.
+    if let Ok(rows) = sqlx::query(
+        "SELECT a.id, COALESCE(m.owner_id, g.owner_id) AS owner_id FROM library_assets a LEFT JOIN library_meetings m ON m.id=a.meeting_id LEFT JOIN library_groups g ON g.id=a.group_id WHERE a.complete=1 AND a.kind='attachment' AND a.size<=67108864 AND (m.id IS NULL OR m.deleted=0) AND COALESCE(m.owner_id, g.owner_id) IS NOT NULL AND NOT EXISTS(SELECT 1 FROM attachment_indexes i WHERE i.asset_id=a.id AND (i.indexed_at>0 OR i.enabled=0)) AND NOT EXISTS(SELECT 1 FROM attachment_jobs j WHERE j.asset_id=a.id) LIMIT 500",
+    )
+    .fetch_all(&app.db)
+    .await
+    {
+        for row in rows {
+            let asset_id: String = row.get("id");
+            let owner_id: String = row.get("owner_id");
+            if let Ok(asset) = crate::library::own_asset(&app, &owner_id, &asset_id).await {
+                let _ = enqueue_auto(&app, &owner_id, &asset).await;
+            }
+        }
+    }
     loop {
         match run_one(&app).await {
             Ok(true) => {}
@@ -355,15 +498,20 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
                     return Err("attachment_passage_limit_exceeded".into());
                 }
                 let chunk_text = chunk.iter().collect::<String>();
-                if !chunk_text.trim().is_empty() {
+                if !part.filename_only && !chunk_text.trim().is_empty() {
                     embeddable_indices.push(encoded.len());
                 }
-                encoded.push(json!({"location":part.location,"text":chunk_text}));
+                if part.filename_only {
+                    encoded.push(json!({"location":part.location,"text":chunk_text,"filename_only":true}));
+                } else {
+                    encoded.push(json!({"location":part.location,"text":chunk_text}));
+                }
             }
         }
         let began = std::time::Instant::now();
         let mut aggregate: Vec<f64> = vec![];
         let mut model_identity = None;
+        let mut input_format_name: Option<&'static str> = None;
         let mut embedded_count = 0usize;
         let total_embeddable = embeddable_indices.len();
         if configured && !embeddable_indices.is_empty() {
@@ -390,9 +538,10 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
                     .iter()
                     .map(|&idx| encoded[idx]["text"].as_str().unwrap_or("").to_string())
                     .collect::<Vec<_>>();
-                let (identity, vectors) = crate::processing::embed_batch(app, &batch_texts)
-                    .await
-                    .map_err(|_| "attachment_embedding_failed")?;
+                let (identity, input_format, vectors) =
+                    crate::processing::embed_batch_documents(app, &batch_texts, Some(&a.name))
+                        .await
+                        .map_err(|_| "attachment_embedding_failed")?;
                 for (&idx, vector) in batch_indices.iter().zip(vectors.into_iter()) {
                     if vector.len() > 4096 {
                         return Err("attachment_embedding_dimension_limit_4096".into());
@@ -410,6 +559,7 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
                     }
                     embedded_count += 1;
                     model_identity = Some(identity.clone());
+                    input_format_name = Some(input_format);
                     encoded[idx]["embedding"] = json!(vector);
                 }
                 tokio::task::yield_now().await;
@@ -426,6 +576,7 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
             }
             json!({
                 "model_identity": identity,
+                "input_format": input_format_name.unwrap_or("plain"),
                 "vector": aggregate,
                 "embedded_passages": embedded_count,
                 "total_passages": total_embeddable,

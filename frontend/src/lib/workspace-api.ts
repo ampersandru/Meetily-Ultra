@@ -222,6 +222,8 @@ export const updateActionItem = (item: Pick<ActionItem, 'id' | 'text' | 'done'> 
 export const deleteActionItem = (id: string) => invoke<void>('api_delete_action_item', { id });
 export const syncAiActionItems = (meetingId: string, items: ActionItemDraft[], sourceFingerprint: string) =>
   invoke<ActionItem[]>('api_sync_ai_action_items', { meetingId, items, sourceFingerprint });
+export const generateActionItems = (meetingId: string) =>
+  invoke<{ id?: string; process_id?: string; state?: string }>('api_generate_action_items', { meetingId });
 export const listUnsyncedActionMeetings = () => invoke<string[]>('api_list_unsynced_action_meetings');
 
 // ---- Meeting notes, audio, and Q&A ---------------------------------------------

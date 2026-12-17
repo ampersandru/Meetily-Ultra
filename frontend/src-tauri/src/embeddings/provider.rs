@@ -25,22 +25,7 @@ pub struct RemoteEmbeddingProbeResult {
     pub message: String,
 }
 
-/// Apply EmbeddingGemma2 asymmetric retrieval prefixes.
-pub fn format_for_embeddinggemma(text: &str, title: Option<&str>, is_query: bool) -> String {
-    if is_query {
-        format!("task: search result | query: {}", text.trim())
-    } else {
-        let title_str = title
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .unwrap_or("none");
-        format!(
-            "title: {} | text: {}",
-            title_str.chars().take(200).collect::<String>(),
-            text.trim()
-        )
-    }
-}
+pub use super::formatting::format_for_embeddinggemma;
 
 fn normalize_base_url(raw: &str) -> String {
     let trimmed = raw.trim().trim_end_matches('/');

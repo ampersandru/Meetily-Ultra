@@ -79,6 +79,7 @@ pub fn routes() -> Router<App> {
             get(read).put(write).delete(remove),
         )
         .route("/api/v1/search", post(search))
+        .route("/api/v1/index-stats",get(index_stats))
         .route("/api/v1/ask", post(ask))
         .route("/api/v1/ask-live", post(ask_live))
         .route("/api/v1/meetings/{id}/title", post(title))
@@ -235,6 +236,8 @@ pub struct Scope {
     #[serde(default)]
     history: Vec<Value>,
     attachment_ids: Option<Vec<String>>,
+    source_kinds: Option<Vec<String>>,
+    limit: Option<usize>,
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -248,6 +251,27 @@ struct Evidence {
     audio_start_time: Option<f64>,
     attachment_id: Option<String>,
     group_id: Option<String>,
+    filename: Option<String>,
+    chunk_id: Option<String>,
+    speaker: Option<String>,
+    timestamp: Option<String>,
+}
+fn is_low_semantic_attachment_text(text: &str) -> bool {
+    let mut prose_letters = 0usize;
+    let mut total_alnum = 0usize;
+    for token in text.split(|c: char| !c.is_alphanumeric()).filter(|s| !s.is_empty()) {
+        let len = token.chars().count();
+        total_alnum += len;
+        let alpha = token.chars().filter(|c| c.is_alphabetic()).count();
+        let digits = token.chars().filter(|c| c.is_ascii_digit()).count();
+        let hex_like = len >= 6 && digits > 0 && token.chars().all(|c| c.is_ascii_hexdigit());
+        if alpha >= 3 && alpha * 2 >= len && !hex_like {
+            prose_letters += alpha;
+        }
+    }
+    // Keep short place/person names and non-Latin prose; suppress identifier or
+    // overwhelmingly numeric evidence for semantic queries, not for keyword search.
+    prose_letters == 0 || prose_letters * 3 < total_alnum
 }
 fn evidence_error(error:&sqlx::Error,fallback:&'static str)->ApiError{if crate::sqlite_temp::is_temp_path_error(error){ApiError(StatusCode::SERVICE_UNAVAILABLE,"storage_temp_unavailable")}else{eprintln!("Evidence query failed: {error}");ApiError(StatusCode::INTERNAL_SERVER_ERROR,fallback)}}
 async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>, ApiError> {
@@ -257,6 +281,10 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
     {
         return Err(invalid());
     }
+    if let Some(kinds)=&scope.source_kinds {
+        if kinds.len()>12 || kinds.iter().any(|k|!["person","group","meeting","action","transcript","summary","notes","image","video","bookmark","highlight","attachment"].contains(&k.as_str())){return Err(invalid());}
+        if kinds.is_empty(){return Ok(vec![]);}
+    }
     // Bound individual rows and accumulated evidence with paged owner-scoped retrieval.
     // Avoid json_each and giant fetch_all scans over the library.
     let mut meeting_rows = vec![];
@@ -264,7 +292,7 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
     let mut offset = 0i64;
     let mut scanned_bytes = 0usize;
     while scanned < 500 && scanned_bytes <= 8_388_608 {
-        let mut query=sqlx::QueryBuilder::<sqlx::Sqlite>::new("SELECT id,title,group_id,content FROM library_meetings WHERE owner_id=");
+        let mut query=sqlx::QueryBuilder::<sqlx::Sqlite>::new("SELECT id,title,created_at,group_id,content FROM library_meetings WHERE owner_id=");
         query.push_bind(owner).push(" AND deleted=0 AND status='ready' AND length(CAST(content AS BLOB))<=8388608");
         if let Some(id)=&scope.meeting_id{query.push(" AND id=").push_bind(id);}
         if let Some(groups)=&scope.group_ids{
@@ -352,6 +380,7 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
         let content: Value = serde_json::from_str(&raw)
             .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "meeting_evidence_invalid"))?;
         let title: String = row.get("title");
+        let created_at: String = row.get("created_at");
         let mut meeting_passage_scores: Vec<(String, Option<String>, String, f32)> = vec![];
         let mut legacy_meeting_score: Option<f32> = None;
         if let Some((identity, query_vec)) = &embedding {
@@ -438,6 +467,10 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
                         audio_start_time: t["audio_start_time"].as_f64().or(t["start"].as_f64()),
                         attachment_id: None,
                         group_id: group.clone(),
+                        filename: None,
+                        chunk_id: None,
+                        speaker: t["speaker"].as_str().map(str::to_owned),
+                        timestamp: Some(created_at.clone()),
                     },
                     raw_vector,
                     ranking_kind: "transcript".into(),
@@ -479,6 +512,10 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
                             audio_start_time: None,
                             attachment_id: None,
                             group_id: group.clone(),
+                            filename: None,
+                            chunk_id: None,
+                            speaker: None,
+                            timestamp: Some(created_at.clone()),
                         },
                         raw_vector,
                         ranking_kind: kind.into(),
@@ -506,6 +543,10 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
                                 audio_start_time: None,
                                 attachment_id: None,
                                 group_id: group.clone(),
+                                filename: None,
+                                chunk_id: None,
+                                speaker: None,
+                                timestamp: Some(created_at.clone()),
                             },
                             raw_vector: Some(score),
                             ranking_kind: "meeting".into(),
@@ -647,7 +688,7 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
                         .map(|part| json!({"text":part.iter().collect::<String>()}))
                         .collect()
                 });
-                for part in parts {
+                for (part_index, part) in parts.into_iter().enumerate() {
                     let snippet = part["text"]
                         .as_str()
                         .unwrap_or("")
@@ -663,7 +704,9 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
                     if is_ocr && !query.trim().is_empty() && !crate::ranking::useful_ocr(&snippet, query) {
                         continue;
                     }
-                    let raw_vector = if compatible {
+                    let filename_only=part["filename_only"].as_bool()==Some(true) || location.as_deref().is_some_and(|l|l.starts_with("Filename only"));
+                    let suppress_semantic = filename_only || (!is_ocr && is_low_semantic_attachment_text(&snippet));
+                    let raw_vector = if compatible && !suppress_semantic {
                         if let Some((_, query_vec)) = &embedding {
                             if let Some(vec) = part["embedding"].as_array().and_then(|v| json_vec_f32(v)) {
                                 crate::ranking::cosine(query_vec, &vec)
@@ -690,6 +733,10 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
                             audio_start_time: None,
                             attachment_id: Some(id.clone()),
                             group_id: group.clone(),
+                            filename: Some(name.clone()),
+                            chunk_id: Some(format!("{id}:{part_index}")),
+                            speaker: None,
+                            timestamp: None,
                         },
                         raw_vector,
                         ranking_kind: ranking_kind.into(),
@@ -705,14 +752,24 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
             att_offset += page_len as i64;
         }
     }
+    if let Some(kinds) = &scope.source_kinds {
+        output.retain(|c| kinds.contains(&c.evidence.source_type));
+    }
     let terms: Vec<String> = query
         .split_whitespace()
         .map(str::to_lowercase)
-        .filter(|v| v.len() > 2)
+        .filter(|v| v.len() > 2 || v.chars().any(|c| c.is_ascii_digit()))
         .take(40)
         .collect();
     let keyword = |e: &Evidence| {
-        let text = format!("{} {}", e.meeting_title, e.snippet).to_lowercase();
+        let text = format!(
+            "{} {} {} {}",
+            e.meeting_title,
+            e.filename.as_deref().unwrap_or(""),
+            e.location.as_deref().unwrap_or(""),
+            e.snippet
+        )
+        .to_lowercase();
         terms.iter().filter(|t| text.contains(t.as_str())).count() as f64
     };
     let score = |c: &Candidate| {
@@ -730,7 +787,12 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
         output.retain(|c| score(c) > 0.0);
     }
     output.sort_by(|a, b| score(b).total_cmp(&score(a)));
-    output.truncate(30);
+    let mut seen_attachments = std::collections::HashSet::new();
+    output.retain(|c| match &c.evidence.attachment_id {
+        Some(id) => seen_attachments.insert(id.clone()),
+        None => true,
+    });
+    output.truncate(scope.limit.unwrap_or(30).clamp(1, 100));
     Ok(output.into_iter().map(|c| c.evidence).collect())
 }
 async fn search(
@@ -1286,7 +1348,7 @@ async fn index_detail(
             let text: String = row.get("text");
             if let Some(parts) = parts {
                 return Ok(Json(
-                    json!({"aiEnabled":row.get::<i64,_>("enabled")!=0,"status":"indexed","incompleteCoverage":incomplete_coverage,"embeddedPassages":embedded_passages,"totalPassages":total_passages,"chunks":parts.iter().enumerate().map(|(i,p)|json!({"id":format!("{id}:{i}"),"location":p["location"],"text":p["text"],"time":p["location"].as_str().and_then(|s|s.strip_prefix("Video ")).and_then(|s|s.strip_suffix('s')).and_then(|s|s.parse::<f64>().ok()),"preview":false})).collect::<Vec<_>>()}),
+                    json!({"aiEnabled":row.get::<i64,_>("enabled")!=0,"status":"indexed","incompleteCoverage":incomplete_coverage,"embeddedPassages":embedded_passages,"totalPassages":total_passages,"chunks":parts.iter().enumerate().map(|(i,p)|json!({"id":format!("{id}:{i}"),"location":p["location"],"text":p["text"],"filename_only":p["filename_only"].as_bool().unwrap_or(false),"time":p["location"].as_str().and_then(|s|s.strip_prefix("Video ")).and_then(|s|s.strip_suffix('s')).and_then(|s|s.parse::<f64>().ok()),"preview":false})).collect::<Vec<_>>()}),
                 ));
             }
             json!({"aiEnabled":row.get::<i64,_>("enabled")!=0,"status":if row.get::<i64,_>("indexed_at")>0{"indexed"}else{"stored"},"chunks":text.chars().collect::<Vec<_>>().chunks(1800).enumerate().map(|(index,part)|json!({"id":format!("{id}:{index}"),"location":format!("Text chunk {}",index+1),"text":part.iter().collect::<String>(),"time":null,"preview":false})).collect::<Vec<_>>()})
@@ -1301,4 +1363,18 @@ fn json_vec_f32(saved: &[Value]) -> Option<Vec<f32>> {
         .map(|v| v.as_f64().filter(|n| n.is_finite()).map(|n| n as f32))
         .collect::<Option<Vec<_>>>()?;
     (!vector.is_empty()).then_some(vector)
+}
+
+async fn index_stats(State(app):State<App>,headers:HeaderMap)->Result<Json<Value>,ApiError>{
+ let(user,_)=app.authenticate(&headers).await?;
+ let raw:Option<String>=sqlx::query_scalar("SELECT config FROM model_providers WHERE kind='embed' ORDER BY (id=(SELECT provider_id FROM model_defaults WHERE kind='embed')) DESC,id LIMIT 1").fetch_optional(&app.db).await.map_err(internal)?;
+ let p=raw.map(|s|serde_json::from_str::<crate::processing::Provider>(&s)).transpose().map_err(internal)?;
+ let identity=p.as_ref().map(crate::processing::embedding_model_identity).unwrap_or_default();
+ // Aggregate in SQL: polling settings must not transfer every meeting/summary.
+ let row=sqlx::query("SELECT count(*) AS total, COALESCE(sum(CASE WHEN json_extract(content,'$.metadata.embedding.model_identity')=? AND COALESCE(json_array_length(content,'$.metadata.embedding.vector'),0)>0 THEN 1 ELSE 0 END),0) AS indexed, COALESCE(sum(CASE WHEN json_extract(content,'$.metadata.embedding.model_identity')=? AND COALESCE(json_array_length(content,'$.metadata.embedding.vector'),0)>0 THEN COALESCE(json_array_length(content,'$.metadata.embedding.passages'),1) ELSE 0 END),0) AS chunks FROM library_meetings WHERE owner_id=? AND deleted=0").bind(&identity).bind(&identity).bind(&user.id).fetch_one(&app.db).await.map_err(internal)?;
+ Ok(Json(json!({"totalMeetings":row.get::<i64,_>("total"),"indexedMeetings":row.get::<i64,_>("indexed"),"totalChunks":row.get::<i64,_>("chunks"),"activeModelId":p.as_ref().map(|p|p.model.as_str()),"inputFormat":p.as_ref().map(crate::processing::embedding_input_format).map(|f|f.as_str())})))
+}
+
+#[cfg(test)]mod attachment_semantic_quality {use super::*;
+ #[test]fn short_names_are_evidence_but_numeric_identifiers_are_not(){assert!(!is_low_semantic_attachment_text("Boston"));assert!(!is_low_semantic_attachment_text("Boston, MA"));assert!(is_low_semantic_attachment_text("550e8400-e29b-41d4-a716-446655440000"));assert!(is_low_semantic_attachment_text("855,5286.400,99.787,2997.802,2997.908,99.927"));}
 }

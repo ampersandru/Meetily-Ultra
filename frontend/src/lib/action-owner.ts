@@ -82,10 +82,9 @@ export function syncServerActionItems(
     if (!text || seen.has(key)) continue;
     seen.add(key);
     const ownerLabel = typeof draft.ownerLabel === 'string' && draft.ownerLabel.trim() ? draft.ownerLabel.trim() : null;
-    // Generated headings are not assignments. AI ownership needs a contact linked
-    // to this meeting's named speech; the manual picker can still assign any contact.
-    const linkedIds=new Set(meetingSpeakerLinks.map(l=>l.personId??l.person_id));
-    const resolved = resolveActionOwner(ownerLabel, null, meetingSpeakerLinks, contacts.filter(c=>linkedIds.has(c.id)));
+    // Generated headings are not assignments. Resolve first against explicit
+    // meeting speaker links, then exact unique known account contacts.
+    const resolved = resolveActionOwner(ownerLabel, null, meetingSpeakerLinks, contacts);
     added.push({
       ...draft,
       id: crypto.randomUUID(),
@@ -108,12 +107,15 @@ export function syncServerActionItems(
 }
 
 /** Read-time compatibility repair; the saved draft remains available for review. */
-export function safeGeneratedOwner(a:Record<string,any>,links:MeetingSpeakerLink[]){
+export function safeGeneratedOwner(a:Record<string,any>,links:MeetingSpeakerLink[],contacts?:KnownContact[]){
  if(a.source!=='ai'||a.edited||a.done)return a;
  if(!Array.isArray(links))links=[];
  const id=a.personId??a.person_id;
  const label=a.ownerLabel??a.owner_label;
+ const knownContacts=Array.isArray(contacts)?contacts:[];
+ const knownById=id?knownContacts.some(c=>c.id===id):false;
+ const knownByName=!id&&typeof label==='string'&&isPersonName(label)&&knownContacts.filter(c=>normalizePersonName(c.displayName)===normalizePersonName(label)).length===1;
  const linked=id?links.some(l=>(l.personId??l.person_id)===id):links.some(l=>normalizePersonName(l.speakerLabel??l.speaker_label??'')===normalizePersonName(String(label??'')));
- if(linked||/^(you|me)$/i.test(String(label??'')))return a;
+ if(linked||knownById||knownByName||/^(you|me)$/i.test(String(label??'')))return a;
  return {...a,personId:null,person_id:null,personName:null,ownerLabel:null,owner_label:null,unresolvedOwnerLabel:a.unresolvedOwnerLabel??label};
 }

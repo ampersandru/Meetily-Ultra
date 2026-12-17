@@ -328,13 +328,15 @@ impl ActionItemsRepository {
     /// Replaces the meeting's untouched AI items with a fresh extraction.
     /// Items the user created, edited, or checked off are kept, and a draft
     /// that repeats one of them is skipped.
-    pub async fn sync_ai(
-        pool: &SqlitePool,
-        meeting_id: &str,
-        drafts: Vec<ActionItemDraft>,
-        source_fingerprint: &str,
-    ) -> Result<Vec<ActionItemView>, sqlx::Error> {
-        let mut tx = pool.begin().await?;
+    pub async fn sync_ai(pool:&SqlitePool,meeting_id:&str,drafts:Vec<ActionItemDraft>,source_fingerprint:&str)->Result<Vec<ActionItemView>,sqlx::Error>{
+        Self::sync_ai_guarded(pool,meeting_id,drafts,source_fingerprint,None).await
+    }
+    pub(crate) async fn sync_ai_guarded(pool:&SqlitePool,meeting_id:&str,drafts:Vec<ActionItemDraft>,source_fingerprint:&str,expected_transcript:Option<&str>)->Result<Vec<ActionItemView>,sqlx::Error>{
+        let mut tx=pool.begin().await?;
+        if let Some(expected)=expected_transcript {
+            let current=crate::action_items_generate::transcript_hash_in_tx(&mut tx,meeting_id).await?;
+            if current!=expected{return Err(sqlx::Error::Protocol("Transcript changed while generating action items; please try again".into()));}
+        }
         let exists: Option<String> = sqlx::query_scalar("SELECT id FROM meetings WHERE id = ?")
             .bind(meeting_id)
             .fetch_optional(&mut *tx)

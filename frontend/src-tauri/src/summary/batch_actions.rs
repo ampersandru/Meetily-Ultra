@@ -59,7 +59,7 @@ fn none(s: &str) -> bool {
         "none" | "n/a" | "no action items" | "no actions" | "no tasks"
     )
 }
-fn parse(markdown: &str) -> (Vec<ActionItemDraft>, String, bool) {
+pub(crate) fn parse(markdown: &str) -> (Vec<ActionItemDraft>, String, bool) {
     let lines: Vec<&str> = markdown.lines().collect();
     let mut keep = vec![true; lines.len()];
     let mut drafts = vec![];

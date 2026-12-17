@@ -680,3 +680,12 @@ protect serialized notes and autosave recovery; `group-layout-storage.ts` and
 `processing.rs` / `translations.rs`. Contracts, regression coverage and limits:
 [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md); user acceptance/open P1–P3 gates:
 [SERVER_PARITY_CHECKLIST.md](SERVER_PARITY_CHECKLIST.md).
+
+Group attendance projection is in `lib/group-presence.ts`. Durable server task
+extraction/ownership is in `server/src/post_call.rs` / `processing.rs`; standalone
+only-action generation is owned by `action_items_generate.rs` and the guarded
+`ActionItemsRepository` transaction. Shared Gemma prefixes: `embeddings/formatting.rs`.
+Verified attachment admission and download names: `server/src/library.rs` /
+`documents.rs`; filename-only/legacy Word evidence: `document_parser.rs` and bounded
+antiword extraction. Server index stats are SQL aggregates in `workspace.rs`.
+Compare-to-main findings and qualification limits: [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md).

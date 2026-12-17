@@ -82,6 +82,7 @@ pub mod paths;
 pub mod state;
 pub mod summary;
 mod meeting_batch;
+mod action_items_generate;
 mod transcript_editor;
 mod meeting_tools;
 mod import_queue;
@@ -951,6 +952,7 @@ pub fn run() {
             database::repositories::action_item::api_delete_action_item,
             database::repositories::action_item::api_sync_ai_action_items,
             database::repositories::action_item::api_list_unsynced_action_meetings,
+            action_items_generate::api_generate_action_items,
             database::repositories::meeting_notes::api_get_meeting_notes,
             database::repositories::meeting_notes::api_save_meeting_notes,
             api::api_get_meeting_audio,

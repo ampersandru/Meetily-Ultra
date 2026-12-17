@@ -1157,3 +1157,215 @@ async fn server_retrieval_ranking_parity_grounds_passages_filters_ocr_and_is_hon
     handle.abort();
     state.close().await;
 }
+
+
+#[tokio::test]
+async fn attachment_auto_queue_is_durable_deduplicated_respects_preferences_and_filters_numeric_csv_semantic_noise() {
+    let _fixture = DOCUMENT_FIXTURE.lock().await;
+    use axum::routing::post;
+    use sha2::{Digest, Sha256};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/v1", listener.local_addr().unwrap());
+    let provider = Router::new().route(
+        "/v1/embeddings",
+        post(|Json(body): Json<Value>| async move {
+            let inputs = body["input"]
+                .as_array()
+                .cloned()
+                .unwrap_or_else(|| vec![body["input"].clone()]);
+            let data = inputs
+                .iter()
+                .enumerate()
+                .map(|(i, item)| {
+                    let text = item.as_str().unwrap_or("").to_lowercase();
+                    // Give both semantic prose and numeric CSV distractor high similarity
+                    // to verify noise filtering rather than relying on mock vectors.
+                    let vec = if text.contains("car") || text.contains("vehicle") || text.contains("cooling") || text.contains("thermal") || text.contains("550e8400") {
+                        vec![1.0, 0.0]
+                    } else {
+                        vec![0.0, 1.0]
+                    };
+                    json!({"index": i, "embedding": vec})
+                })
+                .collect::<Vec<_>>();
+            Json(json!({"data": data}))
+        }),
+    );
+    let handle = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+
+    let temp = tempfile::tempdir().unwrap();
+    let db = temp.path().join("autoqueue.sqlite3");
+    let state = App::open(&db).await.unwrap();
+    state.bootstrap("admin", "synthetic-password".into()).await.unwrap();
+    let app = router(state.clone());
+    let token = req(&app, "POST", "/api/v1/session", "", json!({"username":"admin","password":"synthetic-password"})).await.1["token"].as_str().unwrap().to_owned();
+    assert_eq!(
+        req(&app, "PUT", "/api/v1/providers", &token, json!({"id":"embed","kind":"embed","protocol":"openai","base_url":address,"model":"fixture"})).await.0,
+        StatusCode::OK
+    );
+
+    let g = req(&app, "POST", "/api/v1/groups", &token, json!({"name":"Docs"})).await.1;
+    let gid = g["id"].as_str().unwrap();
+
+    let prose = b"Electric vehicle battery thermal management improves range in winter conditions.";
+    let csv_noise = b"1001,550e8400-e29b-41d4-a716-446655440000,42.50,99.10\n1002,660e8400-e29b-41d4-a716-446655440001,43.75,98.20\n";
+    let audio = b"RIFF....WAVE";
+
+    let mut asset_ids = vec![];
+    for (key, name, kind, data) in [
+        ("att:prose", "thermal-notes.txt", "attachment", prose.as_slice()),
+        ("att:csv", "metrics.csv", "attachment", csv_noise.as_slice()),
+        ("metadata.json", "metadata.json", "attachment", b"{\"sidecar\":true}".as_slice()),
+        ("aud:1", "clip.wav", "audio", audio.as_slice()),
+    ] {
+        let hash = hex::encode(Sha256::digest(data));
+        let a = req(&app, "POST", &format!("/api/v1/groups/{gid}/assets"), &token, json!({"key":key,"name":name,"kind":kind,"size":data.len(),"sha256":hash})).await.1;
+        let aid = a["id"].as_str().unwrap().to_owned();
+        let status = app.clone().oneshot(Request::builder().method("PUT").uri(format!("/api/v1/assets/{aid}/chunks?offset=0")).header("authorization", format!("Bearer {token}")).body(Body::from(data.to_vec())).unwrap()).await.unwrap().status();
+        assert_eq!(status, StatusCode::OK);
+        // Finalize twice to verify duplicate finalize does not double-queue.
+        for _ in 0..2 {
+            assert_eq!(req(&app, "POST", &format!("/api/v1/assets/{aid}/finalize"), &token, Value::Null).await.0, StatusCode::OK);
+        }
+        asset_ids.push(aid);
+    }
+
+    // Only the 2 real attachments should be auto-queued (not sidecar metadata.json or audio).
+    let jobs = req(&app, "GET", "/api/v1/jobs", &token, Value::Null).await.1;
+    let att_jobs: Vec<_> = jobs.as_array().unwrap().iter().filter(|j| j["kind"] == "attachment_index").collect();
+    assert_eq!(att_jobs.len(), 2, "expected exactly 2 auto-queued jobs: {att_jobs:?}");
+
+    // Persist across restart before running worker.
+    drop(app);
+    state.close().await;
+    let state = App::open(&db).await.unwrap();
+    let app = router(state.clone());
+    std::env::set_var("MEETILY_DOCUMENT_BIN", env!("CARGO_BIN_EXE_meetily-server"));
+    assert!(meetily_server::documents::run_one(&state).await.unwrap());
+    assert!(meetily_server::documents::run_one(&state).await.unwrap());
+    assert!(!meetily_server::documents::run_one(&state).await.unwrap());
+    std::env::remove_var("MEETILY_DOCUMENT_BIN");
+
+    // Semantic natural-language query returns prose attachment with filename, not numeric/UUID CSV noise.
+    let sem = req(&app, "POST", "/api/v1/search", &token, json!({"query":"car cooling","mode":"semantic","groupIds":[gid]})).await;
+    assert_eq!(sem.0, StatusCode::OK);
+    let sem_arr = sem.1.as_array().unwrap();
+    assert_eq!(sem_arr.len(), 1, "numeric CSV noise should be filtered in semantic mode: {sem_arr:?}");
+    assert_eq!(sem_arr[0]["filename"], "thermal-notes.txt");
+    assert!(sem_arr[0]["chunkId"].as_str().unwrap().starts_with(&asset_ids[0]));
+
+    // Explicit numeric keyword query still finds the CSV row.
+    let kw = req(&app, "POST", "/api/v1/search", &token, json!({"query":"42.50","mode":"keyword","groupIds":[gid]})).await;
+    assert_eq!(kw.0, StatusCode::OK);
+    let kw_arr = kw.1.as_array().unwrap();
+    assert_eq!(kw_arr.len(), 1, "explicit numeric keyword should still match: {kw_arr:?}");
+    assert_eq!(kw_arr[0]["filename"], "metrics.csv");
+
+    // Respect explicit user preference disabling auto-indexing.
+    assert_eq!(
+        req(&app, "PUT", "/api/v1/workspace/preferences/attachment-indexing", &token, json!({"revision":0,"data":{"autoIndex":false}})).await.0,
+        StatusCode::OK
+    );
+    let extra = b"Should not auto queue when disabled.";
+    let extra_a = req(&app, "POST", &format!("/api/v1/groups/{gid}/assets"), &token, json!({"key":"att:off","name":"manual.txt","kind":"attachment","size":extra.len(),"sha256":hex::encode(Sha256::digest(extra))})).await.1;
+    let extra_id = extra_a["id"].as_str().unwrap();
+    let _ = app.clone().oneshot(Request::builder().method("PUT").uri(format!("/api/v1/assets/{extra_id}/chunks?offset=0")).header("authorization", format!("Bearer {token}")).body(Body::from(extra.to_vec())).unwrap()).await.unwrap();
+    assert_eq!(req(&app, "POST", &format!("/api/v1/assets/{extra_id}/finalize"), &token, Value::Null).await.0, StatusCode::OK);
+    assert!(!meetily_server::documents::run_one(&state).await.unwrap());
+
+    handle.abort();
+    state.close().await;
+}
+
+#[tokio::test]
+async fn summary_persists_action_items_durably_and_action_items_only_preserves_summary_and_isolation() {
+    use axum::routing::post;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/v1", listener.local_addr().unwrap());
+    let provider = Router::new().route(
+        "/v1/chat/completions",
+        post(|Json(body): Json<Value>| async move {
+            let system = body["messages"][0]["content"].as_str().unwrap_or("");
+            assert!(body["messages"][1]["content"].as_str().unwrap().contains("Jordan Lee: "),"LLM must see explicit saved speaker names");
+            if !system.starts_with("Extract only"){assert!(system.contains("action_items (required array"));}
+            let content = if system.starts_with("Extract only concrete action items") {
+                json!({
+                    "action_items": [
+                        {"text": "Publish release notes", "owner": "Jordan Lee", "due": "Friday"},
+                        {"text": "Audit headings", "owner": "Key Decisions", "due": null}
+                    ]
+                })
+                .to_string()
+            } else {
+                json!({
+                    "title": "Sprint sync",
+                    "brief": "Discussed sprint deliverables.",
+                    "tags": ["Sprint"],
+                    "markdown": "## Summary\nDiscussed sprint deliverables.\n\n## Action Items\n- Jordan Lee: Share roadmap\n- Key Decisions: Review timeline"
+                })
+                .to_string()
+            };
+            Json(json!({"choices":[{"message":{"content":content}}]}))
+        }),
+    );
+    let handle = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+    let temp = tempfile::tempdir().unwrap();
+    let state = App::open(&temp.path().join("actions_durable.sqlite3")).await.unwrap();
+    state.bootstrap("admin", "synthetic-password".into()).await.unwrap();
+    let app = router(state.clone());
+    let admin_token = req(&app, "POST", "/api/v1/session", "", json!({"username":"admin","password":"synthetic-password"})).await.1["token"].as_str().unwrap().to_owned();
+    assert_eq!(req(&app, "POST", "/api/v1/users", &admin_token, json!({"username":"member","password":"member-password","role":"member"})).await.0, StatusCode::CREATED);
+    let member_token = req(&app, "POST", "/api/v1/session", "", json!({"username":"member","password":"member-password"})).await.1["token"].as_str().unwrap().to_owned();
+    assert_eq!(req(&app, "PUT", "/api/v1/providers", &admin_token, json!({"id":"summary","kind":"summary","protocol":"openai","base_url":address,"model":"fixture"})).await.0, StatusCode::OK);
+    assert_eq!(req(&app, "PUT", "/api/v1/workspace/contacts/c-jordan", &admin_token, json!({"revision":0,"data":{"displayName":"Jordan Lee"}})).await.0, StatusCode::OK);
+    let meeting = req(&app, "POST", "/api/v1/meetings", &admin_token, json!({
+        "recording_id": "durable-actions",
+        "title": "Original Title",
+        "created_at": "2026-12-18",
+        "duration_seconds": 10.0,
+        "content": {
+            "notes": {"markdown": "My private notes"},
+            "transcripts": [{"id": "t1", "speaker": "Jordan Lee", "text": "I will share the roadmap and publish release notes.", "audio_start_time": 0.0}],
+            "metadata": {"remote_summary": true, "title_manual": false}
+        }
+    })).await.1;
+    let mid = meeting["id"].as_str().unwrap();
+    assert_eq!(req(&app, "POST", &format!("/api/v1/meetings/{mid}/finalize"), &admin_token, Value::Null).await.0, StatusCode::OK);
+    assert!(meetily_server::processing::run_one(&state).await.unwrap());
+
+    // Durable server-side extraction without any frontend page open.
+    let actions = req(&app, "GET", "/api/v1/actions", &admin_token, Value::Null).await.1;
+    let arr = actions.as_array().unwrap();
+    assert_eq!(arr.len(), 2);
+    assert_eq!(arr[0]["text"], "Share roadmap");
+    assert_eq!(arr[0]["personId"], "c-jordan");
+    assert_eq!(arr[1]["text"], "Review timeline");
+    assert!(arr[1]["personId"].is_null());
+    assert_eq!(arr[1]["unresolvedOwnerLabel"], "Key Decisions");
+
+    // Account isolation: member cannot see admin's actions or enqueue action_items job.
+    assert!(req(&app, "GET", "/api/v1/actions", &member_token, Value::Null).await.1.as_array().unwrap().is_empty());
+    assert_eq!(req(&app, "POST", &format!("/api/v1/meetings/{mid}/jobs"), &member_token, json!({"kind":"action_items"})).await.0, StatusCode::NOT_FOUND);
+
+    // Add a manual task and run action_items-only job; summary, title, notes, and manual task are preserved.
+    let mut detail = req(&app, "GET", &format!("/api/v1/meetings/{mid}"), &admin_token, Value::Null).await.1;
+    let saved_summary = detail["content"]["summary"].clone();
+    let saved_title = detail["title"].clone();
+    let saved_notes = detail["content"]["notes"].clone();
+    detail["content"]["metadata"]["action_items"].as_array_mut().unwrap().push(json!({"id":"manual-1","text":"Manual task","source":"user","edited":true,"done":false,"position":99}));
+    let updated = req(&app, "PUT", &format!("/api/v1/meetings/{mid}"), &admin_token, json!({"revision":detail["revision"],"title":detail["title"],"group_id":detail["group_id"],"content":detail["content"]})).await.1;
+    assert_eq!(req(&app, "POST", &format!("/api/v1/meetings/{mid}/jobs"), &admin_token, json!({"kind":"action_items","revision":updated["revision"]})).await.0, StatusCode::OK);
+    assert!(meetily_server::processing::run_one(&state).await.unwrap());
+
+    let after = req(&app, "GET", &format!("/api/v1/meetings/{mid}"), &admin_token, Value::Null).await.1;
+    assert_eq!(after["content"]["summary"], saved_summary);
+    assert_eq!(after["title"], saved_title);
+    assert_eq!(after["content"]["notes"], saved_notes);
+    let texts: Vec<&str> = after["content"]["metadata"]["action_items"].as_array().unwrap().iter().filter_map(|a| a["text"].as_str()).collect();
+    assert!(texts.contains(&"Manual task"));
+    assert!(texts.contains(&"Publish release notes"));
+    assert!(!texts.contains(&"Share roadmap"));
+
+    handle.abort();
+    state.close().await;
+}

@@ -698,3 +698,108 @@ async fn default_layout_is_atomic_private_and_keeps_existing_inheritance(){
     assert_eq!(req(&app,"GET",&path,&token,Value::Null).await.1["metadata"]["layout"],json!(["all"]));
     state.close().await;
 }
+
+#[tokio::test]
+async fn content_disposition_includes_safe_ascii_and_rfc5987_unicode_filenames_and_preserves_media_inline() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = App::open(&temp.path().join("disp.sqlite3")).await.unwrap();
+    state
+        .bootstrap("admin", "synthetic-test-password".into())
+        .await
+        .unwrap();
+    let app = router(state.clone());
+    let admin = login(&app, "admin").await;
+    assert_eq!(
+        req(
+            &app,
+            "POST",
+            "/api/v1/users",
+            &admin,
+            json!({"username":"other","password":"synthetic-test-password","role":"member"}),
+        )
+        .await
+        .0,
+        StatusCode::CREATED
+    );
+    let other = login(&app, "other").await;
+    let g = req(&app, "POST", "/api/v1/groups", &admin, json!({"name":"Files"})).await.1;
+    let gid = g["id"].as_str().unwrap();
+
+    for (key, name, kind, expected_disp, expected_rfc5987) in [
+        (
+            "csv",
+            "report.csv",
+            "attachment",
+            "attachment; filename=\"report.csv\"",
+            "filename*=UTF-8''report.csv",
+        ),
+        (
+            "unicode",
+            "café \"quoted\" résumé.csv",
+            "attachment",
+            "attachment; filename=\"caf_ _quoted_ r_sum_.csv\"",
+            "filename*=UTF-8''caf%C3%A9%20%22quoted%22%20r%C3%A9sum%C3%A9.csv",
+        ),
+        (
+            "media",
+            "clip.wav",
+            "audio",
+            "inline; filename=\"clip.wav\"",
+            "filename*=UTF-8''clip.wav",
+        ),
+    ] {
+        let data = b"synthetic-content-bytes";
+        let hash = hex::encode(Sha256::digest(data));
+        let asset = req(
+            &app,
+            "POST",
+            &format!("/api/v1/groups/{gid}/assets"),
+            &admin,
+            json!({"key":key,"name":name,"kind":kind,"size":data.len(),"sha256":hash}),
+        )
+        .await
+        .1;
+        let aid = asset["id"].as_str().unwrap();
+        let put_status = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/assets/{aid}/chunks?offset=0"))
+                    .header("authorization", format!("Bearer {admin}"))
+                    .body(Body::from(data.to_vec()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(put_status, StatusCode::OK);
+        assert_eq!(
+            req(&app, "POST", &format!("/api/v1/assets/{aid}/finalize"), &admin, Value::Null).await.0,
+            StatusCode::OK
+        );
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/assets/{aid}/content"))
+                    .header("authorization", format!("Bearer {admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let cd = resp.headers()["content-disposition"].to_str().unwrap().to_owned();
+        assert!(cd.contains(expected_disp), "got: {cd}");
+        assert!(cd.contains(expected_rfc5987), "got: {cd}");
+        assert!(!cd.contains('\r') && !cd.contains('\n'));
+
+        // Other account cannot read.
+        assert_eq!(
+            req(&app, "GET", &format!("/api/v1/assets/{aid}/content"), &other, Value::Null).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    state.close().await;
+}

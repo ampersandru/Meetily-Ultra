@@ -424,60 +424,64 @@ async fn finalize_asset(
     Path(id): Path<String>,
 ) -> Result<Json<Asset>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
-    let _storage = app.storage.lock().await;
-    let a = own_asset(&app, &user.id, &id).await?;
-    if a.complete {
-        return Ok(Json(a));
-    }
-    if a.offset != a.size {
-        return Err(conflict());
-    }
-    let part = app.media.join(format!("{}.part", a.id));
-    let target = app.media.join(&a.id);
-    let source = if target.exists() {
-        target.clone()
-    } else {
-        part.clone()
-    };
-    if a.size == 0 && !source.exists() {
-        tokio::fs::File::create(&part).await.map_err(internal)?;
-    }
-    if tokio::fs::symlink_metadata(&source)
+    let finalized = {
+        let _storage = app.storage.lock().await;
+        let a = own_asset(&app, &user.id, &id).await?;
+        if !a.complete {
+        if a.offset != a.size {
+            return Err(conflict());
+        }
+        let part = app.media.join(format!("{}.part", a.id));
+        let target = app.media.join(&a.id);
+        let source = if target.exists() {
+            target.clone()
+        } else {
+            part.clone()
+        };
+        if a.size == 0 && !source.exists() {
+            tokio::fs::File::create(&part).await.map_err(internal)?;
+        }
+        if tokio::fs::symlink_metadata(&source)
+            .await
+            .map_err(internal)?
+            .file_type()
+            .is_symlink()
+        {
+            return Err(internal("unsafe storage"));
+        }
+        let expected = a.sha256.clone();
+        let size = a.size;
+        let valid = tokio::task::spawn_blocking(move || -> std::io::Result<bool> {
+            Ok(std::fs::metadata(&source)?.len() == size && file_hash(&source)? == expected)
+        })
         .await
         .map_err(internal)?
-        .file_type()
-        .is_symlink()
-    {
-        return Err(internal("unsafe storage"));
-    }
-    let expected = a.sha256.clone();
-    let size = a.size;
-    let valid = tokio::task::spawn_blocking(move || -> std::io::Result<bool> {
-        Ok(std::fs::metadata(&source)?.len() == size && file_hash(&source)? == expected)
-    })
-    .await
-    .map_err(internal)?
-    .map_err(internal)?;
-    if !valid {
-        sqlx::query("UPDATE library_assets SET offset=0 WHERE id=?")
+        .map_err(internal)?;
+        if !valid {
+            sqlx::query("UPDATE library_assets SET offset=0 WHERE id=?")
+                .bind(&id)
+                .execute(&app.db)
+                .await
+                .map_err(internal)?;
+            return Err(ApiError(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "asset_digest_mismatch_restart_upload",
+            ));
+        }
+        if !target.exists() {
+            tokio::fs::rename(part, target).await.map_err(internal)?;
+        }
+        sqlx::query("UPDATE library_assets SET complete=1 WHERE id=?")
             .bind(&id)
             .execute(&app.db)
             .await
             .map_err(internal)?;
-        return Err(ApiError(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "asset_digest_mismatch_restart_upload",
-        ));
-    }
-    if !target.exists() {
-        tokio::fs::rename(part, target).await.map_err(internal)?;
-    }
-    sqlx::query("UPDATE library_assets SET complete=1 WHERE id=?")
-        .bind(&id)
-        .execute(&app.db)
-        .await
-        .map_err(internal)?;
-    Ok(Json(own_asset(&app, &user.id, &id).await?))
+        }
+        own_asset(&app, &user.id, &id).await?
+    };
+    // Storage lock is released before durable auto-index admission.
+    crate::documents::enqueue_auto(&app, &user.id, &finalized).await?;
+    Ok(Json(finalized))
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -632,6 +636,58 @@ async fn finalize_meeting(
     crate::post_call::schedule(&app, &user.id, &id, None).await?;
     Ok(Json(owned(&app, &user.id, &id).await?))
 }
+pub(crate) fn content_disposition(kind: &str, name: &str) -> String {
+    let disp = if kind == "attachment" {
+        "attachment"
+    } else {
+        "inline"
+    };
+    let clean: String = name
+        .chars()
+        .filter(|c| !c.is_control())
+        .map(|c| if c == '/' || c == '\\' { '_' } else { c })
+        .take(255)
+        .collect();
+    let clean = clean.trim();
+    let safe_name = if clean.is_empty() || clean == "." || clean == ".." {
+        "download"
+    } else {
+        clean
+    };
+    let ascii: String = safe_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_graphic() && c != '"' && c != '\\' && c != ';' {
+                c
+            } else if c == ' ' {
+                ' '
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let ascii = ascii.trim();
+    let ascii = if ascii.is_empty() || ascii.chars().all(|c| c == '.' || c == '_') {
+        "download"
+    } else {
+        ascii
+    };
+    let mut encoded = String::with_capacity(safe_name.len() * 3);
+    for b in safe_name.as_bytes() {
+        let attr_char = b.is_ascii_alphanumeric()
+            || matches!(
+                *b,
+                b'!' | b'#' | b'$' | b'&' | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
+            );
+        if attr_char {
+            encoded.push(*b as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(encoded, "%{b:02X}");
+        }
+    }
+    format!("{disp}; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
+}
 fn mime(name: &str) -> &'static str {
     match name
         .rsplit('.')
@@ -723,13 +779,9 @@ async fn content(
     h.insert(header::ACCEPT_RANGES, "bytes".parse().unwrap());
     h.insert(
         header::CONTENT_DISPOSITION,
-        if a.kind == "attachment" {
-            "attachment"
-        } else {
-            "inline"
-        }
-        .parse()
-        .unwrap(),
+        content_disposition(&a.kind, &a.name)
+            .parse()
+            .map_err(internal)?,
     );
     if partial {
         h.insert(
@@ -959,13 +1011,22 @@ async fn list_actions(
     Query(filter): Query<ActionFilter>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
-    let rows=sqlx::query("SELECT m.id AS meeting_id,m.title,m.created_at,m.group_id,json_extract(m.content,'$.metadata.person_speakers') AS owner_links,a.value AS item FROM library_meetings m,json_each(m.content,'$.metadata.action_items') a WHERE m.owner_id=? AND m.deleted=0 AND a.type='object' AND (? IS NULL OR m.group_id=?) AND (? IS NULL OR json_extract(a.value,'$.id')=?) AND (? IS NULL OR COALESCE(json_extract(a.value,'$.personId'),json_extract(a.value,'$.person_id'))=?) ORDER BY m.created_at DESC LIMIT 1000").bind(user.id).bind(&filter.group).bind(&filter.group).bind(&filter.id).bind(&filter.id).bind(&filter.person).bind(&filter.person).fetch_all(&app.db).await.map_err(internal)?;
+    let contact_ids: std::collections::HashSet<String> = sqlx::query_scalar(
+        "SELECT id FROM workspace_documents WHERE owner_id=? AND kind='contacts'",
+    )
+    .bind(&user.id)
+    .fetch_all(&app.db)
+    .await
+    .map_err(internal)?
+    .into_iter()
+    .collect();
+    let rows=sqlx::query("SELECT m.id AS meeting_id,m.title,m.created_at,m.group_id,json_extract(m.content,'$.metadata.person_speakers') AS owner_links,a.value AS item FROM library_meetings m,json_each(m.content,'$.metadata.action_items') a WHERE m.owner_id=? AND m.deleted=0 AND a.type='object' AND (? IS NULL OR m.group_id=?) AND (? IS NULL OR json_extract(a.value,'$.id')=?) AND (? IS NULL OR COALESCE(json_extract(a.value,'$.personId'),json_extract(a.value,'$.person_id'))=?) ORDER BY m.created_at DESC LIMIT 1000").bind(&user.id).bind(&filter.group).bind(&filter.group).bind(&filter.id).bind(&filter.id).bind(&filter.person).bind(&filter.person).fetch_all(&app.db).await.map_err(internal)?;
     let mut items = vec![];
     for row in rows {
         let mut item: serde_json::Value =
             serde_json::from_str(row.get("item")).map_err(internal)?;
         let links=row.get::<Option<String>,_>("owner_links").and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok()).unwrap_or(serde_json::json!([]));
-        safe_generated_owner(&mut item,&links);
+        safe_generated_owner(&mut item,&links,&contact_ids);
         if filter.person.as_deref().is_some_and(|id|item["personId"].as_str().or(item["person_id"].as_str())!=Some(id)){continue;}
         item["meetingId"] = serde_json::json!(row.get::<String, _>("meeting_id"));
         item["meetingTitle"] = serde_json::json!(row.get::<String, _>("title"));
@@ -1061,11 +1122,11 @@ async fn save_default_layout(State(app):State<App>,headers:HeaderMap,Json(input)
     Ok(Json(serde_json::json!({"data":data,"revision":revision+1})))
 }
 
-fn safe_generated_owner(item:&mut serde_json::Value,links:&serde_json::Value){
+fn safe_generated_owner(item:&mut serde_json::Value,links:&serde_json::Value,contact_ids:&std::collections::HashSet<String>){
  if item["source"]!="ai" || item["edited"].as_bool()==Some(true) || item["done"].as_bool()==Some(true){return;}
  let id=item["personId"].as_str().or(item["person_id"].as_str());let label=item["ownerLabel"].as_str().or(item["owner_label"].as_str()).unwrap_or("");
- let linked=links.as_array().is_some_and(|rows|rows.iter().any(|l|if let Some(id)=id{l["personId"].as_str().or(l["person_id"].as_str())==Some(id)}else{l["speakerLabel"].as_str().or(l["speaker_label"].as_str()).is_some_and(|s|s.trim().eq_ignore_ascii_case(label.trim()))}));
- if linked || label.eq_ignore_ascii_case("you"){return;}
+ let linked=if let Some(id)=id{contact_ids.contains(id)||links.as_array().is_some_and(|rows|rows.iter().any(|l|l["personId"].as_str().or(l["person_id"].as_str())==Some(id)))}else{links.as_array().is_some_and(|rows|rows.iter().any(|l|l["speakerLabel"].as_str().or(l["speaker_label"].as_str()).is_some_and(|s|s.trim().eq_ignore_ascii_case(label.trim()))))};
+ if linked || label.eq_ignore_ascii_case("you") || label.eq_ignore_ascii_case("me"){return;}
  if item["unresolvedOwnerLabel"].is_null(){item["unresolvedOwnerLabel"]=serde_json::json!(label);}
  for key in ["personId","person_id","personName","ownerLabel","owner_label"]{item[key]=serde_json::Value::Null;}
 }

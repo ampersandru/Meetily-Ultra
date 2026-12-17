@@ -10,6 +10,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@/lib/desktop-api';
+import {librarySession,LIBRARY_CHANGED} from '@/lib/library-session';
+import {connectionScope} from '@/lib/server-api';
 import { useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import {
@@ -48,7 +50,9 @@ import { LanguagePickerPopover } from '@/components/LanguagePickerPopover';
 import { ModelSettingsModal, type ModelConfig } from '@/components/ModelSettingsModal';
 import { useAutosave, saveStateLabel, type SaveState } from '@/hooks/useAutosave';
 import {
+  announceChange,
   askMeeting,
+  generateActionItems,
   getMeetingNotes,
   listActionItems,
   onWorkspaceChange,
@@ -199,6 +203,9 @@ function NotesTab({
   // ---- Action items --------------------------------------------------------
   const [items, setItems] = useState<ActionItem[]>([]);
   const [itemsLoaded, setItemsLoaded] = useState(false);
+  const [generatingActions, setGeneratingActions] = useState(false);
+  const actionObserver=useRef(0);
+  useEffect(()=>{actionObserver.current++;setGeneratingActions(false);const reset=()=>{actionObserver.current++;setGeneratingActions(false);};window.addEventListener(LIBRARY_CHANGED,reset);return()=>{actionObserver.current++;window.removeEventListener(LIBRARY_CHANGED,reset);};},[meetingId]);
   const loadItems = useCallback(async () => {
     try {
       setItems(await listActionItems({ meetingId }));
@@ -208,6 +215,44 @@ function NotesTab({
       setItemsLoaded(true);
     }
   }, [meetingId]);
+  const handleGenerateActions = useCallback(async () => {
+    if (generatingActions || !hasTranscript) return;
+    const observer=++actionObserver.current;
+    const account=librarySession();const scope=account?connectionScope(account):'local';
+    const active=()=>observer===actionObserver.current && (librarySession()?connectionScope(librarySession()!):'local')===scope;
+    setGeneratingActions(true);
+    try {
+      const result = await generateActionItems(meetingId);
+      if(!active())return;
+      const jobId = result?.state==='done'?undefined:result?.process_id ?? result?.id;
+      if (jobId) {
+        for (let i = 0; i < 180; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          if(!active())return;
+          const jobs = await invoke<Array<{ id: string; status: string; stage?: string }>>('get_background_activity');
+          if(!active())return;
+          const current = jobs.find((j) => j.id === jobId);
+          if (!current || current.status === 'done') {
+            await loadItems();
+            announceChange('actions', { meetingId });
+            toast.success('Action items updated');
+            return;
+          }
+          if (current.status === 'failed' || current.status === 'canceled') {
+            throw new Error(current.stage || 'Action item generation failed');
+          }
+        }
+        toast.info('Action item generation continues on the server.');
+      } else {
+        await loadItems();
+        announceChange('actions', { meetingId });
+      }
+    } catch (error) {
+      if(active())toast.error(error instanceof Error ? error.message : 'Could not generate action items');
+    } finally {
+      if(active())setGeneratingActions(false);
+    }
+  }, [generatingActions, hasTranscript, loadItems, meetingId]);
   useEffect(() => {
     setItemsLoaded(false);
     void loadItems();
@@ -346,11 +391,26 @@ function NotesTab({
           <SectionTitle
             icon={ListChecks}
             aside={
-              items.length > 0 ? (
-                <span className="text-[11px] tabular-nums text-af-text-4">
-                  {items.filter((item) => item.done).length} of {items.length} done
-                </span>
-              ) : undefined
+              <div className="flex items-center gap-2">
+                {items.length > 0 && (
+                  <span className="text-[11px] tabular-nums text-af-text-4">
+                    {items.filter((item) => item.done).length} of {items.length} done
+                  </span>
+                )}
+                {hasTranscript && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    onClick={() => void handleGenerateActions()}
+                    disabled={generatingActions || generating}
+                    loading={generatingActions}
+                  >
+                    <Sparkles className="!size-3" />
+                    Generate action items
+                  </Button>
+                )}
+              </div>
             }
           >
             Action items

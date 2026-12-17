@@ -34,6 +34,7 @@ type Chunk = {
   text: string;
   time: number | null;
   preview: boolean;
+  filename_only?: boolean;
 };
 type Details = { attachment: Attachment; path: string; chunks: Chunk[]; incompleteCoverage?:boolean; embeddedPassages?:number; totalPassages?:number };
 export function AttachmentsPanel({
@@ -328,6 +329,7 @@ export function AttachmentsPanel({
               }}
             />
           )}
+          {details.chunks.some(c=>c.filename_only)&&<p role="status" className="text-xs text-amber-600">Only the filename is indexed. Document content is unavailable for semantic search; check the extraction message below and reindex after enabling the required converter.</p>}
           {details.incompleteCoverage&&<p role="status" className="text-xs text-amber-600">Semantic coverage: {details.embeddedPassages} of {details.totalPassages} passages. Keyword search includes extracted text; semantic results cover only these embedded passages.</p>}
           {!details.chunks.length && (
             <p className="text-xs text-af-text-3">

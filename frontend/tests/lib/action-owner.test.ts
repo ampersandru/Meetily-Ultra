@@ -85,9 +85,31 @@ describe('action owner policy', () => {
   });
 });
 
+test('syncServerActionItems resolves valid globally known contacts without meeting speaker links', () => {
+  const contacts = [{ id: 'c-global', displayName: 'Jordan Lee' }];
+  const synced = syncServerActionItems(
+    [],
+    [
+      { text: 'Send deck', ownerLabel: 'Jordan Lee' },
+      { text: 'Check risks', ownerLabel: 'Next Steps' },
+    ],
+    [],
+    contacts,
+    '2026-09-01T00:00:00Z',
+  );
+  expect(synced[0].personId).toBe('c-global');
+  expect(synced[0].personName).toBe('Jordan Lee');
+  expect(synced[0].ownerLabel).toBe('Jordan Lee');
+  expect(synced[1].personId).toBeNull();
+  expect(synced[1].ownerLabel).toBeNull();
+  expect(synced[1].unresolvedOwnerLabel).toBe('Next Steps');
+});
+
 test('historical AI headings are unassigned without deleting their review label or manual changes',()=>{
+ const contacts=[{id:'c-known',displayName:'Jordan Lee'}];
  const draft={source:'ai',ownerLabel:'Process Review',personId:'heading',text:'Review process',done:false,edited:false};
- expect(safeGeneratedOwner(draft,[])).toMatchObject({personId:null,ownerLabel:null,unresolvedOwnerLabel:'Process Review',text:'Review process'});
- expect(safeGeneratedOwner({...draft,edited:true},[]).personId).toBe('heading');
- expect(safeGeneratedOwner({...draft,personId:'real'},[{personId:'real',speakerLabel:'Alex'}]).personId).toBe('real');
+ expect(safeGeneratedOwner(draft,[],contacts)).toMatchObject({personId:null,ownerLabel:null,unresolvedOwnerLabel:'Process Review',text:'Review process'});
+ expect(safeGeneratedOwner({...draft,edited:true},[],contacts).personId).toBe('heading');
+ expect(safeGeneratedOwner({...draft,personId:'real'},[{personId:'real',speakerLabel:'Alex'}],contacts).personId).toBe('real');
+ expect(safeGeneratedOwner({...draft,personId:'c-known',ownerLabel:'Jordan Lee'},[],contacts).personId).toBe('c-known');
 });

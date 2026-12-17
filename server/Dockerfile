@@ -12,10 +12,11 @@ COPY server/ server/
 COPY server-client/ server-client/
 COPY frontend/src-tauri/src/diarization/dsp.rs frontend/src-tauri/src/diarization/dsp.rs
 COPY frontend/src-tauri/src/embeddings/ranking.rs frontend/src-tauri/src/embeddings/ranking.rs
+COPY frontend/src-tauri/src/embeddings/formatting.rs frontend/src-tauri/src/embeddings/formatting.rs
 RUN cargo build --locked --release --manifest-path server/Cargo.toml
 
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg tesseract-ocr poppler-utils python3-venv libgomp1 ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg tesseract-ocr poppler-utils antiword python3-venv libgomp1 ca-certificates && rm -rf /var/lib/apt/lists/*
 RUN python3 -m venv /opt/ort && /opt/ort/bin/pip install --no-cache-dir onnxruntime==1.22.0
 ENV ORT_DYLIB_PATH=/opt/ort/lib/python3.11/site-packages/onnxruntime/capi/libonnxruntime.so.1.22.0
 RUN groupadd --gid 10001 meetily && useradd --uid 10001 --gid meetily --no-create-home meetily \

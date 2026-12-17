@@ -114,18 +114,9 @@ pub async fn upload_meetily_attachments(
                     .into(),
             );
         }
-        let result = if asset.complete {
-            serde_json::to_value(asset).map_err(|_| "Invalid asset")?
-        } else {
-            CLIENT
-                .request(
-                    &scope,
-                    "POST",
-                    &format!("api/v1/assets/{}/finalize", asset.id),
-                    None,
-                )
-                .await?
-        };
+        // A verified duplicate still retries durable auto-index admission without
+        // resending bytes. The server deduplicates completed/active index work.
+        let result=CLIENT.request(&scope,"POST",&format!("api/v1/assets/{}/finalize",asset.id),None).await?;
         saved.push(result);
     }
     Ok(saved)
