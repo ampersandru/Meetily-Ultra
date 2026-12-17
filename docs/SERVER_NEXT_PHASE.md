@@ -870,3 +870,14 @@ client cross-platform behavior remain acceptance work. This slice does not claim
 all P1/P2/P3 work is finished; the current checklist remains the acceptance guide.
 
 Qualification for this slice: 87 default server tests passed, including real native HTTP PATCH and account/quota tests; the strengthened three-test account suite also passed actual partial-byte upload -> restart -> resume/finalize with quota zero. All 112 isolated frontend test files, final TypeScript and production server-web export passed. Optional real-model/media fixtures and full native capture/GPU inference tests were not rerun because those engines were unchanged. The isolated CUDA installer build is launched separately; source/test success is not installation, server deployment or a published release.
+
+
+## ActuallyFree release audit through v0.2.26
+
+[ACTUALLYFREE_UPSTREAM_REVIEW.md](ACTUALLYFREE_UPSTREAM_REVIEW.md) records the
+shared base, each selected upstream fix and deferred P1/P2/P3 integration.
+AVX2 guards preserve the server build path; participant counts and Deep Night use
+the same UI/API/account scope as desktop. Import paths remain device-owned and
+uploads remain pinned to their original destination. No new release/version or
+installer is produced for this source review. Hardware capture, AVX2-only devices,
+Docker deployment and multi-client acceptance are separate qualification steps.
