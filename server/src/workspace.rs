@@ -244,6 +244,7 @@ struct Evidence {
     attachment_id: Option<String>,
     group_id: Option<String>,
 }
+fn evidence_error(error:&sqlx::Error,fallback:&'static str)->ApiError{if crate::sqlite_temp::is_temp_path_error(error){ApiError(StatusCode::SERVICE_UNAVAILABLE,"storage_temp_unavailable")}else{eprintln!("Evidence query failed: {error}");ApiError(StatusCode::INTERNAL_SERVER_ERROR,fallback)}}
 async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>, ApiError> {
     if scope.query.len() > 4000
         || scope.question.len() > 4000
@@ -251,16 +252,53 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
     {
         return Err(invalid());
     }
-    let groups = scope
-        .group_ids
-        .as_ref()
-        .map(serde_json::to_string)
-        .transpose()
-        .map_err(internal)?;
-    // Bound individual rows and the accumulated evidence separately. Avoid window
-    // aggregates over the entire library before LIMIT; large libraries should not
-    // turn every Ask request into a full content scan.
-    let rows=sqlx::query("SELECT id,title,group_id,content FROM library_meetings WHERE owner_id=? AND deleted=0 AND status='ready' AND length(content)<=8388608 AND (? IS NULL OR id=?) AND (? IS NULL OR group_id IN(SELECT value FROM json_each(?)) OR(group_id IS NULL AND ?)) ORDER BY created_at DESC,id LIMIT 500").bind(owner).bind(&scope.meeting_id).bind(&scope.meeting_id).bind(&groups).bind(&groups).bind(scope.include_ungrouped).fetch_all(&app.db).await.map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"meeting_evidence_query_failed"))?;
+    // Bound individual rows and accumulated evidence with paged owner-scoped retrieval.
+    // Avoid json_each and giant fetch_all scans over the library.
+    let mut meeting_rows = vec![];
+    let mut scanned = 0usize;
+    let mut offset = 0i64;
+    let mut scanned_bytes = 0usize;
+    while scanned < 500 && scanned_bytes <= 8_388_608 {
+        let mut query=sqlx::QueryBuilder::<sqlx::Sqlite>::new("SELECT id,title,group_id,content FROM library_meetings WHERE owner_id=");
+        query.push_bind(owner).push(" AND deleted=0 AND status='ready' AND length(CAST(content AS BLOB))<=8388608");
+        if let Some(id)=&scope.meeting_id{query.push(" AND id=").push_bind(id);}
+        if let Some(groups)=&scope.group_ids{
+            query.push(" AND (");
+            if groups.is_empty(){query.push("0");}else{query.push("group_id IN (");let mut separated=query.separated(",");for group in groups{separated.push_bind(group);}separated.push_unseparated(")");}
+            if scope.include_ungrouped{query.push(" OR group_id IS NULL");}query.push(")");
+        }
+        query.push(" ORDER BY created_at DESC,id LIMIT 8 OFFSET ").push_bind(offset);
+        let page=query.build().fetch_all(&app.db).await.map_err(|e|evidence_error(&e,"meeting_evidence_query_failed"))?;
+        if page.is_empty() {
+            break;
+        }
+        let page_len = page.len();
+        for row in page {
+            let group: Option<String> = row.get("group_id");
+            if let Some(groups) = &scope.group_ids {
+                if group.as_ref().is_some_and(|g| !groups.contains(g))
+                    || (group.is_none() && !scope.include_ungrouped)
+                {
+                    continue;
+                }
+            }
+            let raw_len = row.get::<String, _>("content").len();
+            scanned_bytes += raw_len;
+            if scanned_bytes > 8_388_608 {
+                break;
+            }
+            meeting_rows.push(row);
+            scanned += 1;
+            if scanned >= 500 {
+                break;
+            }
+        }
+        if scope.meeting_id.is_some() || page_len < 8 {
+            break;
+        }
+        offset += page_len as i64;
+    }
+    let rows = meeting_rows;
     let semantic = matches!(scope.mode.as_str(), "hybrid" | "semantic");
     if !["", "keyword", "hybrid", "semantic"].contains(&scope.mode.as_str()) {
         return Err(invalid());
@@ -387,100 +425,182 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
             break;
         }
     }
-    // Indexed attachments stay opt-in for AI and obey exactly the same owner/scope.
-    // Passage JSON includes vectors; budget the complete candidate set in SQL
-    // before fetch_all allocates it, rather than reading 100 oversized indexes.
-    let rows=sqlx::query("SELECT * FROM (SELECT i.asset_id,i.text,p.embedding,p.passages,a.name,a.meeting_id,a.group_id,m.title,m.group_id AS meeting_group,i.indexed_at,SUM(length(CAST(i.text AS BLOB))+COALESCE(length(CAST(p.passages AS BLOB)),0)+COALESCE(length(CAST(p.embedding AS BLOB)),0)) OVER(ORDER BY i.indexed_at DESC,i.asset_id) AS candidate_bytes FROM attachment_indexes i JOIN library_assets a ON a.id=i.asset_id LEFT JOIN attachment_passages p ON p.asset_id=i.asset_id LEFT JOIN library_meetings m ON m.id=a.meeting_id WHERE i.owner_id=? AND i.enabled=1 AND i.indexed_at>0 AND (a.meeting_id IS NULL OR m.deleted=0)) WHERE candidate_bytes<=67108864 ORDER BY indexed_at DESC,asset_id LIMIT 100").bind(owner).fetch_all(&app.db).await.map_err(|e|{eprintln!("Attachment evidence database query failed: {e}");ApiError(StatusCode::INTERNAL_SERVER_ERROR,"attachment_evidence_query_failed")})?;
+    // Indexed attachments stay opt-in for AI and obey the same owner/scope.
+    // Use bounded paged retrieval without window functions or multi-table joins.
     if scope.person_id.is_none() {
-        let mut attachment_bytes=0usize;
-        for row in rows {
-            attachment_bytes+=row.get::<String,_>("text").len()+row.get::<Option<String>,_>("passages").map_or(0,|s|s.len());if attachment_bytes>67108864{break;}
-            let id: String = row.get("asset_id");
-            if let Some((identity, query)) = &embedding {
-                if let Some(raw) = row.get::<Option<String>, _>("embedding") {
-                    if let Ok(saved) = serde_json::from_str::<Value>(&raw) {
-                        if saved["model_identity"] == identity.as_str() {
-                            if let Some(vector) = saved["vector"].as_array() {
-                                if let Some(score) = cosine(query, vector) {
-                                    similarities.insert(id.clone(), score);
+        let mut attachment_bytes = 0usize;
+        let mut attachment_count = 0usize;
+        let mut att_offset = 0i64;
+        while attachment_count < 100 && attachment_bytes <= 67_108_864 {
+            let page = sqlx::query(
+                "SELECT asset_id,text,indexed_at FROM attachment_indexes WHERE owner_id=? AND enabled=1 AND indexed_at>0 AND length(CAST(text AS BLOB))<=16777216 ORDER BY indexed_at DESC,asset_id LIMIT 2 OFFSET ?",
+            )
+            .bind(owner)
+            .bind(att_offset)
+            .fetch_all(&app.db)
+            .await
+            .map_err(|e| {
+                evidence_error(&e,"attachment_evidence_query_failed")
+            })?;
+            if page.is_empty() {
+                break;
+            }
+            let page_len = page.len();
+            for row in page {
+                let id: String = row.get("asset_id");
+                if scope
+                    .attachment_ids
+                    .as_ref()
+                    .is_some_and(|ids| !ids.contains(&id))
+                {
+                    continue;
+                }
+                let Some(asset_row) = sqlx::query(
+                    "SELECT name,meeting_id,group_id FROM library_assets WHERE id=?",
+                )
+                .bind(&id)
+                .fetch_optional(&app.db)
+                .await
+                .map_err(|_| {
+                    ApiError(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "attachment_evidence_query_failed",
+                    )
+                })?
+                else {
+                    continue;
+                };
+                let name: String = asset_row.get("name");
+                let meeting: Option<String> = asset_row.get("meeting_id");
+                let mut group: Option<String> = asset_row.get("group_id");
+                let mut meeting_title: Option<String> = None;
+                if let Some(meeting_id) = &meeting {
+                    let Some(m_row) = sqlx::query(
+                        "SELECT title,group_id,deleted FROM library_meetings WHERE id=? AND owner_id=?",
+                    )
+                    .bind(meeting_id)
+                    .bind(owner)
+                    .fetch_optional(&app.db)
+                    .await
+                    .map_err(|_| {
+                        ApiError(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "attachment_evidence_query_failed",
+                        )
+                    })?
+                    else {
+                        continue;
+                    };
+                    if m_row.get::<i64, _>("deleted") != 0 {
+                        continue;
+                    }
+                    meeting_title = Some(m_row.get("title"));
+                    if group.is_none() {
+                        group = m_row.get("group_id");
+                    }
+                }
+                if scope
+                    .meeting_id
+                    .as_ref()
+                    .is_some_and(|v| meeting.as_ref() != Some(v))
+                {
+                    continue;
+                }
+                if let Some(groups) = &scope.group_ids {
+                    if group.as_ref().is_some_and(|g| !groups.contains(g))
+                        || (group.is_none() && !scope.include_ungrouped)
+                    {
+                        continue;
+                    }
+                }
+                let passage_row = sqlx::query(
+                    "SELECT passages,embedding FROM attachment_passages WHERE asset_id=?",
+                )
+                .bind(&id)
+                .fetch_optional(&app.db)
+                .await
+                .map_err(|_| {
+                    ApiError(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "attachment_evidence_query_failed",
+                    )
+                })?;
+                let text: String = row.get("text");
+                let passages_raw: Option<String> = passage_row.as_ref().map(|r| r.get("passages"));
+                let embedding_raw: Option<String> =
+                    passage_row.as_ref().and_then(|r| r.get("embedding"));
+                attachment_bytes += text.len()
+                    + passages_raw.as_ref().map_or(0, |s| s.len())
+                    + embedding_raw.as_ref().map_or(0, |s| s.len());
+                if attachment_bytes > 67_108_864 {
+                    break;
+                }
+                attachment_count += 1;
+                if let Some((identity, query)) = &embedding {
+                    if let Some(raw) = &embedding_raw {
+                        if let Ok(saved) = serde_json::from_str::<Value>(raw) {
+                            if saved["model_identity"] == identity.as_str() {
+                                if let Some(vector) = saved["vector"].as_array() {
+                                    if let Some(score) = cosine(query, vector) {
+                                        similarities.insert(id.clone(), score);
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-
-            if scope
-                .attachment_ids
-                .as_ref()
-                .is_some_and(|ids| !ids.contains(&id))
-            {
-                continue;
-            }
-            let meeting: Option<String> = row.get("meeting_id");
-            let group: Option<String> = row
-                .get::<Option<String>, _>("group_id")
-                .or(row.get("meeting_group"));
-            if scope
-                .meeting_id
-                .as_ref()
-                .is_some_and(|v| meeting.as_ref() != Some(v))
-            {
-                continue;
-            }
-            if let Some(groups) = &scope.group_ids {
-                if group.as_ref().is_some_and(|g| !groups.contains(g))
-                    || group.is_none() && !scope.include_ungrouped
-                {
-                    continue;
-                }
-            }
-            let text: String = row.get("text");
-            let stored = row
-                .get::<Option<String>, _>("passages")
-                .and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok());
-            let parts = stored.unwrap_or_else(|| {
-                text.chars()
-                    .collect::<Vec<_>>()
-                    .chunks(1800)
-                    .map(|part| json!({"text":part.iter().collect::<String>()}))
-                    .collect()
-            });
-            let compatible = embedding.as_ref().is_some_and(|(identity, _)| {
-                row.get::<Option<String>, _>("embedding")
-                    .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-                    .is_some_and(|v| v["model_identity"] == identity.as_str())
-            });
-            for part in parts {
-                let snippet = part["text"]
-                    .as_str()
-                    .unwrap_or("")
-                    .chars()
-                    .take(1800)
-                    .collect::<String>();
-                if compatible {
-                    if let Some((_, query)) = &embedding {
-                        if let Some(vector) = part["embedding"].as_array() {
-                            if let Some(score) = cosine(query, vector) {
-                                similarities.insert(format!("{id}|{snippet}"), score);
+                let stored = passages_raw
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok());
+                let parts = stored.unwrap_or_else(|| {
+                    text.chars()
+                        .collect::<Vec<_>>()
+                        .chunks(1800)
+                        .map(|part| json!({"text":part.iter().collect::<String>()}))
+                        .collect()
+                });
+                let compatible = embedding.as_ref().is_some_and(|(identity, _)| {
+                    embedding_raw
+                        .as_deref()
+                        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                        .is_some_and(|v| v["model_identity"] == identity.as_str())
+                });
+                for part in parts {
+                    let snippet = part["text"]
+                        .as_str()
+                        .unwrap_or("")
+                        .chars()
+                        .take(1800)
+                        .collect::<String>();
+                    if compatible {
+                        if let Some((_, query)) = &embedding {
+                            if let Some(vector) = part["embedding"].as_array() {
+                                if let Some(score) = cosine(query, vector) {
+                                    similarities.insert(format!("{id}|{snippet}"), score);
+                                }
                             }
                         }
                     }
+                    output.push(Evidence {
+                        meeting_id: meeting.clone().unwrap_or_default(),
+                        meeting_title: meeting_title.clone().unwrap_or_else(|| name.clone()),
+                        source_type: "attachment".into(),
+                        location: part["location"].as_str().map(str::to_owned),
+                        snippet,
+                        transcript_id: None,
+                        audio_start_time: None,
+                        attachment_id: Some(id.clone()),
+                        group_id: group.clone(),
+                    });
                 }
-                output.push(Evidence {
-                    meeting_id: meeting.clone().unwrap_or_default(),
-                    meeting_title: row
-                        .get::<Option<String>, _>("title")
-                        .unwrap_or_else(|| row.get("name")),
-                    source_type: "attachment".into(),
-                    location: part["location"].as_str().map(str::to_owned),
-                    snippet,
-                    transcript_id: None,
-                    audio_start_time: None,
-                    attachment_id: Some(id.clone()),
-                    group_id: group.clone(),
-                });
+                if attachment_count >= 100 {
+                    break;
+                }
             }
+            if page_len < 2 {
+                break;
+            }
+            att_offset += page_len as i64;
         }
     }
     let terms: Vec<String> = if scope.query.is_empty() {

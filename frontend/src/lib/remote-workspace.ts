@@ -30,19 +30,17 @@ export async function remoteWorkspaceCommand(command:string,args:Record<string,a
  const ask=(body:any)=>request<any>('api/v1/ask','POST',body);
  const search=(body:any)=>request<any[]>('api/v1/search','POST',body);
  const voiceLearning=async(wait=true)=>{
-  const people=await list('contacts');const meetings=await allMeetings();
-  let person=people.find(p=>p.id===args.personId);
-  const summary=meetings.find(m=>(!args.meetingId||m.id===args.meetingId)&&(participantRows(m).some(t=>args.speaker?splitSpeakerLabel(t.speaker).includes(args.speaker):person&&belongs(m,t,person,people))||!!person&&((m.content.metadata as any)?.person_speakers??[]).some((l:any)=>(l.personId??l.person_id)===person.id)));
-  const selected=args.meetingId?await request<ServerMeeting>(`api/v1/meetings/${encodeURIComponent(args.meetingId)}/reconcile`,'POST'):summary?await request<ServerMeeting>(`api/v1/meetings/${summary.id}/reconcile`,'POST'):null;
-  if(!selected)throw new Error('Select a saved server meeting with this contact’s explicitly named speech.');
-  if(!person)person=people.find(p=>selected.content.transcripts.some(t=>splitSpeakerLabel(String(t.speaker??'')).includes(args.speaker)&&belongs(selected,t,p,people)));
-  if(!person)throw new Error('Link this speaker to a server contact before learning.');
-  const row=selected.content.transcripts.find(t=>belongs(selected,t,person,people)&&(!args.speaker||splitSpeakerLabel(String(t.speaker??'')).includes(args.speaker)));const speaker=args.speaker??row?.speaker??((selected.content.metadata as any)?.person_speakers??[]).find((l:any)=>(l.personId??l.person_id)===person.id)?.speakerLabel;
-  if(!speaker)throw new Error('Name the speaker before learning.');
-  if(isNative()){const learned=await nativeInvoke<any>('enroll_meetily_server_voice',{scope:connectionScope(session),meetingId:selected.id,personId:person.id,speaker});return {...learned,meetings:1};}
-  const job=await request<any>(`api/v1/meetings/${selected.id}/jobs`,'POST',{kind:'voice_enroll',revision:selected.revision,personId:person.id,speaker});
+  let targetMeetingId=args.meetingId;
+  if(!targetMeetingId){
+    const people=await list('contacts');const person=people.find(p=>p.id===args.personId);const meetings=await allMeetings();
+    const summary=meetings.find(m=>participantRows(m).some(t=>args.speaker?splitSpeakerLabel(t.speaker).includes(args.speaker):person&&belongs(m,t,person,people))||!!person&&((m.content.metadata as any)?.person_speakers??[]).some((l:any)=>(l.personId??l.person_id)===person.id));targetMeetingId=summary?.id;
+  }
+  if(!targetMeetingId)throw new Error('Select a saved server meeting with this contact’s explicitly named speech.');
+  const admitted=await request<{meetingId:string;revision:number;personId:string;speaker:string}>('api/v1/voice-profiles/admit','POST',{meetingId:targetMeetingId,personId:args.personId??null,speaker:args.speaker??null});
+  if(isNative()){const learned=await nativeInvoke<any>('enroll_meetily_server_voice',{scope:connectionScope(session),meetingId:admitted.meetingId,personId:admitted.personId,speaker:admitted.speaker});return {...learned,meetings:1};}
+  const job=await request<any>(`api/v1/meetings/${encodeURIComponent(admitted.meetingId)}/jobs`,'POST',{kind:'voice_enroll',revision:admitted.revision,personId:admitted.personId,speaker:admitted.speaker});
   if(!wait)return;
-  for(let i=0;i<360;i++){await new Promise(r=>setTimeout(r,2000));const jobs=await request<any[]>('api/v1/jobs');const current=jobs.find(j=>j.id===job.id);if(current?.state==='done'){const profiles=await request<any[]>('api/v1/voice-profiles');const profile=profiles.find(p=>p.person_id===person.id);if(!profile)throw new Error('Voice was not saved. Review server processing status.');return {...profile,meetings:profile.source_shares?.length??1};}if(current&&['failed','canceled'].includes(current.state))throw new Error(current.error??'Voice learning canceled');}
+  for(let i=0;i<360;i++){await new Promise(r=>setTimeout(r,2000));const jobs=await request<any[]>('api/v1/jobs');const current=jobs.find(j=>j.id===job.id);if(current?.state==='done'){const profiles=await request<any[]>('api/v1/voice-profiles');const profile=profiles.find(p=>p.person_id===admitted.personId);if(!profile)throw new Error('Voice was not saved. Review server processing status.');return {...profile,meetings:profile.meetings??profile.source_shares?.length??1};}if(current&&['failed','canceled'].includes(current.state))throw new Error(current.error??'Voice learning canceled');}
   throw new Error('Voice learning continues on the server. Reopen Voice Profiles to check it.');
  };
  switch(command){
@@ -56,7 +54,7 @@ export async function remoteWorkspaceCommand(command:string,args:Record<string,a
  case 'open_attachment':if(isNative())return nativeInvoke('open_meetily_server_asset',{scope:connectionScope(session),id:args.id});window.open(`/api/v1/assets/${encodeURIComponent(args.id)}/content`,'_blank','noopener');return;
  case 'attachment_preview':{const id=String(args.chunkId).split(':')[0];const asset=await request<any>(`api/v1/assets/${encodeURIComponent(id)}`);if(!/\.(png|jpe?g|webp|gif)$/i.test(asset.name))return '';return serverApi.asset(session,asset);}
 
- case 'list_voice_profiles':return (await request<any[]>('api/v1/voice-profiles')).map(p=>({...p,meetings:p.source_shares?.length??1}));
+ case 'list_voice_profiles':return (await request<any[]>('api/v1/voice-profiles')).map(p=>({...p,meetings:p.meetings??p.source_shares?.length??1}));
  case 'delete_voice_profile':return request(path('voice_profiles',args.personId),'DELETE');
  case 'enroll_voice_profile':case 'enroll_person_voice':return voiceLearning();
  case 'queue_voice_profile_learning':if(!args.personId)throw new Error('Choose a contact and a meeting for server voice learning.');return voiceLearning(false);

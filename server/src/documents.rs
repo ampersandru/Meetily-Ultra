@@ -248,10 +248,30 @@ async fn extract(
     }
     Ok(parts)
 }
+async fn is_canceled(app: &App, job: &str) -> Result<bool, String> {
+    let state: Option<String> = sqlx::query_scalar("SELECT state FROM attachment_jobs WHERE id=?")
+        .bind(job)
+        .fetch_optional(&app.db)
+        .await
+        .map_err(|_| "job_state_unavailable".to_string())?;
+    Ok(matches!(state.as_deref(), Some("cancel_requested" | "canceled") | None))
+}
+async fn update_progress(app: &App, job: &str, stage: &str, progress: Option<i64>) {
+    let _ = sqlx::query(
+        "UPDATE attachment_jobs SET stage=?,progress=? WHERE id=? AND state='running'",
+    )
+    .bind(stage)
+    .bind(progress)
+    .bind(job)
+    .execute(&app.db)
+    .await;
+}
 pub async fn worker(app: App) {
-    let _ = sqlx::query("UPDATE attachment_jobs SET state='queued' WHERE state='running'")
-        .execute(&app.db)
-        .await;
+    let _ = sqlx::query(
+        "UPDATE attachment_jobs SET state=CASE WHEN state='cancel_requested' THEN 'canceled' ELSE 'queued' END, stage=CASE WHEN state='cancel_requested' THEN 'canceled' ELSE 'queued' END, progress=NULL WHERE state IN ('running','cancel_requested')",
+    )
+    .execute(&app.db)
+    .await;
     loop {
         match run_one(&app).await {
             Ok(true) => {}
@@ -265,7 +285,7 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
     let owner: String = row.get("owner_id");
     let asset: String = row.get("asset_id");
     if sqlx::query(
-        "UPDATE attachment_jobs SET state='running',error=NULL WHERE id=? AND state='queued'",
+        "UPDATE attachment_jobs SET state='running',stage='extracting',progress=5,error=NULL WHERE id=? AND state='queued'",
     )
     .bind(&job)
     .execute(&app.db)
@@ -278,6 +298,9 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
     }
     let work = app.media.join(format!("extract-{}", uuid::Uuid::new_v4()));
     let result: Result<(String, String, Option<String>), String> = async {
+        if is_canceled(app, &job).await? {
+            return Err("canceled".into());
+        }
         let a = crate::library::own_asset(app, &owner, &asset)
             .await
             .map_err(|_| "attachment_unavailable")?;
@@ -306,6 +329,10 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
             .clamp(1, max_passages);
 
         let parts = extract(app, &asset, &a.name, &work).await?;
+        if is_canceled(app, &job).await? {
+            return Err("canceled".into());
+        }
+        update_progress(app, &job, "chunking", Some(20)).await;
         let text = parts
             .iter()
             .map(|p| format!("{}: {}", p.location, p.text))
@@ -342,12 +369,23 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
         if configured && !embeddable_indices.is_empty() {
             let target = total_embeddable.min(max_embed_passages);
             for batch_indices in embeddable_indices[..target].chunks(embed_batch_size) {
+                if is_canceled(app, &job).await? {
+                    return Err("canceled".into());
+                }
                 if began.elapsed() > Duration::from_secs(900) {
                     if embedded_count == 0 {
                         return Err("attachment_embedding_time_budget".into());
                     }
                     break;
                 }
+                let pct = 20 + ((embedded_count * 75) / target.max(1)) as i64;
+                update_progress(
+                    app,
+                    &job,
+                    &format!("embedding {embedded_count}/{target}"),
+                    Some(pct.clamp(20, 95)),
+                )
+                .await;
                 let batch_texts = batch_indices
                     .iter()
                     .map(|&idx| encoded[idx]["text"].as_str().unwrap_or("").to_string())
@@ -374,8 +412,10 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
                     model_identity = Some(identity.clone());
                     encoded[idx]["embedding"] = json!(vector);
                 }
+                tokio::task::yield_now().await;
             }
         }
+        update_progress(app, &job, "saving", Some(96)).await;
         let serialized_passages = json!(encoded).to_string();
         if serialized_passages.len() > 32 * 1024 * 1024 {
             return Err("attachment_passages_storage_limit_exceeded".into());
@@ -399,6 +439,22 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
     // Scratch path is generated here beneath media, never supplied by clients.
     let _ = tokio::fs::remove_dir_all(&work).await;
     let _lock = app.storage.lock().await;
+    let current_state: Option<String> =
+        sqlx::query_scalar("SELECT state FROM attachment_jobs WHERE id=?")
+            .bind(&job)
+            .fetch_optional(&app.db)
+            .await
+            .map_err(internal)?;
+    if matches!(current_state.as_deref(), Some("cancel_requested" | "canceled")) {
+        sqlx::query(
+            "UPDATE attachment_jobs SET state='canceled',stage='canceled',error=NULL WHERE id=?",
+        )
+        .bind(&job)
+        .execute(&app.db)
+        .await
+        .map_err(internal)?;
+        return Ok(true);
+    }
     match result {
         Ok((text, parts, embedding)) => {
             let mut tx = app.db.begin().await.map_err(internal)?;
@@ -422,7 +478,7 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
             .await
             .map_err(internal)?;
             sqlx::query("INSERT INTO attachment_passages(asset_id,passages,embedding) VALUES(?,?,?) ON CONFLICT(asset_id) DO UPDATE SET passages=excluded.passages,embedding=excluded.embedding").bind(&asset).bind(parts).bind(embedding).execute(&mut *tx).await.map_err(internal)?;
-            sqlx::query("UPDATE attachment_jobs SET state='done' WHERE id=?")
+            sqlx::query("UPDATE attachment_jobs SET state='done',stage='done',progress=100 WHERE id=?")
                 .bind(job)
                 .execute(&mut *tx)
                 .await
@@ -430,12 +486,14 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
             tx.commit().await.map_err(internal)?;
         }
         Err(e) => {
-            sqlx::query("UPDATE attachment_jobs SET state='failed',error=? WHERE id=?")
-                .bind(e)
-                .bind(job)
-                .execute(&app.db)
-                .await
-                .map_err(internal)?;
+            sqlx::query(
+                "UPDATE attachment_jobs SET state='failed',stage='failed',error=? WHERE id=?",
+            )
+            .bind(e)
+            .bind(job)
+            .execute(&app.db)
+            .await
+            .map_err(internal)?;
         }
     }
     Ok(true)

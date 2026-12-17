@@ -265,6 +265,9 @@ impl Client {
             .http
             .request(method, format!("{}{path}", session.connection.address))
             .bearer_auth(&session.token);
+        // Interactive evidence + inference may wait behind a bounded server queue.
+        // Ordinary metadata requests retain the short connection-wide timeout.
+        if path=="api/v1/ask"||path=="api/v1/ask-live"||path=="api/v1/search"{request=request.timeout(Duration::from_secs(240));}
         if let Some(body) = body {
             request = request.json(&body);
         }

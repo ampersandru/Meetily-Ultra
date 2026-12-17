@@ -1,5 +1,5 @@
  'use client';
-import {useMemo,useState} from 'react';
+import {useEffect,useMemo,useState} from 'react';
 import {VirtualizedTranscriptView} from '@/components/VirtualizedTranscriptView';
 import {SpeakerIdentityDialog} from '@/components/people/SpeakerIdentityDialog';
 import {NotesEditor} from '@/components/editor/NotesEditor';
@@ -8,11 +8,12 @@ import {LiveSearch} from '@/components/recording/LiveSearch';
 import {EditableTitle} from '@/components/ui/editable-title';
 import {buildLiveContext} from '@/lib/live-context';
 import {invoke} from '@/lib/desktop-api';
-import {visibleLiveTurns} from '@/lib/live-transcript-filter';
+import {readAlwaysHideGuestLive,visibleLiveTurns} from '@/lib/live-transcript-filter';
 import type {BrowserDraft} from '@/lib/browser-meetings';
 import type {Annotation} from '@/lib/transcript-editor';
 export function BrowserLiveWorkspace({draft,onChange,onAttach,files,paused,elapsed,sessionKey}:{draft:BrowserDraft;onChange:(draft:BrowserDraft)=>void;onAttach:(files:File[])=>void;files:string[];paused:boolean;elapsed:number;sessionKey:string}){
- const [initialNotes]=useState(draft.notes);const [tab,setTab]=useState('speakers'),[hideGuest,setHideGuest]=useState(false),[identity,setIdentity]=useState<string|null>(null),[highlight,setHighlight]=useState<string|null>(null);
+ const [initialNotes]=useState(draft.notes);const [tab,setTab]=useState('speakers'),[hideGuest,setHideGuest]=useState(()=>readAlwaysHideGuestLive()),[identity,setIdentity]=useState<string|null>(null),[highlight,setHighlight]=useState<string|null>(null);
+ useEffect(()=>{setHideGuest(readAlwaysHideGuestLive());},[sessionKey]);
  const row=draft.transcripts.find(t=>t.id===identity);
  const segments=useMemo(()=>draft.transcripts.map(t=>({id:t.id,text:t.text,timestamp:t.audio_start_time,endTime:t.audio_end_time,speaker:t.speaker,speakerChannel:t.source})),[draft.transcripts]);
  const lines=useMemo(()=>draft.transcripts.map(t=>({id:t.id,text:t.text,time:t.audio_start_time,speaker:t.speaker})),[draft.transcripts]);

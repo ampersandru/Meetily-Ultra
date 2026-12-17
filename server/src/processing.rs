@@ -384,8 +384,64 @@ async fn enqueue(
 }
 async fn jobs(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
-    let rows=sqlx::query("SELECT id,meeting_id,kind,state,error,created_at FROM processing_jobs WHERE owner_id=? ORDER BY created_at DESC LIMIT 200").bind(user.id).fetch_all(&app.db).await.map_err(internal)?;
-    Ok(Json(Value::Array(rows.iter().map(|r|json!({"id":r.get::<String,_>("id"),"meeting_id":r.get::<String,_>("meeting_id"),"kind":r.get::<String,_>("kind"),"state":r.get::<String,_>("state"),"error":r.get::<Option<String>,_>("error"),"created_at":r.get::<i64,_>("created_at")})).collect())))
+    let rows=sqlx::query("SELECT id,meeting_id,kind,state,error,created_at FROM processing_jobs WHERE owner_id=? ORDER BY created_at DESC LIMIT 200").bind(&user.id).fetch_all(&app.db).await.map_err(internal)?;
+    let mut combined: Vec<(i64, Value)> = rows
+        .iter()
+        .map(|r| {
+            let created: i64 = r.get("created_at");
+            let kind: String = r.get("kind");
+            (
+                created,
+                json!({
+                    "id": r.get::<String, _>("id"),
+                    "meeting_id": r.get::<String, _>("meeting_id"),
+                    "kind": kind,
+                    "label": kind,
+                    "stage": r.get::<Option<String>, _>("error").unwrap_or_else(|| kind.clone()),
+                    "progress": Value::Null,
+                    "state": r.get::<String, _>("state"),
+                    "error": r.get::<Option<String>, _>("error"),
+                    "created_at": created
+                }),
+            )
+        })
+        .collect();
+    let att_rows = sqlx::query(
+        "SELECT j.id,j.asset_id,j.state,j.error,j.created_at,j.stage,j.progress,a.name,a.meeting_id FROM attachment_jobs j LEFT JOIN library_assets a ON a.id=j.asset_id WHERE j.owner_id=? ORDER BY j.created_at DESC LIMIT 200",
+    )
+    .bind(&user.id)
+    .fetch_all(&app.db)
+    .await
+    .map_err(internal)?;
+    for r in att_rows {
+        let created: i64 = r.get("created_at");
+        let filename: String = r
+            .get::<Option<String>, _>("name")
+            .unwrap_or_else(|| "attachment".into());
+        let stage: String = r.get("stage");
+        let progress: Option<i64> = r.get("progress");
+        combined.push((
+            created,
+            json!({
+                "id": r.get::<String, _>("id"),
+                "asset_id": r.get::<String, _>("asset_id"),
+                "meeting_id": r.get::<Option<String>, _>("meeting_id"),
+                "filename": filename,
+                "kind": "attachment_index",
+                "label": filename,
+                "stage": stage,
+                "progress": progress,
+                "state": r.get::<String, _>("state"),
+                "error": r.get::<Option<String>, _>("error"),
+                "created_at": created
+            }),
+        ));
+    }
+    combined.sort_by(|a, b| b.0.cmp(&a.0));
+    combined.truncate(200);
+    Ok(Json(Value::Array(
+        combined.into_iter().map(|(_, v)| v).collect(),
+    )))
 }
 async fn cancel(
     State(app): State<App>,
@@ -393,8 +449,20 @@ async fn cancel(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
-    let result=sqlx::query("UPDATE processing_jobs SET state=CASE WHEN state='queued' THEN 'canceled' ELSE 'cancel_requested' END WHERE id=? AND owner_id=? AND state IN ('queued','running')").bind(id).bind(user.id).execute(&app.db).await.map_err(internal)?;
-    if result.rows_affected() == 0 {
+    let _admission=app.storage.lock().await;
+    let result=sqlx::query("UPDATE processing_jobs SET state=CASE WHEN state='queued' THEN 'canceled' ELSE 'cancel_requested' END WHERE id=? AND owner_id=? AND state IN ('queued','running')").bind(&id).bind(&user.id).execute(&app.db).await.map_err(internal)?;
+    if result.rows_affected() > 0 {
+        return Ok(Json(json!({"status":"cancel_requested"})));
+    }
+    let att_result = sqlx::query(
+        "UPDATE attachment_jobs SET state=CASE WHEN state='queued' THEN 'canceled' ELSE 'cancel_requested' END, stage=CASE WHEN state='queued' THEN 'canceled' ELSE 'cancelling' END WHERE id=? AND owner_id=? AND state IN ('queued','running')",
+    )
+    .bind(&id)
+    .bind(&user.id)
+    .execute(&app.db)
+    .await
+    .map_err(internal)?;
+    if att_result.rows_affected() == 0 {
         return Err(ApiError(StatusCode::NOT_FOUND, "job_not_found_or_finished"));
     }
     Ok(Json(json!({"status":"cancel_requested"})))
@@ -473,6 +541,25 @@ pub(crate) async fn queue_automatic(
     sqlx::query("INSERT INTO processing_jobs(id,owner_id,meeting_id,kind,provider,revision,state,error,created_at) VALUES(?,?,?,?,?,?,?,?,?)").bind(Uuid::new_v4().to_string()).bind(owner).bind(id).bind(kind).bind(provider.unwrap_or_else(||"{}".into())).bind(revision).bind(state).bind(error).bind(now()).execute(&app.db).await.map_err(internal)?;
     Ok(())
 }
+async fn acquire_inference(
+    app: &App,
+    interactive: bool,
+) -> Result<tokio::sync::OwnedSemaphorePermit, ApiError> {
+    let default_ms = if interactive { 45_000 } else { 30_000 };
+    let _waiting=app.inference_waiters.clone().try_acquire_owned().map_err(|_|ApiError(StatusCode::TOO_MANY_REQUESTS,"inference_queue_full"))?;
+    let wait_ms = std::env::var("MEETILY_INFERENCE_WAIT_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(default_ms)
+        .clamp(50, 60_000);
+    tokio::time::timeout(
+        Duration::from_millis(wait_ms),
+        app.inference.clone().acquire_owned(),
+    )
+    .await
+    .map_err(|_| ApiError(StatusCode::TOO_MANY_REQUESTS, "inference_busy"))?
+    .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "inference_closed"))
+}
 /// Interactive Ask AI uses the same selected provider and lease as durable jobs.
 /// Evidence and history are data; they cannot select tools, destinations or models.
 pub(crate) async fn complete_prompt(
@@ -480,11 +567,7 @@ pub(crate) async fn complete_prompt(
     system: &str,
     prompt: &str,
 ) -> Result<String, ApiError> {
-    let _permit = app
-        .inference
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| ApiError(StatusCode::TOO_MANY_REQUESTS, "inference_busy"))?;
+    let _permit = acquire_inference(app, true).await?;
     let raw:String=sqlx::query_scalar("SELECT config FROM model_providers WHERE kind='summary' ORDER BY (id=(SELECT provider_id FROM model_defaults WHERE kind=model_providers.kind)) DESC,id LIMIT 1").fetch_optional(&app.db).await.map_err(internal)?.ok_or(ApiError(StatusCode::CONFLICT,"summary_provider_not_configured"))?;
     let p: Provider = serde_json::from_str(&raw).map_err(internal)?;
     let _lease = app
@@ -1188,11 +1271,7 @@ mod contract_tests {
 
 /// Selected endpoint identity is part of every vector comparison, not just its dimension.
 pub(crate) async fn embed_query(app: &App, text: &str) -> Result<(String, Vec<f64>), ApiError> {
-    let _permit = app
-        .inference
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| ApiError(StatusCode::TOO_MANY_REQUESTS, "inference_busy"))?;
+    let _permit = acquire_inference(app, true).await?;
     let raw:String=sqlx::query_scalar("SELECT config FROM model_providers WHERE kind='embed' ORDER BY (id=(SELECT provider_id FROM model_defaults WHERE kind=model_providers.kind)) DESC,id LIMIT 1").fetch_optional(&app.db).await.map_err(internal)?.ok_or(ApiError(StatusCode::CONFLICT,"embedding_provider_not_configured"))?;
     let p: Provider = serde_json::from_str(&raw).map_err(internal)?;
     let _lease = app
@@ -1252,11 +1331,7 @@ pub(crate) async fn embed_batch(
     if texts.is_empty() || texts.len() > 128 {
         return Err(invalid());
     }
-    let _permit = app
-        .inference
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| ApiError(StatusCode::TOO_MANY_REQUESTS, "inference_busy"))?;
+    let _permit = acquire_inference(app, false).await?;
     let raw: String = sqlx::query_scalar("SELECT config FROM model_providers WHERE kind='embed' ORDER BY (id=(SELECT provider_id FROM model_defaults WHERE kind=model_providers.kind)) DESC,id LIMIT 1")
         .fetch_optional(&app.db)
         .await

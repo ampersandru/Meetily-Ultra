@@ -1,10 +1,13 @@
 use meetily_server::{router, App};
 use std::{env, net::SocketAddr, path::PathBuf};
 
-#[tokio::main]
-async fn main() -> Result<(), String> {
-    if meetily_server::voice_runtime::child_main()?{return Ok(())}
-    if meetily_server::documents::child_main(){return Ok(())}
+fn main() -> Result<(), String> {
+    if meetily_server::voice_runtime::child_main()? {
+        return Ok(());
+    }
+    if meetily_server::documents::child_main() {
+        return Ok(());
+    }
     if env::args().nth(1).as_deref() == Some("--version") {
         println!("meetily-server {} · API 1", env!("CARGO_PKG_VERSION"));
         return Ok(());
@@ -12,6 +15,17 @@ async fn main() -> Result<(), String> {
     let data =
         PathBuf::from(env::var("MEETILY_DATA_DIR").unwrap_or_else(|_| "./server-data".into()));
     std::fs::create_dir_all(&data).map_err(|_| "Cannot create data directory")?;
+    // Configure and probe SQLite temp directory before starting Tokio worker threads
+    // or initializing SQLite so process environment mutation happens single-threaded.
+    meetily_server::sqlite_temp::configure_process_temp_dir(&data)?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "Cannot start async runtime")?;
+    runtime.block_on(async_main(data))
+}
+
+async fn async_main(data: PathBuf) -> Result<(), String> {
     let app = App::open(&data.join("server.sqlite3"))
         .await
         .map_err(|_| "Cannot open server database")?;

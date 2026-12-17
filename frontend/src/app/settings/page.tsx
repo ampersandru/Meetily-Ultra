@@ -24,6 +24,7 @@ import { ClientModeSettings } from '@/components/server/ClientModeSettings';
 import { HostServerSettings } from '@/components/server/HostServerSettings';
 import { RecordingSettings } from '@/components/RecordingSettings';
 import { TranscriptSettings } from '@/components/TranscriptSettings';
+import { LiveGuestFilterSetting } from '@/components/LiveGuestFilterSetting';
 import { DiarizationSettings } from '@/components/DiarizationSettings';
 import { SummaryModelSettings } from '@/components/SummaryModelSettings';
 import { MeetingDetectionSettings } from '@/components/MeetingDetectionSettings';
@@ -179,13 +180,14 @@ function SettingsInner() {
             {active === 'transcription' && (
               <>
                 <ClientModeSettings />
+                <LiveGuestFilterSetting />
                 {helper&&<ServerModelSection task="stt"/>}
                 <TranscriptSettings transcriptModelConfig={transcriptModelConfig} setTranscriptModelConfig={setTranscriptModelConfig} />
                 <DiarizationSettings />
                 <OptionalModelDownloads allowUninstall />
               </>
             )}
-            {active === 'summaries' && (helper?<ServerModelSection task="summary"/>:<SummaryModelSettings />)}
+            {active === 'summaries' && (helper?<><ServerModelSection task="summary"/><ServerModelSection task="tts"/></>:<SummaryModelSettings />)}
             {active === 'search' && (
               <>
                 {helper?<><ServerModelSection task="embed"/><ServerIndexSettings/></>:<SearchSettings />}

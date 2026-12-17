@@ -828,3 +828,155 @@ async fn large_attachment_over_200kb_batches_embeddings_and_is_searchable() {
     handle.abort();
     state.close().await;
 }
+
+
+#[tokio::test]
+async fn storage_diagnostics_is_admin_only_and_content_free_and_group_scope_is_preserved() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = App::open(&temp.path().join("diag.sqlite3")).await.unwrap();
+    state
+        .bootstrap("admin", "synthetic-password".into())
+        .await
+        .unwrap();
+    let app = router(state.clone());
+    let admin_token = req(
+        &app,
+        "POST",
+        "/api/v1/session",
+        "",
+        json!({"username":"admin","password":"synthetic-password"}),
+    )
+    .await
+    .1["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        req(
+            &app,
+            "POST",
+            "/api/v1/users",
+            &admin_token,
+            json!({"username":"member","password":"member-password","role":"member"}),
+        )
+        .await
+        .0,
+        StatusCode::CREATED
+    );
+    let member_token = req(
+        &app,
+        "POST",
+        "/api/v1/session",
+        "",
+        json!({"username":"member","password":"member-password"}),
+    )
+    .await
+    .1["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    assert_eq!(
+        req(&app, "GET", "/api/v1/admin/storage-diagnostics", &member_token, Value::Null).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let diag = req(&app, "GET", "/api/v1/admin/storage-diagnostics", &admin_token, Value::Null).await;
+    assert_eq!(diag.0, StatusCode::OK);
+    assert!(diag.1["sqlite_version"].is_string());
+    assert_eq!(diag.1["query_checks"]["meeting_evidence"], "ok");
+    assert_eq!(diag.1["query_checks"]["attachment_evidence"], "ok");
+    assert!(!diag.1.to_string().contains("diag.sqlite3"));
+
+    let g1 = req(&app, "POST", "/api/v1/groups", &admin_token, json!({"name":"Alpha"})).await.1["id"].as_str().unwrap().to_owned();
+    let g2 = req(&app, "POST", "/api/v1/groups", &admin_token, json!({"name":"Beta"})).await.1["id"].as_str().unwrap().to_owned();
+    for (rec, grp, marker) in [("g1", Some(g1.as_str()), "alpha-unique-token"), ("g2", Some(g2.as_str()), "beta-unique-token"), ("ung", None, "ungrouped-unique-token")] {
+        let m = req(&app, "POST", "/api/v1/meetings", &admin_token, json!({"recording_id":rec,"title":rec,"created_at":"2026-12-16","duration_seconds":1.,"group_name":if grp==Some(g1.as_str()){Some("Alpha")}else if grp==Some(g2.as_str()){Some("Beta")}else{None},"content":{"transcripts":[{"id":"t","text":marker,"speaker":"You"}]}})).await.1;
+        let id = m["id"].as_str().unwrap();
+        assert_eq!(req(&app, "POST", &format!("/api/v1/meetings/{id}/finalize"), &admin_token, Value::Null).await.0, StatusCode::OK);
+    }
+    let hits_g1 = req(&app, "POST", "/api/v1/search", &admin_token, json!({"query":"unique","groupIds":[g1]})).await;
+    assert_eq!(hits_g1.0, StatusCode::OK);
+    assert_eq!(hits_g1.1.as_array().unwrap().len(), 1);
+    assert!(hits_g1.1[0]["snippet"].as_str().unwrap().contains("alpha-unique-token"));
+    state.close().await;
+}
+
+#[tokio::test]
+async fn interactive_ask_waits_for_busy_inference_and_attachment_jobs_appear_and_cancel_with_owner_isolation() {
+    let _fixture = DOCUMENT_FIXTURE.lock().await;
+    use axum::routing::post;
+    use sha2::{Digest, Sha256};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/v1", listener.local_addr().unwrap());
+    let provider = Router::new()
+        .route("/v1/chat/completions", post(|| async {
+            Json(json!({"choices":[{"message":{"content":"Answered after wait [1]"}}]}))
+        }))
+        .route("/v1/embeddings", post(|Json(body): Json<Value>| async move {
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+            let inputs = body["input"].as_array().cloned().unwrap_or_else(|| vec![body["input"].clone()]);
+            let data = inputs.iter().enumerate().map(|(i, _)| json!({"index":i,"embedding":[1.0,0.0]})).collect::<Vec<_>>();
+            Json(json!({"data": data}))
+        }));
+    let handle = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+    let temp = tempfile::tempdir().unwrap();
+    let state = App::open(&temp.path().join("busy.sqlite3")).await.unwrap();
+    state.bootstrap("admin", "synthetic-password".into()).await.unwrap();
+    let app = router(state.clone());
+    let admin_token = req(&app, "POST", "/api/v1/session", "", json!({"username":"admin","password":"synthetic-password"})).await.1["token"].as_str().unwrap().to_owned();
+    assert_eq!(req(&app, "POST", "/api/v1/users", &admin_token, json!({"username":"member","password":"member-password","role":"member"})).await.0, StatusCode::CREATED);
+    let member_token = req(&app, "POST", "/api/v1/session", "", json!({"username":"member","password":"member-password"})).await.1["token"].as_str().unwrap().to_owned();
+    for kind in ["summary", "embed"] {
+        assert_eq!(req(&app, "PUT", "/api/v1/providers", &admin_token, json!({"id":kind,"kind":kind,"protocol":"openai","base_url":address,"model":"fixture"})).await.0, StatusCode::OK);
+    }
+    let data = b"column_a,column_b\nvalue1,value2\n";
+    let hash = hex::encode(Sha256::digest(data));
+    let meeting = req(&app, "POST", "/api/v1/meetings", &admin_token, json!({"recording_id":"busy-rec","title":"Busy","created_at":"2026-12-16","duration_seconds":1.,"content":{"transcripts":[{"id":"t","text":"Quarterly revenue discussed","speaker":"You"}]},"assets":[{"key":"att:csv","name":"report.csv","kind":"attachment","size":data.len(),"sha256":hash}]})).await.1;
+    let mid = meeting["id"].as_str().unwrap();
+    let asset = meeting["assets"][0]["id"].as_str().unwrap();
+
+    let _ = app.clone().oneshot(Request::builder().method("PUT").uri(format!("/api/v1/assets/{asset}/chunks?offset=0")).header("authorization", format!("Bearer {admin_token}")).body(Body::from(data.to_vec())).unwrap()).await.unwrap();
+    assert_eq!(req(&app, "POST", &format!("/api/v1/assets/{asset}/finalize"), &admin_token, Value::Null).await.0, StatusCode::OK);
+    assert_eq!(req(&app, "POST", &format!("/api/v1/meetings/{mid}/finalize"), &admin_token, Value::Null).await.0, StatusCode::OK);
+    assert_eq!(req(&app, "POST", &format!("/api/v1/assets/{asset}/index"), &admin_token, Value::Null).await.0, StatusCode::OK);
+
+    let admin_jobs = req(&app, "GET", "/api/v1/jobs", &admin_token, Value::Null).await;
+    assert_eq!(admin_jobs.0, StatusCode::OK);
+    let att_job = admin_jobs.1.as_array().unwrap().iter().find(|j| j["kind"] == "attachment_index").unwrap().clone();
+    assert_eq!(att_job["filename"], "report.csv");
+    assert_eq!(att_job["stage"], "queued");
+    let member_jobs = req(&app, "GET", "/api/v1/jobs", &member_token, Value::Null).await.1;
+    assert!(member_jobs.as_array().unwrap().is_empty());
+
+    // Member cannot cancel admin's attachment job.
+    let job_id = att_job["id"].as_str().unwrap();
+    assert_eq!(req(&app, "POST", &format!("/api/v1/jobs/{job_id}/cancel"), &member_token, Value::Null).await.0, StatusCode::NOT_FOUND);
+    // Admin can cancel queued attachment job.
+    assert_eq!(req(&app, "POST", &format!("/api/v1/jobs/{job_id}/cancel"), &admin_token, Value::Null).await.0, StatusCode::OK);
+
+    // Re-queue and test concurrent Ask AI while attachment embedding runs.
+    assert_eq!(req(&app, "POST", &format!("/api/v1/assets/{asset}/index"), &admin_token, Value::Null).await.0, StatusCode::OK);
+    std::env::set_var("MEETILY_DOCUMENT_BIN", env!("CARGO_BIN_EXE_meetily-server"));
+    let s_clone = state.clone();
+    let bg = tokio::spawn(async move { meetily_server::documents::run_one(&s_clone).await });
+    let ask_res = req(&app, "POST", "/api/v1/ask", &admin_token, json!({"question":"What was discussed?"})).await;
+    assert_eq!(ask_res.0, StatusCode::OK, "{ask_res:?}");
+    assert!(bg.await.unwrap().unwrap());
+    std::env::remove_var("MEETILY_DOCUMENT_BIN");
+    handle.abort();
+    state.close().await;
+}
+#[tokio::test]
+async fn voice_admission_and_profile_list_stay_compact_and_private(){
+ let temp=tempfile::tempdir().unwrap();let state=App::open(&temp.path().join("compact.sqlite3")).await.unwrap();state.bootstrap("admin","synthetic-password".into()).await.unwrap();let app=router(state);
+ let token=req(&app,"POST","/api/v1/session","",json!({"username":"admin","password":"synthetic-password"})).await.1["token"].as_str().unwrap().to_owned();
+ assert_eq!(req(&app,"PUT","/api/v1/workspace/contacts/p",&token,json!({"revision":0,"data":{"displayName":"Alice"}})).await.0,StatusCode::OK);
+ let meeting=req(&app,"POST","/api/v1/meetings",&token,json!({"recording_id":"compact","title":"Fixture","created_at":"2026-12-17","duration_seconds":8.,"content":{"transcripts":[{"id":"t","speaker":"Alice","person_id":"p","source":"system","audio_start_time":0.,"audio_end_time":8.,"text":"source ".repeat(30000)}]}})).await.1;let id=meeting["id"].as_str().unwrap();
+ assert_eq!(req(&app,"POST",&format!("/api/v1/meetings/{id}/finalize"),&token,Value::Null).await.0,StatusCode::OK);
+ let admitted=req(&app,"POST","/api/v1/voice-profiles/admit",&token,json!({"meetingId":id,"personId":"p"})).await;assert_eq!(admitted.0,StatusCode::OK);assert!(admitted.1.to_string().len()<512);assert_eq!(admitted.1["speaker"],"Alice");assert!(admitted.1.get("content").is_none());
+ let vector=vec![0.1;128];let shares=(0..12).map(|i|json!({"meeting_id":format!("source-{i}"),"samples":2,"embedding":vector})).collect::<Vec<_>>();
+ let profile=json!({"person_id":"p","name":"Alice","model":"wespeaker-resnet34-LM/lda-128","samples":24,"embedding":vector,"source_shares":shares});assert_eq!(req(&app,"PUT","/api/v1/workspace/voice_profiles/p",&token,json!({"revision":0,"data":profile})).await.0,StatusCode::OK);
+ let listed=req(&app,"GET","/api/v1/voice-profiles",&token,Value::Null).await;assert_eq!(listed.0,StatusCode::OK);assert!(listed.1[0].get("source_shares").is_none());assert_eq!(listed.1[0]["meetings"],12);assert_eq!(listed.1[0]["embedding"].as_array().unwrap().len(),128);
+ assert_eq!(req(&app,"POST","/api/v1/users",&token,json!({"username":"member","password":"synthetic-password","role":"member"})).await.0,StatusCode::CREATED);
+ let other=req(&app,"POST","/api/v1/session","",json!({"username":"member","password":"synthetic-password"})).await.1["token"].as_str().unwrap().to_owned();assert_eq!(req(&app,"POST","/api/v1/voice-profiles/admit",&other,json!({"meetingId":id,"personId":"p"})).await.0,StatusCode::NOT_FOUND);
+}

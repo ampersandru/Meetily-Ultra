@@ -668,3 +668,5 @@ Server contact/list projections, annotation recovery and native voice publicatio
 Built-in headless CPU voice preparation/extraction: `server/src/voice_runtime.rs` (shared desktop DSP, pinned assets, explicit CPU status); browser device lifecycle: `components/server/BrowserDevices.tsx` and `lib/browser-meetings.ts`. See the follow-up in [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md).
 
 Legacy server upgrades: `server/src/migrations.rs`; FFmpeg pipe WAV compatibility and bounded document embedding batches are covered in the Gemini reviewed repair slice of [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md). Contact meeting-count invalidation is owned by `contexts/WorkspaceContext.tsx`.
+
+SQLite temp-path startup ownership and verified error6410: `server/src/sqlite_temp.rs`, `server/src/main.rs`; interactive inference admission/activity is in `processing.rs`/`documents.rs`. Persistent live Guest display preference: `lib/live-transcript-filter.ts` and `components/LiveGuestFilterSetting.tsx`. Contracts/limits are in [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md).

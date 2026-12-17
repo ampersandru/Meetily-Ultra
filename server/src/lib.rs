@@ -36,6 +36,7 @@ pub mod voice_runtime;
 mod mcp_settings;
 pub mod documents;
 mod document_parser;
+pub mod sqlite_temp;
 
 const SESSION_SECONDS: i64 = 12 * 60 * 60;
 
@@ -49,6 +50,7 @@ pub struct App {
     media: Arc<std::path::PathBuf>,
     storage: Arc<tokio::sync::Mutex<()>>,
     inference: Arc<tokio::sync::Semaphore>,
+    inference_waiters: Arc<tokio::sync::Semaphore>,
     pub runtimes: runtime::Runtimes,
     pub shutdown: Arc<tokio::sync::Notify>,
 }
@@ -60,7 +62,8 @@ impl IntoResponse for ApiError {
         (self.0, Json(serde_json::json!({"error":self.1}))).into_response()
     }
 }
-fn internal(_: impl std::fmt::Display) -> ApiError {
+fn internal(error: impl std::fmt::Display) -> ApiError {
+    let category=error.to_string();if category.contains("(code: 6410)")||category.contains("SQLITE_IOERR_GETTEMPPATH"){return ApiError(StatusCode::SERVICE_UNAVAILABLE,"storage_temp_unavailable");}
     // Never expose database paths, credentials or provider configuration in errors.
     ApiError(StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
 }
@@ -166,6 +169,7 @@ impl App {
             media: Arc::new(media),
             storage: Arc::new(tokio::sync::Mutex::new(())),
             inference: Arc::new(tokio::sync::Semaphore::new(1)),
+            inference_waiters: Arc::new(tokio::sync::Semaphore::new(32)),
             runtimes: Default::default(),
             shutdown: Arc::new(tokio::sync::Notify::new()),
         })
@@ -268,6 +272,7 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/browser/session", post(browser_login))
         .route("/api/v1/me", get(me))
         .route("/api/v1/admin/shutdown", post(shutdown))
+        .route("/api/v1/admin/storage-diagnostics", get(storage_diagnostics))
         .route("/api/v1/capabilities", get(capabilities))
         .route("/api/v1/users", get(list_users).post(create_user))
         .route("/api/v1/users/{id}/disable", post(disable_user))
@@ -549,6 +554,88 @@ async fn shutdown(State(app): State<App>, headers: HeaderMap) -> Result<StatusCo
     }
     app.shutdown.notify_one();
     Ok(StatusCode::ACCEPTED)
+}
+fn classify_sql_error(err: &sqlx::Error) -> &'static str {
+    if crate::sqlite_temp::is_temp_path_error(err){return "storage_temp_unavailable";}
+    match err {
+        sqlx::Error::Database(db) => {
+            let msg = db.message().to_ascii_lowercase();
+            if msg.contains("no such column") {
+                "missing_column"
+            } else if msg.contains("no such table") {
+                "missing_table"
+            } else if msg.contains("no such function") {
+                "missing_function"
+            } else if msg.contains("locked") || msg.contains("busy") {
+                "database_busy"
+            } else {
+                "database_error"
+            }
+        }
+        sqlx::Error::ColumnNotFound(_) => "missing_column",
+        sqlx::Error::PoolTimedOut => "pool_timeout",
+        _ => "query_error",
+    }
+}
+async fn storage_diagnostics(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    app.admin(&headers).await?;
+    let sqlite_version: String = sqlx::query_scalar("SELECT sqlite_version()")
+        .fetch_one(&app.db)
+        .await
+        .map_err(internal)?;
+    let mut tables = serde_json::Map::new();
+    for table in [
+        "library_meetings",
+        "library_assets",
+        "library_groups",
+        "attachment_indexes",
+        "attachment_passages",
+        "attachment_jobs",
+        "processing_jobs",
+        "workspace_documents",
+    ] {
+        let query = format!("SELECT name FROM pragma_table_info('{table}') ORDER BY cid");
+        match sqlx::query_scalar::<_, String>(&query).fetch_all(&app.db).await {
+            Ok(cols) => {
+                tables.insert(table.into(), serde_json::json!({"columns": cols}));
+            }
+            Err(e) => {
+                tables.insert(
+                    table.into(),
+                    serde_json::json!({"error_category": classify_sql_error(&e)}),
+                );
+            }
+        }
+    }
+    let meeting_check = match sqlx::query(
+        "SELECT id,title,group_id,content FROM library_meetings WHERE owner_id='' AND deleted=0 AND status='ready' ORDER BY created_at DESC,id LIMIT 0",
+    )
+    .fetch_all(&app.db)
+    .await
+    {
+        Ok(_) => "ok",
+        Err(ref e) => classify_sql_error(e),
+    };
+    let attachment_check = match sqlx::query(
+        "SELECT asset_id,text,indexed_at FROM attachment_indexes WHERE owner_id='' AND enabled=1 AND indexed_at>0 ORDER BY indexed_at DESC,asset_id LIMIT 0",
+    )
+    .fetch_all(&app.db)
+    .await
+    {
+        Ok(_) => "ok",
+        Err(ref e) => classify_sql_error(e),
+    };
+    Ok(Json(serde_json::json!({
+        "sqlite_version": sqlite_version,
+        "tables": tables,
+        "query_checks": {
+            "meeting_evidence": meeting_check,
+            "attachment_evidence": attachment_check
+        }
+    })))
 }
 async fn enable_user(
     State(app): State<App>,

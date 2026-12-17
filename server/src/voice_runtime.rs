@@ -195,10 +195,13 @@ async fn run(dir: &Path, bytes: Vec<u8>) -> Result<Value, String> {
         drop(input);
         let mut body = vec![];
         (&mut output)
-            .take(65536)
+            .take(65537)
             .read_to_end(&mut body)
             .await
             .map_err(|_| "voice_runtime_output")?;
+        if body.len() > 65536 {
+            return Err("voice_runtime_output_limit".to_string());
+        }
         let status = child.wait().await.map_err(|_| "voice_runtime_wait".to_string())?;
         if !status.success() {
             if let Ok(val) = serde_json::from_slice::<Value>(&body) {

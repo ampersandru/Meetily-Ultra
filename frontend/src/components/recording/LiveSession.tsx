@@ -1,5 +1,5 @@
 'use client';
-import {visibleLiveTurns} from '@/lib/live-transcript-filter';
+import {readAlwaysHideGuestLive,visibleLiveTurns} from '@/lib/live-transcript-filter';
 import {activeSpeakerMeeting,speakerConfirmationLookup} from '@/lib/live-speaker-edits';
 import {invoke} from '@tauri-apps/api/core';
 import {LiveTranscriptionStatus} from './LiveTranscriptionStatus';
@@ -75,7 +75,12 @@ export function LiveSession({
   const [pendingGroup, chooseGroup] = usePendingGroup();
   const elapsed = useRecordingClock();
   const { labs } = useLabs();
-  const [hideGuest,setHideGuest]=useState(false);
+  const [hideGuest,setHideGuest]=useState(()=>readAlwaysHideGuestLive());
+  const wasRecording=useRef(false);
+  useEffect(()=>{
+    if(isRecording&&!wasRecording.current){setHideGuest(readAlwaysHideGuestLive());}
+    wasRecording.current=isRecording;
+  },[isRecording]);
   const [previews, setPreviews] = useState<Partial<Record<PreviewCaption['source'], PreviewCaption>>>({});
   const finalizedUntil = useRef({ microphone: -Infinity, system: -Infinity });
   const previewExpiry = useRef<Partial<Record<PreviewCaption['source'], ReturnType<typeof setTimeout>>>>({});

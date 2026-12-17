@@ -3,15 +3,23 @@ import {useEffect,useState,type FormEvent} from 'react';
 export type ServerRequest=<T>(path:string,method?:string,body?:unknown)=>Promise<T>;
 const button='rounded-lg border border-af-border px-3 py-2 text-sm text-af-text disabled:opacity-50';
 const field='w-full rounded-lg border border-af-border bg-af-panel p-2 text-sm text-af-text';
+export const SERVER_TASK_META:Record<string,{heading:string;description:string}>={
+ stt:{heading:'Server transcription model (STT)',description:'Transcribes uploaded and post-call audio on the server using whisper.cpp, audio.cpp, or OpenAI-compatible STT endpoints.'},
+ summary:{heading:'Summaries & Ask AI model (LLM)',description:'Generates meeting summaries, titles, translations, and answers Ask AI questions using an OpenAI-compatible or Ollama chat model.'},
+ tts:{heading:'Optional text-to-speech (TTS)',description:'Optional speech synthesis model used only when you click “Read summary aloud”. Not required for summaries or Ask AI.'},
+ embed:{heading:'Server embedding model',description:'Creates vector embeddings for semantic search and Ask AI retrieval across transcripts and indexed attachments.'},
+ voice:{heading:'Server voice matching model',description:'For voice matching, use model wespeaker-resnet34-LM/lda-128 and an adapter accepting multipart WAV at audio/embeddings, returning model plus a 128-value embedding.'},
+};
 interface Provider{id:string;kind:string;protocol:string;base_url:string;model:string;idle_seconds:number;options?:Record<string,unknown>}
 export function ServerModels({request,task}:{request:ServerRequest;task?:string}){
+ const taskMeta=task?SERVER_TASK_META[task]:undefined;
  const [discovered,setDiscovered]=useState<string[]>([]);const [probe,setProbe]=useState('');
  const [options,setOptions]=useState<Record<string,unknown>>({});
  const [providers,setProviders]=useState<Provider[]>([]);const [runtime,setRuntime]=useState<unknown[]>([]);const [id,setId]=useState(task?`default-${task}`:'default-stt');const [kind,setKind]=useState(task??'stt');const [protocol,setProtocol]=useState(task==='voice'?'voice_embed':'openai');const [address,setAddress]=useState('');const [model,setModel]=useState(task==='voice'?'wespeaker-resnet34-LM/lda-128':'');const [key,setKey]=useState('');const [idle,setIdle]=useState(5);const [error,setError]=useState('');const [busy,setBusy]=useState(false);
  const load=async()=>{setProviders(await request<Provider[]>('api/v1/providers'));setRuntime(await request<unknown[]>('api/v1/runtime'));};
  useEffect(()=>{void load().catch(e=>setError(String(e)));},[request]);
  async function save(e:FormEvent){e.preventDefault();setBusy(true);setError('');const secret=key;setKey('');try{await request('api/v1/providers','PUT',{id,kind,protocol,base_url:address,model,api_key:secret||null,idle_seconds:Math.round(idle*60),options:kind==='stt'&&protocol==='audio_cpp'?options:{}});await load();}catch(e){setError(String(e));}finally{setBusy(false);}}
- return <section className="space-y-3 border-t border-af-border pt-5"><h3 className="text-lg font-medium">Server AI models</h3><p className="text-sm text-af-text-3">For voice matching, use model wespeaker-resnet34-LM/lda-128 and an adapter accepting multipart WAV at audio/embeddings, returning model plus a 128-value embedding. Use compatible endpoints, or deployment-managed Ollama / whisper.cpp on the server’s CPU or GPU. Hardware support depends on the installed runtime. Saving a provider selects it as the default for its task.</p>{error&&<p role="alert">{error}</p>}
+ return <section className="space-y-3 border-t border-af-border pt-5"><h3 className="text-lg font-medium">{taskMeta?.heading??'Server AI models'}</h3><p className="text-sm text-af-text-3">{taskMeta?.description??'Use compatible endpoints, or deployment-managed Ollama / whisper.cpp on the server’s CPU or GPU. Hardware support depends on the installed runtime.'} Saving a provider selects it as the default for its task.</p>{error&&<p role="alert">{error}</p>}
  <ul>{providers.filter(p=>!task||p.kind===task).map(p=><li key={p.id}><button className={button} disabled={p.protocol==='voice_local'} onClick={()=>{setKey('');setDiscovered([]);setProbe('');setId(p.id);setKind(p.kind);setProtocol(p.protocol);setAddress(p.base_url);setModel(p.model);setIdle(p.idle_seconds/60);setOptions(p.options??{});}}>{p.id} · {p.kind} · {p.model}</button></li>)}</ul>
  <form onSubmit={save} className="grid grid-cols-1 gap-3 sm:grid-cols-2"><label>Provider ID<input className={field} value={id} pattern="[A-Za-z0-9-]+" maxLength={64} onChange={e=>setId(e.target.value)} required/></label>
  {!task&&<label>Task<select className={field} value={kind} onChange={e=>{setKind(e.target.value);setId(`default-${e.target.value}`);setKey('');}}>{['stt','summary','embed','tts','voice'].map(v=><option key={v}>{v}</option>)}</select></label>}

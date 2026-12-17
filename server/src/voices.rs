@@ -1,6 +1,6 @@
 //! Account-owned WeSpeaker profiles and conservative post-call endpoint inference.
 use crate::{internal, ApiError, App};
-use axum::{extract::State, http::HeaderMap, routing::get, Json, Router};
+use axum::{extract::State, http::{HeaderMap, StatusCode}, routing::{get, post}, Json, Router};
 use serde_json::{json, Value};
 use sqlx::Row;
 pub const MODEL: &str = "wespeaker-resnet34-LM/lda-128";
@@ -35,8 +35,141 @@ pub fn validate(profile: &Value) -> bool {
         })
 }
 pub fn routes() -> Router<App> {
-    Router::new().route("/api/v1/voice-profiles", get(list))
+    Router::new()
+        .route("/api/v1/voice-profiles", get(list))
+        .route("/api/v1/voice-profiles/admit", post(admit_enroll))
         .route("/api/v1/voice-runtime",get(crate::voice_runtime::status).post(crate::voice_runtime::prepare))
+}
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AdmitEnroll {
+    meeting_id: String,
+    person_id: Option<String>,
+    speaker: Option<String>,
+}
+fn split_speaker_labels(label: &str) -> Vec<&str> {
+    label.split(&['&', ',', '/'][..]).map(str::trim).filter(|s| !s.is_empty()).collect()
+}
+async fn admit_enroll(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(input): Json<AdmitEnroll>,
+) -> Result<Json<Value>, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    if input.meeting_id.is_empty() || input.meeting_id.len() > 128 {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_meeting_id"));
+    }
+    let _guard = app.storage.lock().await;
+    crate::meeting_repair::repair(&app, &user.id, &input.meeting_id).await?;
+    let meeting = crate::library::owned(&app, &user.id, &input.meeting_id).await?;
+    let rows = sqlx::query(
+        "SELECT id, payload FROM workspace_documents WHERE owner_id=? AND kind='contacts' LIMIT 1000",
+    )
+    .bind(&user.id)
+    .fetch_all(&app.db)
+    .await
+    .map_err(internal)?;
+    let mut contacts: Vec<(String, String)> = Vec::new();
+    for row in rows {
+        let id: String = row.get("id");
+        if let Ok(val) = serde_json::from_str::<Value>(row.get("payload")) {
+            if let Some(name) = val["displayName"].as_str() {
+                contacts.push((id, name.to_string()));
+            }
+        }
+    }
+    let links = meeting.content.metadata["person_speakers"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let belongs = |t: &Value, pid: &str, pname: &str| -> bool {
+        let row_pid = t["personId"].as_str().or_else(|| t["person_id"].as_str());
+        if row_pid == Some(pid) {
+            return true;
+        }
+        let sp = t["speaker"].as_str().unwrap_or("");
+        let labels = split_speaker_labels(sp);
+        if links.iter().any(|l| {
+            l["personId"].as_str().or_else(|| l["person_id"].as_str()) == Some(pid)
+                && l["speakerLabel"]
+                    .as_str()
+                    .or_else(|| l["speaker_label"].as_str())
+                    .is_some_and(|lbl| labels.contains(&lbl))
+        }) {
+            return true;
+        }
+        if row_pid.is_none() {
+            let target = pname.trim().to_ascii_lowercase();
+            let unique = contacts
+                .iter()
+                .filter(|(_, n)| n.trim().to_ascii_lowercase() == target)
+                .count()
+                == 1;
+            if unique && labels.iter().any(|l| l.trim().to_ascii_lowercase() == target) {
+                return true;
+            }
+        }
+        false
+    };
+    let requested_speaker = input.speaker.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let person = if let Some(pid) = input.person_id.as_deref() {
+        contacts.iter().find(|(id, _)| id == pid).cloned()
+    } else if let Some(sp) = requested_speaker {
+        contacts
+            .iter()
+            .find(|(pid, pname)| {
+                meeting.content.transcripts.iter().any(|t| {
+                    split_speaker_labels(t["speaker"].as_str().unwrap_or("")).contains(&sp)
+                        && belongs(t, pid, pname)
+                })
+            })
+            .cloned()
+    } else {
+        None
+    };
+    let Some((person_id, person_name)) = person else {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "link_speaker_to_contact_before_learning",
+        ));
+    };
+    let speaker = requested_speaker
+        .map(str::to_string)
+        .or_else(|| {
+            meeting
+                .content
+                .transcripts
+                .iter()
+                .find(|t| belongs(t, &person_id, &person_name))
+                .and_then(|t| t["speaker"].as_str())
+                .map(str::to_string)
+        })
+        .or_else(|| {
+            links
+                .iter()
+                .find(|l| {
+                    l["personId"].as_str().or_else(|| l["person_id"].as_str())
+                        == Some(person_id.as_str())
+                })
+                .and_then(|l| {
+                    l["speakerLabel"]
+                        .as_str()
+                        .or_else(|| l["speaker_label"].as_str())
+                })
+                .map(str::to_string)
+        });
+    let Some(speaker) = speaker else {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "name_speaker_before_learning",
+        ));
+    };
+    Ok(Json(json!({
+        "meetingId": meeting.id,
+        "revision": meeting.revision,
+        "personId": person_id,
+        "speaker": speaker
+    })))
 }
 pub async fn profiles(app: &App, owner: &str) -> Result<Vec<Value>, ApiError> {
     let rows=sqlx::query("SELECT v.payload,c.payload AS contact FROM workspace_documents v JOIN workspace_documents c ON c.owner_id=v.owner_id AND c.kind='contacts' AND c.id=v.id WHERE v.owner_id=? AND v.kind='voice_profiles' ORDER BY v.id LIMIT 1000").bind(owner).fetch_all(&app.db).await.map_err(internal)?;
@@ -53,7 +186,11 @@ pub async fn profiles(app: &App, owner: &str) -> Result<Vec<Value>, ApiError> {
 }
 async fn list(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
-    Ok(Json(json!(profiles(&app, &user.id).await?)))
+    let mut profiles=profiles(&app,&user.id).await?;
+    // Capture and UI need aggregate embeddings, never all historical per-meeting
+    // vectors. Keep source shares server-side to bound browser/native responses.
+    for profile in &mut profiles{if let Some(object)=profile.as_object_mut(){let count=object.remove("source_shares").and_then(|s|s.as_array().map(Vec::len)).unwrap_or(1);object.insert("meetings".into(),json!(count));}}
+    Ok(Json(json!(profiles)))
 }
 fn similarity(a: &[f64], b: &Value) -> Option<f64> {
     let b = b.as_array()?;

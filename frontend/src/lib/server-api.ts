@@ -13,9 +13,10 @@ export const connectionScope = (session:ServerConnection) => `${session.address}
 
 export async function browserRequest<T>(path:string,method='GET',body?:unknown,user?:string):Promise<T>{
   const response=await fetch(`/${path}`,{method,credentials:'same-origin',headers:{'x-meetily-csrf':'1',...(user?{'x-meetily-user':user}:{}),...(body instanceof Blob?{}:{'content-type':'application/json'})},body:body===undefined?undefined:body instanceof Blob?body:JSON.stringify(body)});
-  if(!response.ok){const detail=await response.json().catch(()=>null);throw new Error(response.status===401?'Session expired or account changed. Sign in again.':response.status===409?'This resource changed. Refresh before trying again.':`Server request failed (${response.status})${detail?.error?`: ${detail.error}`:''}.`);}
-
-  return (response.status===204?null:await response.json()) as T;
+  const text=await response.text();
+  if(!response.ok){let detail:any=null;try{detail=JSON.parse(text);}catch{}throw new Error(response.status===401?'Session expired or account changed. Sign in again.':response.status===409?'This resource changed. Refresh before trying again.':`Server request failed (${response.status})${detail?.error?`: ${detail.error}`:''}.`);}
+  if(response.status===204||!text)return null as T;
+  try{return JSON.parse(text) as T;}catch{throw new Error(`Server returned incomplete or invalid JSON (${text.length} bytes).`);}
 }
 export const serverApi={
   async attach(session:ServerConnection,owner:'meetings'|'groups',id:string,file:File,onProgress:(message:string)=>void,metadata?:{kind?:string;audioTime?:number}){

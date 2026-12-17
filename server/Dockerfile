@@ -18,11 +18,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg tesserac
 RUN python3 -m venv /opt/ort && /opt/ort/bin/pip install --no-cache-dir onnxruntime==1.22.0
 ENV ORT_DYLIB_PATH=/opt/ort/lib/python3.11/site-packages/onnxruntime/capi/libonnxruntime.so.1.22.0
 RUN groupadd --gid 10001 meetily && useradd --uid 10001 --gid meetily --no-create-home meetily \
-    && mkdir /data && chown meetily:meetily /data
+    && mkdir -p /data/sqlite-tmp && chown -R meetily:meetily /data
 COPY --from=builder /src/server/target/release/meetily-server /usr/local/bin/meetily-server
 COPY --from=web /web-src/out /web
 USER 10001:10001
-ENV MEETILY_DATA_DIR=/data MEETILY_BIND=0.0.0.0:8179 MEETILY_WEB_DIR=/web
+ENV MEETILY_DATA_DIR=/data MEETILY_SQLITE_TMPDIR=/data/sqlite-tmp SQLITE_TMPDIR=/data/sqlite-tmp MEETILY_BIND=0.0.0.0:8179 MEETILY_WEB_DIR=/web
 VOLUME ["/data"]
 EXPOSE 8179
 ENTRYPOINT ["/usr/local/bin/meetily-server"]

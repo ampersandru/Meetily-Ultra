@@ -312,3 +312,61 @@ Verified for this reviewed slice: 36 server tests passed (five optional fixtures
 A later local audit showed eleven uploaded packages, no pending transfers, and an empty voice publication queue; only the older receipt-less staging copy remained. A final authenticated server/profile comparison was blocked when the prior test login began returning HTTP 401. The earlier ten-package remote hash/size audit remains the completed remote verification.
 
 With the updated test login, final remote verification succeeded for all eleven uploaded manifests. Ten consented cleanups had no inventoried originals left; the older upload without consent retained its files/staging. The publication queue was empty. Twelve of fourteen local aggregates matched the thirteen server profiles by name/model/vector; this does not claim that every standalone/local historical profile was published. No credentials, private source data or vectors were saved in this note.
+
+
+## Verified temp-path failure, interactive queue and live display defaults
+
+The supplied live log identified SQLite extended code 6410, SQLITE_IOERR_GETTEMPPATH:
+SQLite could not find usable temporary-file storage. Previous schema compatibility
+repairs did not address this live cause. Reference: https://www.sqlite.org/rescode.html
+and https://www.sqlite.org/tempfiles.html. The synchronous executable entry point
+now creates/probes an owned sqlite-tmp directory under the configured data root,
+before starting Tokio threads or opening SQLite. MEETILY_SQLITE_TMPDIR overrides
+the location; Unix receives SQLITE_TMPDIR, Windows receives TMP/TEMP for GetTempPath.
+Child document/voice modes and --version bypass server startup. Docker declares the
+writable data-volume temp location; a read-only root filesystem can remain read-only.
+Missing permissions fail clearly at startup rather than repeatedly failing Ask/Search.
+Client errors classify 6410 as storage_temp_unavailable without returning paths.
+
+Retrieval pages and cumulative budgets replace large window/join payload scans.
+Group filtering occurs in bound SQL predicates before meeting text admission;
+metadata ordering indexes avoid sorting large content merely to choose rows.
+Admin-only /api/v1/admin/storage-diagnostics exposes version, column names and safe
+query categories, not stored content or filesystem paths. Corpus limits still apply.
+
+Interactive inference waits behind a FIFO runtime permit with a bounded waiting
+admission (32) and default 45-second interactive timeout; background batches yield
+between steps. Queue exhaustion/timeout remain explicit, and live audio capture does
+not block on this queue. Native interactive Ask/Search requests use a corresponding
+bounded longer HTTP timeout; sign-in and ordinary metadata retain short timeouts.
+
+Attachment indexing jobs now appear alongside model jobs with filename, stage and
+percentage. Cancellation is owner-scoped, cooperative between safe steps and checked
+before committing indexes. Startup requeues interrupted running work and completes
+pending cancellation. Previous indexes survive cancel/failure. Server pause/resume
+is not implemented; the shared panel disables those controls for server jobs.
+
+Voice learning uses compact account-owned admission metadata instead of fetching a
+whole reconciled meeting just to queue enrollment. Profile-list responses return
+aggregate embeddings and meeting counts, retaining per-meeting shares on the server.
+The CPU child checks output overflow rather than silently truncating JSON; browser
+transport reports incomplete JSON clearly. These reduce large-response failure paths;
+actual deployed voice learning still needs requalification after rebuilding both sides.
+
+Transcription settings include Always hide Guest segments when recording, saved per
+device/browser origin and applied at each new native/browser call. The in-call switch
+remains a temporary override. This is display-only: saved audio, transcript rows and
+exports remain complete. Guest may mean unidentified speakers, short/uncertain
+speech, noise or model hallucinations; it is not proof of a ghost transcription.
+Named/overlapping labels and You remain visible. The second model section under
+Summaries & Ask AI is explicitly labeled Optional text-to-speech; its endpoint is
+for reading summaries aloud, separately from the summary/Ask AI LLM.
+
+Gemini Neon supplied implementation patches for these changes. Review fixed Rust
+syntax/test issues, fixture lifecycle ordering and serialization, added a bounded
+waiting admission, covered indexes, native HTTP timeout compatibility, activity
+capabilities and compact/profile privacy regressions. Real server logs, not a
+schema guess, established the temp-path root cause. No private meeting data,
+credentials or voice vectors are committed.
+
+Verification for this slice: 46 server tests passed (five optional fixtures ignored by default), 533 CUDA native tests passed (18 optional fixtures ignored), all 100 isolated frontend files and TypeScript passed, and production server-web export passed. Explicit generated FFmpeg pipe and real CPU WeSpeaker fixtures passed. Temp/startup checks cover default directory/probe preservation, invalid override, child/version bypass and safe error classification. The live server still needs rebuild/restart and real call/voice qualification; no installation or release is implied by these tests.
