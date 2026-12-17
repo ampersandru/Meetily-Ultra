@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/lib/desktop-api";
 import { Transcript, MeetingMetadata, PaginatedTranscriptsResponse, TranscriptSegmentData } from "@/types";
 
 const DEFAULT_PAGE_SIZE = 100;
@@ -38,6 +38,7 @@ function convertTranscriptsToSegments(transcripts: Transcript[]): TranscriptSegm
         text: t.text,
         confidence: t.confidence,
         speaker: t.speaker,
+      speakerChannel: t.speaker_channel,
         words: t.words,
     }));
 }
@@ -239,6 +240,8 @@ export function usePaginatedTranscripts({
         convertTranscriptsToSegments(transcripts),
         [transcripts]
     );
+
+    useEffect(()=>{const update=(event:Event)=>{if((event as CustomEvent).detail?.meetingId===meetingId)void refetch();};window.addEventListener('meetily-server-content-updated',update);return()=>window.removeEventListener('meetily-server-content-updated',update);},[meetingId,refetch]);
 
     return {
         metadata,

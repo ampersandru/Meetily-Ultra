@@ -3,7 +3,8 @@
 Experimental Cohere Transcribe 2 / Nano integration, quantized model management,
 live/batch interfaces, helper ownership and qualification are documented in
 [COHERE_TRANSCRIPTION.md](COHERE_TRANSCRIPTION.md). Read it before changing that engine.
-That note also owns the selectable engine/download UI, exact configured-versus-loaded
+That note also owns worker-held live recovery (`cohere/live.rs`), bounded queue
+and gap reporting, the recorder Restart control, and the selectable engine/download UI, exact configured-versus-loaded
 Local AI status, content-free inference audit, batch-only 25-second VAD windows,
 and preservation of existing same-meeting speaker boundaries during retranscription.
 Timed transcript rendering matches tokens to canonical text in `lib/timed-transcript-text.ts`;
@@ -22,6 +23,14 @@ owned by [ATTACHMENTS_AND_GROUP_LAYOUT.md](ATTACHMENTS_AND_GROUP_LAYOUT.md).
 This is an orientation map for contributors and coding agents, not a substitute
 for reading the owning code. The map describes this branch's implementation;
 release availability and qualification are separate facts documented below.
+
+Headless Docker hosting, private multi-user libraries, connected desktop clients,
+browser capture, upload ownership and remote processing are owned by
+[SERVER_CLIENT_IMPLEMENTATION.md](SERVER_CLIENT_IMPLEMENTATION.md). Read it before
+changing server/client behavior. The shared desktop/server transport and audio.cpp
+compatibility paths are owned by [SERVER_SHARED_UI.md](SERVER_SHARED_UI.md). [SERVER_CLIENT_PLAN.md](SERVER_CLIENT_PLAN.md)
+records the larger product scope; [SERVER_AUTH_FOUNDATION.md](SERVER_AUTH_FOUNDATION.md)
+records the original authentication slice and bootstrap procedure.
 
 ## 1. Keep these three responsibilities separate
 
@@ -632,3 +641,51 @@ integration qualification are recorded in [PR3_NATIVE_BUILD.md](PR3_NATIVE_BUILD
 [TRANSCRIPT_WORKSPACE.md](TRANSCRIPT_WORKSPACE.md) owns canonical transcript edits,
 original snapshots, bounded undo/redo, find/replace, bookmarks/highlights, source-
 aware translation invalidation and the persistent serial file-import queue.
+
+### Server follow-up ownership
+
+[SERVER_SHARED_UI.md](SERVER_SHARED_UI.md) also owns connected-client Cohere/Labs
+routing, browser theme/display preferences, server summary/index execution and the
+native media decode retry. `server_transfer_cleanup.rs` owns opt-in exact-file
+cleanup after verified upload; see [MEETING_FILE_DELETION.md](MEETING_FILE_DELETION.md)
+for consent pinning, durable receipts, ownership checks and remaining limits.
+
+[SERVER_WORKSPACE_PARITY.md](SERVER_WORKSPACE_PARITY.md) owns server workspace
+commands/settings, keyword retrieval, text attachment indexing, remembered login,
+read-only MCP, the post-call summary handoff/retry gate and native Local AI
+inventory while connected. It also documents Nemotron/WeSpeaker profile ownership
+and the still-missing account-scoped biometric synchronization boundary.
+
+Current server follow-up contracts, tests and limits are documented in
+[SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md), including contact transfer, profile
+Labs, completion automation, transcript editing/translation and document extraction.
+
+Legacy text decoding and the non-destructive live Guest display toggle are owned by
+[LEGACY_TEXT_AND_LIVE_FILTER.md](LEGACY_TEXT_AND_LIVE_FILTER.md).
+
+Server contact/list projections, annotation recovery and native voice publication: see [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md), `server/src/meeting_repair.rs`, `server/src/summary_preview.rs`, `frontend/src-tauri/src/server_voice.rs` and `frontend/src-tauri/src/server_files.rs`. Browser recording workspace: `frontend/src/components/server/BrowserLiveWorkspace.tsx`.
+
+Built-in headless CPU voice preparation/extraction: `server/src/voice_runtime.rs` (shared desktop DSP, pinned assets, explicit CPU status); browser device lifecycle: `components/server/BrowserDevices.tsx` and `lib/browser-meetings.ts`. See the follow-up in [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md).
+
+Legacy server upgrades: `server/src/migrations.rs`; FFmpeg pipe WAV compatibility and bounded document embedding batches are covered in the Gemini reviewed repair slice of [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md). Contact meeting-count invalidation is owned by `contexts/WorkspaceContext.tsx`.
+
+SQLite temp-path startup ownership and verified error6410: `server/src/sqlite_temp.rs`, `server/src/main.rs`; interactive inference admission/activity is in `processing.rs`/`documents.rs`. Persistent live Guest display preference: `lib/live-transcript-filter.ts` and `components/LiveGuestFilterSetting.tsx`. Contracts/limits are in [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md).
+
+Server parity regression ownership: `lib/blocknote-normalize.ts` / `NotesEditor.tsx`
+protect serialized notes and autosave recovery; `group-layout-storage.ts` and
+`server/src/library.rs` own transactional account defaults and storage usage;
+`lib/action-owner.ts` owns generated-owner resolution. `server_voice.rs` and
+`server/src/voices.rs` preserve additive enrollment. Server retrieval shares native
+`embeddings/ranking.rs`; passage indexing and adaptive translation are in
+`processing.rs` / `translations.rs`. Contracts, regression coverage and limits:
+[SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md); user acceptance/open P1–P3 gates:
+[SERVER_PARITY_CHECKLIST.md](SERVER_PARITY_CHECKLIST.md).
+
+Group attendance projection is in `lib/group-presence.ts`. Durable server task
+extraction/ownership is in `server/src/post_call.rs` / `processing.rs`; standalone
+only-action generation is owned by `action_items_generate.rs` and the guarded
+`ActionItemsRepository` transaction. Shared Gemma prefixes: `embeddings/formatting.rs`.
+Verified attachment admission and download names: `server/src/library.rs` /
+`documents.rs`; filename-only/legacy Word evidence: `document_parser.rs` and bounded
+antiword extraction. Server index stats are SQL aggregates in `workspace.rs`.
+Compare-to-main findings and qualification limits: [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md).

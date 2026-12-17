@@ -217,6 +217,16 @@ fn source(a: &Attachment) -> Result<PathBuf> {
     };
     Ok(managed_folder(a)?.join(name))
 }
+
+pub(crate) async fn transfer_sources(pool:&SqlitePool,meeting_id:&str)->std::result::Result<Vec<(String,String,PathBuf)>,String>{
+    let ids=sqlx::query_scalar::<_,String>("SELECT id FROM attachments WHERE meeting_id=?").bind(meeting_id).fetch_all(pool).await.map_err(|_|"Cannot read meeting attachments.")?;
+    let mut files=vec![];
+    for id in ids{
+        let attachment=get(pool,&id).await.map_err(|_|"Cannot load meeting attachment.")?;
+        let path=source(&attachment).map_err(|_|"Cannot resolve managed attachment.")?;
+        files.push((format!("attachment:{id}"),attachment.filename,path));
+    }Ok(files)
+}
 async fn exists(pool: &SqlitePool) -> Result<bool> {
     Ok(
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='attachments')")

@@ -7,7 +7,8 @@
  * `original_markdown`. Summaries without a recognisable action section are
  * never modified.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
+import {isRemoteLibrary,isLocalCapture} from '@/lib/library-session';
 import { extractActionItems, fingerprint, locateInTranscript } from '@/lib/action-items';
 import { completeSummaryMarkdown, parseSummaryData } from '@/lib/summary-markdown';
 import { announceChange, listUnsyncedActionMeetings, syncAiActionItems, type ActionItem } from '@/lib/workspace-api';
@@ -30,6 +31,9 @@ export async function syncMeetingActionItems(
   summaryData: unknown,
   transcript?: TranscriptLine[],
 ): Promise<SyncOutcome> {
+  // Durable server jobs own these rows. Re-extracting an older summary on page
+  // mount would overwrite a newer action-only generation and race its revision.
+  if(isRemoteLibrary()&&!isLocalCapture(meetingId))return {changed:false};
   const data = parseSummaryData(summaryData);
   const markdown = completeSummaryMarkdown(data);
   if (!markdown.trim()) return { changed: false };

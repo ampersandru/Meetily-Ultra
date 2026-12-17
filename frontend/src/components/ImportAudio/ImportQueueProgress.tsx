@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { invoke } from "@/lib/desktop-api";
+import { listen } from "@/lib/desktop-events";
 import Link from "next/link";
 import { announceChange } from "@/lib/workspace-api";
 import { toast } from "sonner";

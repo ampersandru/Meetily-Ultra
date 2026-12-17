@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState, useRef } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/lib/desktop-api";
 import {
   Dialog,
   DialogContent,
@@ -83,6 +83,8 @@ export function MeetingIndexDetails({
                   className="rounded border border-af-border p-3"
                 >
                   <strong>{row.source}</strong>
+                  {row.requiresReindex&&<p role="status" className="text-xs text-amber-600">Embedding model or input format changed. Reindex this meeting to include it in semantic search.</p>}
+                  {row.incompleteCoverage&&<p role="status" className="text-xs text-amber-600">Semantic coverage: {row.embeddedPassages} of {row.totalPassages} passages. Keyword search includes current text; semantic search covers embedded passages only.</p>}
                   <p className="break-all text-xs">
                     {row.model}
                     {row.model === data.activeModel ? " · Active model" : ""}
@@ -93,7 +95,7 @@ export function MeetingIndexDetails({
                     {(row.bytes / 1024).toFixed(1)} KiB vectors
                   </p>
                   <p className="text-xs text-af-text-3">
-                    Indexed: {row.indexedAt}
+                    Indexed: {typeof row.indexedAt==='number'?new Date(row.indexedAt*1000).toLocaleString():row.indexedAt}
                   </p>
                 </article>
               ))}
@@ -108,7 +110,7 @@ export function MeetingIndexDetails({
                       {s.source} · chunk {s.index}
                     </strong>
                     <br />
-                    {s.text}
+                    {s.text}{s.stale&&<span className="block text-af-text-3">Current transcript preview; this older index did not retain its source text. Reindex to store the exact excerpt.</span>}
                   </p>
                 ))}
               </details>

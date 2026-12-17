@@ -4,7 +4,7 @@
  * when speakers are identified. Rust keeps each voice under its contact's
  * current name and forgets it when the contact is deleted.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 
 export interface VoiceProfile {
   person_id: string;

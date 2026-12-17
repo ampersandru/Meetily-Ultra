@@ -5,23 +5,35 @@
  * chosen one on the right. `/settings?section=transcription` opens a section
  * directly (the home page's setup line and the command bar link here).
  */
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
+import {isRemoteLibrary,librarySession} from '@/lib/library-session';
+import {serverApi} from '@/lib/server-api';
+import {ServerVoiceLab} from '@/components/server/ServerVoiceLab';
+import {ServerVoiceSettings,ServerModelSection,ServerDisplaySettings,ServerMcpSettings} from '@/components/server/ServerSettings';
+import {ServerModels} from '@/components/server/ServerModels';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { AudioLines, Cpu, FileAudio, Fingerprint, FlaskConical, Info, Mic, Radar, Search, Settings2, Sparkles, type LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useImportDialog } from '@/contexts/ImportDialogContext';
 import { Button } from '@/components/ui/button';
 import { PreferenceSettings } from '@/components/PreferenceSettings';
+import { ServerConnectionSettings } from '@/components/ServerConnectionSettings';
+import { ClientModeSettings } from '@/components/server/ClientModeSettings';
+import { HostServerSettings } from '@/components/server/HostServerSettings';
 import { RecordingSettings } from '@/components/RecordingSettings';
 import { TranscriptSettings } from '@/components/TranscriptSettings';
+import { LiveGuestFilterSetting } from '@/components/LiveGuestFilterSetting';
 import { DiarizationSettings } from '@/components/DiarizationSettings';
 import { SummaryModelSettings } from '@/components/SummaryModelSettings';
 import { MeetingDetectionSettings } from '@/components/MeetingDetectionSettings';
 import { OptionalModelDownloads } from '@/components/OptionalModelDownloads';
 import { LocalStackStatus } from '@/components/LocalStackStatus';
 import { McpServerSettings } from '@/components/McpServerSettings';
+import {TransferCleanupSettings} from '@/components/server/TransferCleanupSettings';
+import {ServerIndexSettings} from '@/components/server/ServerIndexSettings';
+import {ServerStorageUsage} from '@/components/server/ServerStorageUsage';
 import { SearchSettings } from '@/components/SearchSettings';
 import { AboutSettings } from '@/components/AboutSettings';
 import { VoiceProfilesSettings } from '@/components/VoiceProfilesSettings';
@@ -81,6 +93,9 @@ function SettingsInner() {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
+  const helper=isRemoteLibrary();
+  const session=librarySession();
+  const serverRequest=useCallback(<T,>(path:string,method='GET',body?:unknown)=>serverApi.request<T>(session!,path,method,body),[session]);
   const { transcriptModelConfig, setTranscriptModelConfig } = useConfig();
   const [active, setActive] = useState<SectionId>('general');
 
@@ -123,7 +138,7 @@ function SettingsInner() {
       <nav aria-label="Settings sections" className="w-60 shrink-0 overflow-y-auto border-r border-af-border px-3 pb-6 pt-8">
         <h1 className="px-3 text-lg font-semibold tracking-tight text-af-text">Settings</h1>
         <ul className="mt-4 space-y-0.5">
-          {SECTIONS.map(({ id, label, hint, icon: Icon }) => {
+          {SECTIONS.filter(section=>!helper||['general','recording','transcription','detection','search','voices','summaries','local','labs','about'].includes(section.id)).map(({ id, label, hint, icon: Icon }) => {
             const selected = id === active;
             return (
               <li key={id}>
@@ -155,36 +170,38 @@ function SettingsInner() {
             <p className="mt-1 text-sm text-af-text-3">{section.description}</p>
           </header>
           <div className="af-settings space-y-5">
-            {active === 'general' && <PreferenceSettings />}
+            {active === 'general' && <><ServerConnectionSettings />{helper && <ServerStorageUsage request={serverRequest} />}<ClientModeSettings /><HostServerSettings />{helper?<ServerDisplaySettings/>:<PreferenceSettings />}</>}
             {active === 'recording' && (
               <>
-                <RecordingSettings />
+                <RecordingSettings />{helper&&<TransferCleanupSettings/>}
                 <AppAudioCard />
                 <ImportCard />
               </>
             )}
             {active === 'transcription' && (
               <>
+                <ClientModeSettings />
+                <LiveGuestFilterSetting />
+                {helper&&<ServerModelSection task="stt"/>}
                 <TranscriptSettings transcriptModelConfig={transcriptModelConfig} setTranscriptModelConfig={setTranscriptModelConfig} />
                 <DiarizationSettings />
                 <OptionalModelDownloads allowUninstall />
               </>
             )}
-            {active === 'summaries' && <SummaryModelSettings />}
+            {active === 'summaries' && (helper?<><ServerModelSection task="summary"/><ServerModelSection task="tts"/></>:<SummaryModelSettings />)}
             {active === 'search' && (
               <>
-                <SearchSettings />
+                {helper?<><ServerModelSection task="embed"/><ServerIndexSettings/></>:<SearchSettings />}
               </>
             )}
             {active === 'detection' && <MeetingDetectionSettings />}
             {active === 'local' && (
               <>
-                <LocalStackStatus />
-                <McpServerSettings />
+                <LocalStackStatus />{helper?<ServerMcpSettings/>:<McpServerSettings />}
               </>
             )}
-            {active === 'voices' && <VoiceProfilesSettings />}
-            {active === 'labs' && <LabsSettings />}
+            {active === 'voices' && (helper?<ServerVoiceSettings/>:<VoiceProfilesSettings />)}
+            {active === 'labs' && <><LabsSettings />{helper&&<ServerVoiceLab showModelConfig={false}/>}</>}
             {active === 'about' && <AboutSettings />}
           </div>
         </div>

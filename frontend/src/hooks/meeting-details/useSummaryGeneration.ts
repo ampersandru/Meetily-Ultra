@@ -1,8 +1,9 @@
+import {isRemoteLibrary} from '@/lib/library-session';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { Transcript, Summary } from '@/types';
 import { ModelConfig } from '@/components/ModelSettingsModal';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
-import { invoke as invokeTauri } from '@tauri-apps/api/core';
+import { invoke as invokeTauri } from '@/lib/desktop-api';
 import { toast } from 'sonner';
 import Analytics from '@/lib/analytics';
 import { isOllamaNotInstalledError } from '@/lib/utils';
@@ -128,7 +129,7 @@ export function useSummaryGeneration({
     let unlisten: (() => void) | undefined;
     (async () => {
       try {
-        const { listen } = await import('@tauri-apps/api/event');
+        const { listen } = await import('@/lib/desktop-events');
         const registeredUnlisten = await listen<{
           meetingId: string;
           processId: string;
@@ -713,7 +714,7 @@ export function useSummaryGeneration({
     });
 
     // Check if Ollama provider has models available
-    if (modelConfig.provider === 'ollama') {
+    if (!isRemoteLibrary() && modelConfig.provider === 'ollama') {
       try {
         const endpoint = modelConfig.ollamaEndpoint || null;
         const models = await invokeTauri('get_ollama_models', { endpoint }) as any[];
@@ -780,7 +781,7 @@ export function useSummaryGeneration({
     }
 
     // Check the Claude Code CLI is installed and signed in
-    if (modelConfig.provider === 'claude-cli') {
+    if (!isRemoteLibrary() && modelConfig.provider === 'claude-cli') {
       const problem = await claudeCliPreflight();
       if (!isCurrentRequest()) return false;
 
@@ -804,7 +805,7 @@ export function useSummaryGeneration({
     }
 
     // Check if built-in AI provider has models available
-    if (modelConfig.provider === 'builtin-ai') {
+    if (!isRemoteLibrary() && modelConfig.provider === 'builtin-ai') {
       try {
         const selectedModel = modelConfig.model;
 
@@ -939,7 +940,7 @@ export function useSummaryGeneration({
       return;
     }
 
-    if (modelConfig.provider === 'claude-cli') {
+    if (!isRemoteLibrary() && modelConfig.provider === 'claude-cli') {
       const problem = await claudeCliPreflight();
       if (!isCurrentRequest()) return;
 
@@ -955,7 +956,7 @@ export function useSummaryGeneration({
       }
     }
 
-    if (modelConfig.provider === 'ollama') {
+    if (!isRemoteLibrary() && modelConfig.provider === 'ollama') {
       try {
         const endpoint = modelConfig.ollamaEndpoint || null;
         const models = await invokeTauri('get_ollama_models', { endpoint }) as any[];

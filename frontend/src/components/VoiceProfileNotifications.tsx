@@ -1,6 +1,6 @@
 'use client';
 import { useEffect } from 'react';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '@/lib/desktop-events';
 import { toast } from 'sonner';
 import { VOICE_PROFILES_CHANGED_EVENT } from '@/lib/voice-profiles';
 export function VoiceProfileNotifications() {
@@ -14,6 +14,7 @@ export function VoiceProfileNotifications() {
         toast.loading(`Learning voice for ${payload.name}`, { id, description: 'Saving the first voice profile from the meeting audio.' });
         return;
       }
+      if(payload.status==='skipped'){toast.warning('Voice learning skipped; contact names are kept',{id,description:payload.error});return;}
       if (payload.error) toast.error('Could not save voice automatically', { id, description: payload.error });
       else {
         window.dispatchEvent(new Event(VOICE_PROFILES_CHANGED_EVENT));

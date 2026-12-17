@@ -155,7 +155,7 @@ export function getRecommendedModel(systemSpecs?: { ram: number; cores: number }
 }
 
 // Tauri command wrappers for Parakeet backend
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 
 export class ParakeetAPI {
   static async init(): Promise<void> {

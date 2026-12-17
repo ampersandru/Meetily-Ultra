@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { Spinner } from '@/components/ui/spinner';
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { invoke } from '@/lib/desktop-api';
+import { listen } from '@/lib/desktop-events';
 import { Mic, Sparkles, Check, Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { OnboardingContainer } from '../OnboardingContainer';

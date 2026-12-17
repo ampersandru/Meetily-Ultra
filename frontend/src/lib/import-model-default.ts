@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/lib/desktop-api";
 /** Import is a post-call operation; 'live' is the explicit legacy inheritance setting. */
 export async function importModelDefault(live: {
   provider?: string;

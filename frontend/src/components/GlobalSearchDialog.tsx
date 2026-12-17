@@ -1,4 +1,5 @@
 'use client';
+import {isRemoteLibrary} from '@/lib/library-session';
 
 /**
  * The command bar (Ctrl/Cmd+K, the sidebar search box, and the home page
@@ -12,7 +13,7 @@
 import { SearchImagePreview } from './SearchImagePreview';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import {
   ArrowUpRight,
   Bookmark,
@@ -117,7 +118,7 @@ export default function GlobalSearchDialog() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [sourceKinds, setSourceKinds] = useState<string[]>(RESULT_GROUPS.map(group=>group.kind));
-  const [searchMode, setSearchMode] = useState<SearchMode>('hybrid');
+  const [searchMode, setSearchMode] = useState<SearchMode>(isRemoteLibrary()?'keyword':'hybrid');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -340,14 +341,14 @@ export default function GlobalSearchDialog() {
     if(result.kind==='video' && result.meetingId) return <CommandItem key={`video-${result.id}`} value={`video-${result.id}`} onSelect={()=>select(result)} className="items-start py-2"><SearchVideoPreview meetingId={result.meetingId} frameId={result.id}/><span className="min-w-0 flex-1"><span className="text-sm">{result.title}</span><span className="block text-xs text-af-text-3">Video · {stamp(result.audioStartTime??0)}</span><span className="block text-xs text-af-text-3">{result.snippet}</span></span></CommandItem>;
     if(result.kind==='image' && result.meetingId) return <CommandItem key={`image-${result.id}`} value={`image-${result.id}`} onSelect={()=>select(result)} className="items-start py-2"><SearchImagePreview meetingId={result.meetingId} imageId={result.id}/><span className="min-w-0 flex-1"><span className="text-sm">{result.title}</span><span className="block text-xs text-af-text-3">Screenshot{result.audioStartTime==null?'':` · ${stamp(result.audioStartTime)}`}</span></span></CommandItem>;
     const icon =
-      result.kind === 'bookmark' ? <Bookmark /> : result.kind === 'highlight' ? <Highlighter /> : result.kind === 'transcript' ? <MessageSquareText /> : (result.kind === 'summary' || result.kind === 'notes') ? <FileText /> : result.kind === 'action' ? <CircleCheck /> : <CalendarDays />;
+      result.kind === 'bookmark' ? <Bookmark /> : result.kind === 'highlight' ? <Highlighter /> : result.kind === 'transcript' ? <MessageSquareText /> : (result.kind === 'summary' || result.kind === 'notes' || result.kind === 'attachment') ? <FileText /> : result.kind === 'action' ? <CircleCheck /> : <CalendarDays />;
     const meta = [
       ['transcript','action','bookmark','highlight'].includes(result.kind) ? result.speaker : null,
       result.audioStartTime != null && (['transcript','action','bookmark','highlight'].includes(result.kind)) ? stamp(result.audioStartTime) : null,
       date ? formatShortDate(date) : null,
     ].filter(Boolean);
-    const primary = result.kind === 'meeting' ? displayTitle(result.title, result.timestamp) : result.snippet || result.title;
-    const secondary = result.kind === 'meeting' ? result.snippet : displayTitle(result.title, result.timestamp);
+    const primary = result.kind === 'attachment' ? result.title : result.kind === 'meeting' ? displayTitle(result.title, result.timestamp) : result.snippet || result.title;
+    const secondary = result.kind === 'meeting' || result.kind === 'attachment' ? result.snippet : displayTitle(result.title, result.timestamp);
     return (
       <CommandItem
         key={`${result.kind}-${result.id}`}

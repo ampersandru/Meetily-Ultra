@@ -71,6 +71,7 @@ sha2 = "0.10"
 
 
 [dependencies]
+meetily-server-client = { path = "../../server-client" }
 pdf-extract = "=0.12.1"
 hayro = "=0.10.0"
 quick-xml = "=0.39.4"

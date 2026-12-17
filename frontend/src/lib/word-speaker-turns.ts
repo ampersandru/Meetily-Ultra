@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { invoke } from '@/lib/desktop-api';
+import { listen } from '@/lib/desktop-events';
 import { toast } from 'sonner';
 import type { TranscriptSegmentData } from '@/types';
 import { useCohereLabs } from './cohere-labs';

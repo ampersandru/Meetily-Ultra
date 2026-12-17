@@ -1,4 +1,8 @@
 'use client';
+import {readAlwaysHideGuestLive,visibleLiveTurns} from '@/lib/live-transcript-filter';
+import {activeSpeakerMeeting,speakerConfirmationLookup} from '@/lib/live-speaker-edits';
+import {invoke} from '@tauri-apps/api/core';
+import {LiveTranscriptionStatus} from './LiveTranscriptionStatus';
 import {addLiveAnnotation,readLiveAnnotations} from '@/lib/live-annotations';
 import {ANNOTATIONS_CHANGED,type Annotation} from '@/lib/transcript-editor';
 
@@ -8,7 +12,7 @@ import {ANNOTATIONS_CHANGED,type Annotation} from '@/lib/transcript-editor';
  * | Ask AI panel. The record card floats over the transcript column.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '@/lib/desktop-events';
 import { Copy, Globe, PanelRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useTranscripts } from '@/contexts/TranscriptContext';
@@ -31,7 +35,7 @@ import { formatClock } from '@/lib/dates';
 import type { LiveLine } from '@/lib/live-context';
 import { useLabs } from '@/hooks/useLabs';
 import { isDuplicatedMicCaption, previewHasFinalTurn } from '@/lib/nearLiveCaptions';
-import { speakerKey, replaceSpeakerComponent } from '@/utils/speakerUtils';
+import { isUserSpeaker, speakerKey, replaceSpeakerComponent } from '@/utils/speakerUtils';
 
 const PANEL_KEY = 'af-live-panel-open';
 const PANEL_WIDTH = 340;
@@ -71,6 +75,12 @@ export function LiveSession({
   const [pendingGroup, chooseGroup] = usePendingGroup();
   const elapsed = useRecordingClock();
   const { labs } = useLabs();
+  const [hideGuest,setHideGuest]=useState(()=>readAlwaysHideGuestLive());
+  const wasRecording=useRef(false);
+  useEffect(()=>{
+    if(isRecording&&!wasRecording.current){setHideGuest(readAlwaysHideGuestLive());}
+    wasRecording.current=isRecording;
+  },[isRecording]);
   const [previews, setPreviews] = useState<Partial<Record<PreviewCaption['source'], PreviewCaption>>>({});
   const finalizedUntil = useRef({ microphone: -Infinity, system: -Infinity });
   const previewExpiry = useRef<Partial<Record<PreviewCaption['source'], ReturnType<typeof setTimeout>>>>({});
@@ -219,6 +229,7 @@ export function LiveSession({
   };
 
   const segments = useMemo(() => {
+    const confirmed=speakerConfirmationLookup(activeSpeakerMeeting());
     const saved = transcripts.map((t) => ({
       id: t.id,
       timestamp: t.audio_start_time ?? 0,
@@ -226,6 +237,8 @@ export function LiveSession({
       text: t.text,
       confidence: t.confidence,
       speaker: t.speaker,
+      speakerChannel: t.speaker_channel,
+      automaticSpeakerMatch: !!t.speaker_channel&&t.speaker!==t.speaker_channel&&!isUserSpeaker(t.speaker)&&!confirmed(t.sequence_id??-1,t.raw_speaker??t.speaker,t.speaker_channel),
       words: t.words,
     }));
     return saved;
@@ -321,9 +334,11 @@ export function LiveSession({
           </div>
         </header>
 
+        <LiveTranscriptionStatus/>
+        <label className="flex shrink-0 items-center gap-2 border-b border-af-border px-5 py-2 text-xs text-af-text-3" title="Display only. Guest turns remain in the saved transcript and exports."><input type="checkbox" checked={hideGuest} onChange={e=>setHideGuest(e.target.checked)}/>Hide Guest turns in live transcript</label>
         <div className="relative min-h-0 flex-1">
           <VirtualizedTranscriptView
-            segments={segments}
+            segments={visibleLiveTurns(segments,hideGuest)}
             annotations={liveMarks}
             onAnnotate={async(mark)=>{const row=transcripts.find(t=>t.id===mark.transcriptId);if(!row)throw new Error('Wait for the final transcript segment');addLiveAnnotation(mark,row.audio_start_time??0,row.text);setLiveMarks(readLiveAnnotations().map(m=>m.annotation));}}
             nearLiveCaptions={labs.nearLiveCaptions}
@@ -420,7 +435,11 @@ export function LiveSession({
           const target = to.trim() || genericLabel();
           if (scope === 'future' && identity?.transcriptId) await separateSpeaker(identity.transcriptId, target);
           else if (scope === 'line' && identity?.transcriptId) reassignSegment(identity.transcriptId, replaceSpeakerComponent(identity.speaker, from, target));
-          else renameSpeaker(from, target);
+          else {
+            const channel=transcripts.find(t=>t.id===identity?.transcriptId)?.speaker_channel;
+            if(channel){await invoke('detach_live_voice_match',{speakerChannel:channel});renameSpeaker(channel,target);}
+            renameSpeaker(from,target);
+          }
         }}
         onMerge={(source, target) => mergeSpeakers(source, target)}
         colorIndexOf={(label) => colorIndices.get(speakerKey(label))}

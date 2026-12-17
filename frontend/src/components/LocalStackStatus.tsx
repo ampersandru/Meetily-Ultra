@@ -5,8 +5,10 @@
  * Whisper/Parakeet STT, disk use, idle unload, free-all memory.
  */
 
+import {LocalModelInventory} from './LocalModelInventory';
+import {isRemoteLibrary} from '@/lib/library-session';
 import { useCallback, useEffect, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { toast } from 'sonner';
 import { Cpu, HardDrive, RefreshCw, Trash2, Zap, Shield, Network } from 'lucide-react';
 import {
@@ -69,6 +71,7 @@ function formatAgo(unixSecs?: number): string {
 export function LocalStackStatus() {
   const [status, setStatus] = useState<StackStatus | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loadError,setLoadError]=useState('');
   const whisperBackend = getWhisperBackend(status);
   const whisperBackendLabel = whisperBackend
     ? formatWhisperBackend(whisperBackend)
@@ -78,10 +81,10 @@ export function LocalStackStatus() {
   const refresh = useCallback(async () => {
     try {
       const s = await invoke<StackStatus>('get_local_stack_status');
-      setStatus(s);
+      setStatus(s);setLoadError('');
     } catch (e) {
-      console.error('get_local_stack_status failed', e);
-      toast.error('Could not read local stack status');
+      // Poll failures are shown once in place, not as repeating error toasts.
+      setLoadError(String(e));
     }
   }, []);
 
@@ -126,8 +129,10 @@ export function LocalStackStatus() {
         </p>
       </div>
 
+      {loadError&&<p role="alert" className="text-sm text-af-danger">Local runtime status unavailable: {loadError}</p>}
+      <LocalModelInventory runtime={status}/>
       <div className="grid gap-3 sm:grid-cols-2">
-        {status?.embeddings?.selected && <div className="rounded-2xl border border-af-border bg-af-panel-2/40 p-4">
+        {(status?.embeddings?.selected||status?.embeddings?.installed||status?.embeddings?.loaded) && <div className="rounded-2xl border border-af-border bg-af-panel-2/40 p-4">
           <h4 className="mb-2 flex items-center gap-2 text-sm font-medium text-af-text"><Cpu size={16} /> Local EmbeddingGemma 2</h4>
           <div className="flex flex-wrap gap-2"><Pill ok={status.embeddings.loaded} label={status.embeddings.loaded ? 'Helper active' : 'Unloaded'} /><Pill ok={status.embeddings.installed} label={status.embeddings.installed ? 'Installed' : 'Not installed'} /><Pill ok={status.embeddings.enabled} label={status.embeddings.enabled ? 'Search enabled' : 'Search disabled'} /></div>
           <p className="mt-2 text-xs text-af-text-3">{status.embeddings.model} · {status.embeddings.backend} build</p>
@@ -229,11 +234,10 @@ export function LocalStackStatus() {
           </div>
           <div className="flex items-center gap-2">
             <Shield size={14} className="text-af-success" />
-            <Pill ok label="Local-first · no telemetry" />
+            <Pill ok label={isRemoteLibrary()?"Server connected · native model status":"Local-first · no telemetry"} />
           </div>
           <p className="mt-2 text-xs text-[var(--af-text-3)]">
-            {status?.networkNote ||
-              'Nothing leaves this PC unless you add a cloud API key and choose that provider for summaries.'}
+            {isRemoteLibrary()?'Meeting data can transfer to your selected server. Model status and unload controls on this tab apply only to this computer.':'This tab reports native models. Server transfers and compatible endpoints follow your configured processing settings; previously queued transfers can continue.'}
           </p>
         </div>
       </div>

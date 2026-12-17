@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/lib/desktop-api";
 import { toast } from "sonner";
 import { readImportPreferences, saveImportPreferences, processingDefaults } from "@/lib/import-preferences";
 import { Button } from "@/components/ui/button";

@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { useLabs } from '@/hooks/useLabs';
 import { Button } from '@/components/ui/button';
 interface Suggestion { person_id: string; name: string; score: number }
@@ -38,11 +38,12 @@ export function PossibleVoiceMatch({ speaker, meetingId, onAccept, disabled = fa
     const timer = meetingId ? undefined : window.setInterval(() => void load(), 3000);
     return () => { disposed = true; if (timer !== undefined) window.clearInterval(timer); };
   }, [speaker, speakerChannel, meetingId, labs.voiceProfiles]);
+  const reject=async()=>{try{await invoke('reject_live_voice_candidate',{speaker:speakerChannel??speaker,personId:suggestion?.person_id});setSuggestion(null);}catch{setError('Could not reject this suggestion.');}};
   if (error) return <p className="px-3 text-xs text-af-text-3">{error}</p>;
   if (!suggestion) return null;
-  if (inline) return <span className="shrink-0 pt-2"><Button size="sm" variant="secondary" title={`Maybe ${suggestion.name}?`} aria-label={`Review match: maybe ${suggestion.name}`} disabled={disabled} onClick={() => onAccept(suggestion.name)}>Review match</Button><span className="mt-1 block max-w-32 truncate text-[11px] text-af-text-3">Maybe {suggestion.name}?</span></span>;
+  if (inline) return <span className="shrink-0 pt-2"><Button size="sm" variant="secondary" title={`Maybe ${suggestion.name}?`} aria-label={`Review match: maybe ${suggestion.name}`} disabled={disabled} onClick={() => onAccept(suggestion.name)}>Review match</Button><span className="mt-1 block max-w-32 truncate text-[11px] text-af-text-3">Maybe {suggestion.name}?</span>{!meetingId&&<button type="button" className="text-xs underline" onClick={()=>void reject()}>Not this person</button>}</span>;
   return <div className="px-3 py-2 text-xs text-af-text-2">
     <span>Maybe {suggestion.name}?</span>{' '}
-    <Button size="sm" variant="secondary" disabled={disabled} onClick={() => onAccept(suggestion.name)}>{review ? 'Review match' : 'Match this person'}</Button>
+    <Button size="sm" variant="secondary" disabled={disabled} onClick={() => onAccept(suggestion.name)}>{review ? 'Review match' : 'Match this person'}</Button>{!meetingId&&<button type="button" className="ml-2 underline" onClick={()=>void reject()}>Not this person</button>}
   </div>;
 }

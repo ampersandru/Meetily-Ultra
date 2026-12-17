@@ -1,0 +1,52 @@
+import {serverApi, connectionScope, isNative} from './server-api';
+import type {ServerConnection} from './server-connection';
+
+let session:ServerConnection|null=null;
+let remote=false;
+const DISPLAY_KEYS=['meetily_user_name','meetily-transcript-left-aligned','meetily-transcript-hide-speaker-dots'];
+const LOCAL_DISPLAY='meetily-local-display-before-server';
+async function restoreDisplay(next:ServerConnection){try{const {syncServerDisplayPreferences}=await import('./server-display-preferences');await syncServerDisplayPreferences(next,()=>!!librarySession()&&connectionScope(librarySession()!)===connectionScope(next));}catch{/* An older/offline server may not expose preferences yet. Capture/library ownership is unaffected. */}}
+
+const localCaptureIds=new Map<string,string>();
+export const LIBRARY_CHANGED='meetily-library-changed';
+export function librarySession(){return remote?session:null;}
+export function isRemoteLibrary(){return remote&&!!session;}
+export function localCapture(id:string){if(session)localCaptureIds.set(id,connectionScope(session));}
+export function isLocalCapture(id:unknown){return typeof id==='string'&&!!session&&localCaptureIds.get(id)===connectionScope(session);}
+export function setLibrarySession(next:ServerConnection|null,enabled:boolean){
+ const changed=remote!==enabled||(session?connectionScope(session):'')!==(next?connectionScope(next):'');
+ if(typeof window!=='undefined'){
+  try{
+   if(!remote&&enabled&&next&&!localStorage.getItem(LOCAL_DISPLAY))localStorage.setItem(LOCAL_DISPLAY,JSON.stringify(Object.fromEntries(DISPLAY_KEYS.map(key=>[key,localStorage.getItem(key)]))));
+   if(remote&&!enabled){const saved=JSON.parse(localStorage.getItem(LOCAL_DISPLAY)||'null');if(saved){for(const key of DISPLAY_KEYS){if(saved[key]===null)localStorage.removeItem(key);else localStorage.setItem(key,saved[key]);}localStorage.removeItem(LOCAL_DISPLAY);window.dispatchEvent(new Event('meetily-transcript-layout-changed'));window.dispatchEvent(new Event('af-user-name'));}}
+  }catch{/* Device storage can be disabled. */}
+ }
+ session=next;remote=enabled&&!!next;
+ if(typeof window!=='undefined'){
+  localStorage.setItem('meetily-active-library',remote?'server':'local');
+  if(changed&&remote){localStorage.setItem('meetily_user_name','');window.dispatchEvent(new Event('af-user-name'));}
+  if(changed)window.dispatchEvent(new Event(LIBRARY_CHANGED));
+ }
+}
+export async function activateServer(next:ServerConnection){
+ if(isNative()){
+  const {invoke}=await import('@tauri-apps/api/core');
+  const options=await invoke<Record<string,unknown>>('get_meetily_client_options');
+  await invoke('save_meetily_client_options',{options:{...options,...(!options.configured?{live:'off',post:'server',auto_upload:true}:{}),enabled:true}});
+ }
+ setLibrarySession(next,true);
+ void restoreDisplay(next);
+}
+export async function activateLocal(){
+ if(isNative()){
+  const {invoke}=await import('@tauri-apps/api/core');
+  const options=await invoke<Record<string,unknown>>('get_meetily_client_options');
+  await invoke('save_meetily_client_options',{options:{...options,enabled:false}});
+ }
+ setLibrarySession(session,false);
+}
+export async function restoreLibrary(){
+ const enabled=!isNative()||localStorage.getItem('meetily-active-library')==='server';
+ if(enabled){const next=await serverApi.status();setLibrarySession(next,!!next);if(next)await restoreDisplay(next);return next;}
+ return null;
+}

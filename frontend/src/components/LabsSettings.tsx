@@ -8,7 +8,7 @@ import { WatchFolderProcessingOptions } from '@/components/WatchFolderProcessing
  */
 import { CohereLabsSettings } from '@/components/CohereLabsSettings';
 import { useEffect, useState, type ReactNode } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { AudioWaveform, FolderCog, FolderOpen, Gauge, MousePointerClick, Plus, Trash2, VolumeX, Workflow, X, type LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { Switch } from '@/components/ui/switch';

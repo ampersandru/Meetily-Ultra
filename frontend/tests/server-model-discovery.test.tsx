@@ -1,0 +1,20 @@
+import React from 'react';
+import {act,create} from 'react-test-renderer';
+import {expect,test} from 'bun:test';
+import {ServerModels} from '../src/components/server/ServerModels';
+test('discovered models populate selection and manual model entry remains usable',async()=>{
+ const calls:any[]=[];let fail=false;
+ const request:any=async(path:string,method:string,body:any)=>{calls.push([path,method,body]);if(path==='api/v1/providers/test'){if(fail)throw new Error('Discovery unsupported');return {models:['alpha','beta']};}return [];};
+ let view:any;await act(async()=>{view=create(<ServerModels request={request} task="summary"/>);});
+ const root=view.root;
+ await act(async()=>{root.findAllByType('input').find((n:any)=>n.props.type==='url').props.onChange({target:{value:'https://provider/v1'}});});
+ const probe=()=>root.findAllByType('button').find((n:any)=>n.props.children==='Test endpoint & list models');
+ await act(async()=>{probe().props.onClick();});
+ const choice=root.findAllByType('select').find((n:any)=>n.findAllByType('option').some((o:any)=>o.props.value==='beta'));
+ expect(choice).toBeDefined();await act(async()=>choice.props.onChange({target:{value:'beta'}}));
+ await act(async()=>root.findByType('form').props.onSubmit({preventDefault(){}}));expect(calls.findLast(c=>c[1]==='PUT')[2].model).toBe('beta');
+ fail=true;await act(async()=>probe().props.onClick());
+ const manual=root.findAllByType('input').find((n:any)=>n.props.maxLength===256);await act(async()=>manual.props.onChange({target:{value:'custom-model'}}));
+ await act(async()=>root.findByType('form').props.onSubmit({preventDefault(){}}));expect(calls.findLast(c=>c[1]==='PUT')[2].model).toBe('custom-model');
+ await act(async()=>view.unmount());
+});

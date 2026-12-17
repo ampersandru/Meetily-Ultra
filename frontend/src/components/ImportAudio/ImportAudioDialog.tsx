@@ -1,5 +1,5 @@
 import { readImportPreferences, saveImportPreferences, processingDefaults } from "@/lib/import-preferences";
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { importModelDefault } from "@/lib/import-model-default";
 import { BatchFileImport } from './BatchFileImport';
 import { COHERE_LANGUAGES } from '@/lib/cohere';
@@ -22,7 +22,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useDiarizationEngine } from '@/hooks/useDiarizationEngine';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '@/lib/desktop-events';
 import { cn } from '@/lib/utils';
 import {
   fetchYoutubeInfo,

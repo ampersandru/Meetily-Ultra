@@ -2,7 +2,7 @@
 
 import { EmbeddingModelAssets } from './EmbeddingModelAssets';
 import { useCallback, useEffect, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { toast } from 'sonner';
 import {
   CheckCircle2,
@@ -94,7 +94,7 @@ export function EmbeddingSettings({
 
   useEffect(() => {
     let cleanup: (() => void) | undefined;
-    import('@tauri-apps/api/event')
+    import('@/lib/desktop-events')
       .then(({ listen }) =>
         listen<{ percent?: number }>(
           'embedding-model-download-progress',

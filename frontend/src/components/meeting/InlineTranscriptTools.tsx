@@ -4,8 +4,13 @@ import { createPortal } from "react-dom";
 import { Bookmark } from "lucide-react";
 import { toast } from "sonner";
 import { projectionOffsets, type Annotation } from "@/lib/transcript-editor";
+export interface AnnotationSource { key:string; id:string; text:string; base:number; provisional?:boolean }
 export function InlineTranscriptTools({
   id,
+  inline=false,
+  showBookmark=true,
+  bookmarkText="",
+  sources,
   text,
   base = 0,
   bookmarked=false,
@@ -13,16 +18,19 @@ export function InlineTranscriptTools({
   children,
 }: {
   id: string;
+  inline?:boolean;
+  showBookmark?:boolean;
+  bookmarkText?:string;
+  sources?:AnnotationSource[];
   text: string;
   base?: number;
   bookmarked?:boolean;
   onAnnotate?: (mark: Annotation) => Promise<void>;
   children: ReactNode;
 }) {
-  const root = useRef<HTMLDivElement>(null),
+  const root = useRef<HTMLElement|null>(null),
     [selection, setSelection] = useState<{
-      start: number;
-      end: number;
+      targets: Array<{id:string;quote:string;start:number;end:number}>;
       x: number;
       y: number;
     } | null>(null),
@@ -51,21 +59,14 @@ export function InlineTranscriptTools({
     if (!onAnnotate) return;
     setBusy(true);
     try {
-      await onAnnotate({
-        id: crypto.randomUUID(),
-        transcriptId: id,
-        kind,
-        remove: kind === "bookmark" && bookmarked,
-        quote:
-          kind === "highlight" && selection
-            ? text.slice(selection.start, selection.end)
-            : "",
-        label: "",
-        color,
-        startOffset:
-          kind === "highlight" && selection ? base + selection.start : null,
-        endOffset:
-          kind === "highlight" && selection ? base + selection.end : null,
+      const targets=kind==='highlight'?selection?.targets??[]:[{id,quote:bookmarkText,start:0,end:0}];
+      // A display row may span several persisted fragments. Save one exact
+      // range per source; never attach a cross-source offset to the first row.
+      for(const target of targets)await onAnnotate({
+        id:crypto.randomUUID(),transcriptId:target.id,kind,
+        remove:kind==='bookmark'&&bookmarked,quote:target.quote,label:'',color,
+        startOffset:kind==='highlight'?target.start:null,
+        endOffset:kind==='highlight'?target.end:null,
       });
       setSelection(null);
       window.getSelection()?.removeAllRanges();
@@ -75,10 +76,11 @@ export function InlineTranscriptTools({
       setBusy(false);
     }
   };
+  const Root=inline?"span":"div";
   return (
-    <div
-      ref={root}
-      className="relative pr-7"
+    <Root
+      ref={(element:HTMLDivElement|HTMLSpanElement|null)=>{root.current=element;}}
+      className={inline?"relative inline":"relative pr-7"}
       onPointerUp={(event) => {
         if ((event.target as Element).closest("[data-highlight-popup]")) return;
         if (!onAnnotate) return;
@@ -88,44 +90,42 @@ export function InlineTranscriptTools({
           return;
         }
         const range = selected.getRangeAt(0);
-        const element = (
-          range.startContainer.nodeType === Node.ELEMENT_NODE
-            ? range.startContainer
-            : range.startContainer.parentElement
-        ) as Element | null;
-        const body = element?.closest("[data-annotation-text]");
-        if (
-          !body ||
-          !root.current?.contains(body) ||
-          !body.contains(range.endContainer)
-        )
-          return;
-        const prefix = range.cloneRange();
-        prefix.selectNodeContents(body);
-        prefix.setEnd(range.startContainer, range.startOffset);
-        const start = prefix.toString().length,
-          end = start + range.toString().length;
-        const map = projectionOffsets(body.textContent ?? "", text);
-        if (!map || map[start] === undefined || map[end - 1] === undefined) {
-          toast.info("Select text within one original transcript segment");
-          return;
+        if(!root.current?.contains(range.startContainer)||!root.current.contains(range.endContainer)){
+          toast.info('Select text within one displayed transcript row');return;
         }
+        const targets:Array<{id:string;quote:string;start:number;end:number}>=[];
+        const bodies=Array.from(root.current?.querySelectorAll<HTMLElement>('[data-annotation-text]')??[]);
+        for(const body of bodies){
+          if(!range.intersectsNode(body))continue;
+          const source=sources?.find(s=>s.key===body.dataset.annotationPart)??(!sources?{id,text,base}:undefined);
+          if(!source)continue;
+          const clipped=range.cloneRange();
+          if(range.comparePoint(body,0)===-1)clipped.setStart(body,0);
+          if(range.comparePoint(body,body.childNodes.length)===1)clipped.setEnd(body,body.childNodes.length);
+          if(!clipped.toString().length)continue;
+          if('provisional' in source&&source.provisional){toast.info('Wait for the selected speech to finalize');return;}
+          const prefix=range.cloneRange();prefix.selectNodeContents(body);prefix.setEnd(clipped.startContainer,clipped.startOffset);
+          const start=prefix.toString().length,end=start+clipped.toString().length;
+          const map=projectionOffsets(body.textContent??'',source.text);
+          if(!map||map[start]===undefined||map[end-1]===undefined){toast.info('This selection cannot be mapped safely to the original transcript');return;}
+          targets.push({id:source.id,quote:source.text.slice(map[start],map[end-1]+1),start:source.base+map[start],end:source.base+map[end-1]+1});
+        }
+        if(!targets.length){setSelection(null);return;}
         const rect = range.getBoundingClientRect();
         setSelection({
-          start: map[start],
-          end: map[end - 1] + 1,
+          targets,
           x: Math.max(8, Math.min(rect.left, window.innerWidth - 260)),
           y: Math.max(8, rect.top - 48),
         });
       }}
     >
       {children}
-      {onAnnotate && (
+      {onAnnotate && showBookmark && (
         <button
           type="button"
           aria-label={bookmarked?"Remove bookmark":"Bookmark segment"}
           title={bookmarked?'Remove bookmark':'Bookmark this segment'}
-          className="absolute right-1 top-1 rounded p-1 text-af-text-4 hover:bg-af-hover hover:text-af-accent"
+          className={inline?"mx-0.5 inline-flex align-middle rounded text-af-text-4 hover:bg-af-hover hover:text-af-accent":"absolute right-1 top-1 rounded p-1 text-af-text-4 hover:bg-af-hover hover:text-af-accent"}
           disabled={busy}
           onClick={() => void save("bookmark")}
         >
@@ -167,6 +167,6 @@ export function InlineTranscriptTools({
           </div>,
           document.body,
         )}
-    </div>
+    </Root>
   );
 }

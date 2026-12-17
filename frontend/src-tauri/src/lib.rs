@@ -39,6 +39,14 @@ pub mod app_update;
 pub mod audio;
 pub mod claude_cli;
 pub mod config;
+mod server_connection;
+mod server_credentials;
+mod server_voice;
+mod server_files;
+mod server_transfer;
+mod server_transfer_cleanup;
+mod server_options;
+mod server_host;
 pub mod cohere;
 pub mod console_utils;
 pub mod crash_report;
@@ -74,6 +82,7 @@ pub mod paths;
 pub mod state;
 pub mod summary;
 mod meeting_batch;
+mod action_items_generate;
 mod transcript_editor;
 mod meeting_tools;
 mod import_queue;
@@ -616,7 +625,9 @@ pub fn run() {
             {
                 let handle = _app.handle().clone();
                 tauri::async_runtime::spawn(async move {
-                    let state = handle.state::<state::AppState>();
+                    // First-launch onboarding may not have created AppState yet.
+                    // There are no saved MCP settings to auto-start in that case.
+                    let Some(state) = handle.try_state::<state::AppState>() else { return; };
                     let pool = state.db_manager.pool().clone();
                     if let Ok(settings) = mcp::config::load_settings(&pool).await {
                         if settings.enabled {
@@ -673,6 +684,29 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            server_connection::connect_meetily_server,
+            server_connection::get_meetily_server_connection,
+            server_connection::disconnect_meetily_server,
+            server_connection::list_meetily_server_users,
+            server_connection::create_meetily_server_user,
+            server_connection::disable_meetily_server_user,
+            server_connection::meetily_server_request,
+            server_connection::upload_meetily_asset_chunk,
+            server_connection::cache_meetily_server_asset,
+            server_files::upload_meetily_attachments,
+            server_files::open_meetily_server_asset,
+            server_transfer::list_meetily_transfers,
+            server_transfer::sync_meetily_server_marks,
+            server_transfer::retry_meetily_transfers,
+            server_transfer::queue_meetily_meeting,
+            server_transfer::forget_uploaded_meetily_transfer,
+            server_options::get_meetily_client_options,
+            server_options::save_meetily_client_options,
+            server_transfer::get_meetily_post_call_target,
+            server_transfer::complete_meetily_post_call,
+            server_host::get_meetily_host_status,
+            server_host::start_meetily_host,
+            server_host::stop_meetily_host,
             attachments::search_group_content, attachments::get_attachment_details, attachments::list_attachments, attachments::add_attachments, attachments::attachment_batch, attachments::set_attachment_selection, attachments::open_attachment, attachments::open_group_local_folder, attachments::attachment_preview, attachments::get_document_index_settings, attachments::save_document_index_settings, attachments::get_pdf_page_image_settings, attachments::save_pdf_page_image_settings, attachments::search_attachments, attachments::ask_group_attachments,
             media_index::get_visual_index_settings, media_index::save_visual_index_settings,
             media_index::download_ocr_models, media_index::visual_tool_status, media_index::uninstall_visual_tool,
@@ -711,6 +745,12 @@ pub fn run() {
             diarization::voice_profiles::enroll_voice_profile,
             diarization::voice_profiles::enroll_person_voice,
             diarization::voice_profiles::list_voice_profiles,
+            server_voice::get_meetily_voice_lab,
+            server_voice::set_meetily_voice_lab,
+            server_voice::publish_meetily_voice_profile,
+            server_voice::enroll_meetily_server_voice,
+            server_voice::get_meetily_voice_publications,
+            server_voice::retry_meetily_voice_publications,
             diarization::voice_profiles::delete_voice_profile,
             save_transcript,
             analytics::commands::init_analytics,
@@ -739,6 +779,9 @@ pub fn run() {
             analytics::commands::track_analytics_disabled,
             analytics::commands::track_analytics_transparency_viewed,
             whisper_engine::commands::whisper_init,
+            diarization::voice_profiles::reject_live_voice_candidate,
+            cohere::live::get_live_cohere_status,
+            cohere::live::restart_live_cohere,
             cohere::cohere_get_available_models,
             cohere::cohere_download_model,
             cohere::cohere_remove_model,
@@ -909,6 +952,7 @@ pub fn run() {
             database::repositories::action_item::api_delete_action_item,
             database::repositories::action_item::api_sync_ai_action_items,
             database::repositories::action_item::api_list_unsynced_action_meetings,
+            action_items_generate::api_generate_action_items,
             database::repositories::meeting_notes::api_get_meeting_notes,
             database::repositories::meeting_notes::api_save_meeting_notes,
             api::api_get_meeting_audio,
@@ -1097,6 +1141,7 @@ pub fn run() {
                 tauri::RunEvent::Exit => {
                     log::info!("Application exiting, cleaning up resources...");
                     tauri::async_runtime::block_on(async {
+                        server_host::stop().await;
                         // Clean up database connection and checkpoint WAL
                         if let Some(app_state) = _app_handle.try_state::<state::AppState>() {
                             log::info!("Starting database cleanup...");

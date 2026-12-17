@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef } from 'react';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '@/lib/desktop-events';
 import { useRecordingStop } from '@/hooks/useRecordingStop';
 import { toast } from 'sonner';
 import { PostCallJobsProvider } from './PostCallJobsContext';

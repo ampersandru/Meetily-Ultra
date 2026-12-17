@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/lib/desktop-api";
 export interface EditorLine {
   id: string;
   transcript: string;
@@ -9,6 +9,8 @@ export interface EditorLine {
   words: string | null;
 }
 export interface Annotation {
+  audioTime?:number|null;
+  unresolved?:boolean;
   id: string;
   transcriptId: string;
   kind: "bookmark" | "highlight";

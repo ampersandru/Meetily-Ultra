@@ -491,7 +491,8 @@ async fn run_retranscription<R: Runtime>(
 
     let mut processable_segments: Vec<(crate::audio::vad::SpeechSegment, Option<&'static str>)> = Vec::new();
     let speech_segments: Vec<_> = speech_segments.into_iter().flat_map(|(segment, hint)| {
-        let cuts = if hint == Some("You") || (use_cohere && cohere_labs.word_speaker_turns) { &[][..] } else { &prior_boundaries[..] };
+        // Display experiments never authorize deleting known speaker boundaries.
+        let cuts = if hint == Some("You") { &[][..] } else { &prior_boundaries[..] };
         split_at_prior_speakers(&segment, cuts).into_iter().map(move |part| (part, hint))
     }).collect();
     for (segment, speaker_hint) in &speech_segments {
@@ -1260,6 +1261,13 @@ pub async fn is_retranscription_in_progress_command(meeting_id: Option<String>) 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn long_context_keeps_all_prior_speaker_cuts(){
+      let segment=crate::audio::vad::SpeechSegment{samples:vec![0.1;35*16000],start_timestamp_ms:0.0,end_timestamp_ms:35000.0,confidence:1.0};
+      let parts=super::split_at_prior_speakers(&segment,&[3.0,8.0,20.0]);assert_eq!(parts.len(),4);
+      assert_eq!(parts.iter().map(|p|p.samples.len()).sum::<usize>(),segment.samples.len());
+      assert_eq!(parts.iter().map(|p|p.start_timestamp_ms).collect::<Vec<_>>(),vec![0.0,3000.0,8000.0,20000.0]);
+    }
     #[tokio::test]
     async fn stale_meeting_cancellation_cannot_cancel_another_job() {
         let guard = super::RetranscriptionGuard::acquire("meeting-b").unwrap();

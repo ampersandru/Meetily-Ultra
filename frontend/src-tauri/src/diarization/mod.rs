@@ -749,6 +749,7 @@ pub async fn rename_meeting_speaker(
         "🧑‍🤝‍🧑 Renamed speaker '{}' → '{}' across {} segments of meeting {}",
         from, outcome.speaker, outcome.count, meeting_id
     );
+    voice_profiles::confirm_saved_name(state.db_manager.pool(),&meeting_id,&outcome.speaker,None).await?;
     voice_profiles::auto_save_named_voices(app, state.db_manager.pool().clone(), meeting_id, Some(outcome.speaker.clone()));
     Ok(MeetingSpeakerRenameResult {
         speaker: outcome.speaker,
@@ -777,6 +778,7 @@ pub async fn reassign_transcript_speaker(
     )
     .await
     .map_err(|e| format!("Failed to move this line: {}", e))?;
+    voice_profiles::confirm_saved_name(state.db_manager.pool(),&meeting_id,&outcome.speaker,Some(&transcript_id)).await?;
     voice_profiles::auto_save_named_voices(app, state.db_manager.pool().clone(), meeting_id, Some(outcome.speaker.clone()));
     Ok(MeetingSpeakerRenameResult {
         speaker: outcome.speaker,
@@ -1314,12 +1316,15 @@ pub async fn diarize_meeting<R: tauri::Runtime>(
     .await
     .unwrap_or_default();
 
+    let confirmations=voice_profiles::confirmation_ranges(pool,&meeting_id).await?;
+    let legacy_names=confirmations.is_empty();
     let mut manual_speakers_ranges: std::collections::HashMap<String, Vec<(f32, f32)>> =
         std::collections::HashMap::new();
     for (_, s_opt, e_opt, spk_opt, _, _) in &rows {
         if let (Some(s), Some(e), Some(spk)) = (s_opt, e_opt, spk_opt) {
             if *e > *s {
                 for name in extract_manual_speaker_names(spk) {
+                    if !legacy_names&&!voice_profiles::range_confirmed(&confirmations,&name,*s,*e){continue;}
                     manual_speakers_ranges
                         .entry(name)
                         .or_default()
@@ -1329,7 +1334,7 @@ pub async fn diarize_meeting<R: tauri::Runtime>(
         }
     }
     for label in registered_speakers {
-        if is_manual_speaker_label(&label) {
+        if is_manual_speaker_label(&label)&&(legacy_names||confirmations.iter().any(|(name,_,_)|name==&label)) {
             manual_speakers_ranges.entry(label).or_default();
         }
     }
@@ -1415,7 +1420,7 @@ pub async fn diarize_meeting<R: tauri::Runtime>(
                         || part.to_ascii_lowercase().starts_with("speaker ")
                 });
                 let is_named = !is_generated;
-                if is_named {
+                if is_named&&(legacy_names||start.zip(end).is_some_and(|(a,b)|voice_profiles::range_confirmed(&confirmations,live_trim,a,b))) {
                     preserved += 1;
                     assignments.push((id, live_trim.to_string()));
                     continue;

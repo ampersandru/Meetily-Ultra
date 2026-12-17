@@ -1,6 +1,6 @@
 import React from 'react';
 import { AlertTriangle, Mic, RefreshCw, Speaker } from 'lucide-react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { useIsLinux } from '@/hooks/usePlatform';

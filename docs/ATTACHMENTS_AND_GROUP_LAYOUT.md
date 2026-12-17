@@ -261,3 +261,7 @@ query parameters. If navigation changed during upload, the prior meeting's uploa
 does not redirect the new page. The route helper regression covers that race.
 
 Release qualification: 77 isolated frontend test files, TypeScript and 517 CUDA native tests passed (16 opt-in tests ignored). Group folder opening needs physical OS UI verification. v0.4.2 packages are built separately after merging.
+
+Current server follow-up contracts, tests and limits are documented in
+[SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md), including contact transfer, profile
+Labs, completion automation, transcript editing/translation and document extraction.

@@ -1,0 +1,651 @@
+//! Durable serial attachment work. Originals and a previous successful index survive failure.
+use crate::{internal, now, ApiError, App};
+use axum::http::StatusCode;
+use serde_json::{json, Value};
+use sqlx::Row;
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tokio::io::AsyncReadExt;
+pub fn child_main() -> bool {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() != Some(std::ffi::OsStr::new("--meetily-extract-document")) {
+        return false;
+    }
+    let result = (|| -> anyhow::Result<_> {
+        let file = args
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("Missing document"))?;
+        let name = args
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("Missing document name"))?;
+        crate::document_parser::extract_named(Path::new(&file), Path::new(&name))
+    })();
+    let out = match result {
+        Ok(parts) => json!({"parts":parts}),
+        Err(_) => json!({"error":"document_extraction_failed"}),
+    };
+    println!("{out}");
+    true
+}
+fn is_sidecar(a: &meetily_server_client::library::Asset) -> bool {
+    a.kind == "recording_metadata"
+        || (a.key == a.name
+            && [
+                "metadata.json",
+                "transcript.json",
+                "transcripts.json",
+                "transcript.txt",
+            ]
+            .contains(&a.name.as_str()))
+}
+async fn auto_index_enabled(app: &App, owner: &str) -> Result<bool, ApiError> {
+    let payload: Option<String> = sqlx::query_scalar(
+        "SELECT payload FROM workspace_documents WHERE owner_id=? AND kind='preferences' AND id='attachment-indexing'",
+    )
+    .bind(owner)
+    .fetch_optional(&app.db)
+    .await
+    .map_err(internal)?;
+    let Some(raw) = payload else {
+        return Ok(true);
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return Ok(true);
+    };
+    if val.get("autoIndex").and_then(Value::as_bool) == Some(false)
+        || val.get("enabled").and_then(Value::as_bool) == Some(false)
+    {
+        return Ok(false);
+    }
+    Ok(true)
+}
+/// Durable auto-index admission after verified attachment finalization.
+/// Never holds `app.storage` across caller recursion; respects user preferences and AI selection.
+pub async fn enqueue_auto(
+    app: &App,
+    owner: &str,
+    a: &meetily_server_client::library::Asset,
+) -> Result<bool, ApiError> {
+    if !a.complete || a.size > 64 * 1024 * 1024 || a.kind != "attachment" || is_sidecar(a) {
+        return Ok(false);
+    }
+    if !auto_index_enabled(app, owner).await? {
+        return Ok(false);
+    }
+    let _lock = app.storage.lock().await;
+    let existing_index: Option<(i64, i64)> = sqlx::query_as(
+        "SELECT enabled,indexed_at FROM attachment_indexes WHERE asset_id=? AND owner_id=?",
+    )
+    .bind(&a.id)
+    .bind(owner)
+    .fetch_optional(&app.db)
+    .await
+    .map_err(internal)?;
+    if let Some((enabled, indexed_at)) = existing_index {
+        if enabled == 0 || indexed_at > 0 {
+            return Ok(false);
+        }
+    }
+    let has_job: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM attachment_jobs WHERE asset_id=? AND owner_id=? AND state IN ('queued','running','done'))",
+    )
+    .bind(&a.id)
+    .bind(owner)
+    .fetch_one(&app.db)
+    .await
+    .map_err(internal)?;
+    if has_job {
+        return Ok(false);
+    }
+    let mut tx=app.db.begin().await.map_err(internal)?;
+    sqlx::query("INSERT INTO attachment_indexes(asset_id,owner_id,text,enabled,indexed_at) VALUES(?,?,'',1,0) ON CONFLICT(asset_id) DO NOTHING").bind(&a.id).bind(owner).execute(&mut *tx).await.map_err(internal)?;
+    sqlx::query(
+        "INSERT OR IGNORE INTO attachment_jobs(id,owner_id,asset_id,created_at) VALUES(?,?,?,?)",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(owner)
+    .bind(&a.id)
+    .bind(now())
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    Ok(true)
+}
+pub async fn enqueue(app: &App, owner: &str, id: &str) -> Result<(), ApiError> {
+    let _lock = app.storage.lock().await;
+    let a = crate::library::own_asset(app, owner, id).await?;
+    if !a.complete
+        || a.size > 64 * 1024 * 1024
+        || !["attachment", "image", "video"].contains(&a.kind.as_str())
+        || is_sidecar(&a)
+    {
+        return Err(ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "attachment_not_ready_or_exceeds_64mb",
+        ));
+    }
+    let active: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM attachment_jobs WHERE asset_id=? AND owner_id=? AND state IN ('queued','running'))",
+    )
+    .bind(id)
+    .bind(owner)
+    .fetch_one(&app.db)
+    .await
+    .map_err(internal)?;
+    if active {
+        return Ok(());
+    }
+    sqlx::query("INSERT INTO attachment_indexes(asset_id,owner_id,text,enabled,indexed_at) VALUES(?,?,'',1,0) ON CONFLICT(asset_id) DO NOTHING").bind(id).bind(owner).execute(&app.db).await.map_err(internal)?;
+    sqlx::query(
+        "INSERT OR IGNORE INTO attachment_jobs(id,owner_id,asset_id,created_at) VALUES(?,?,?,?)",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(owner)
+    .bind(id)
+    .bind(now())
+    .execute(&app.db)
+    .await
+    .map_err(internal)?;
+    Ok(())
+}
+/// All external parsers are kill-on-drop children with bounded stdout and wall time.
+async fn command(
+    program: PathBuf,
+    args: Vec<std::ffi::OsString>,
+    seconds: u64,
+) -> Result<Vec<u8>, String> {
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child = cmd.spawn().map_err(|_| "document_tool_unavailable")?;
+    let mut stdout = child.stdout.take().ok_or("document_stdout_unavailable")?;
+    let result = tokio::time::timeout(Duration::from_secs(seconds), async {
+        let mut bytes = vec![];
+        (&mut stdout)
+            .take(32 * 1024 * 1024 + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|_| "document_output_failed")?;
+        if bytes.len() > 32 * 1024 * 1024 {
+            return Err("document_output_limit");
+        };
+        let status = child.wait().await.map_err(|_| "document_wait_failed")?;
+        if !status.success() {
+            return Err("document_tool_failed");
+        };
+        Ok(bytes)
+    })
+    .await;
+    match result {
+        Ok(Ok(bytes)) => Ok(bytes),
+        Ok(Err(e)) => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            Err(e.into())
+        }
+        Err(_) => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            Err("document_tool_timeout".into())
+        }
+    }
+}
+async fn ocr(path: &Path) -> Result<String, String> {
+    let bytes = command(
+        std::env::var_os("MEETILY_TESSERACT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| "tesseract".into()),
+        vec![
+            path.as_os_str().into(),
+            "stdout".into(),
+            "-l".into(),
+            std::env::var_os("MEETILY_OCR_LANGUAGES").unwrap_or_else(|| "eng".into()),
+        ],
+        30,
+    )
+    .await?;
+    String::from_utf8(bytes).map_err(|_| "ocr_output_not_utf8".into())
+}
+async fn legacy_doc_extract(
+    path: &Path,
+    name: &str,
+) -> Result<Vec<crate::document_parser::Part>, String> {
+    let program = std::env::var_os("MEETILY_ANTIWORD")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| "antiword".into());
+    let args = vec![
+        "-m".into(),
+        "UTF-8.txt".into(),
+        path.as_os_str().into(),
+    ];
+    match command(program, args, 30).await {
+        Ok(bytes) => {
+            let text = String::from_utf8(bytes).map_err(|_| "legacy_doc_output_not_utf8".to_string())?;
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return Err("legacy_doc_empty_output".into());
+            }
+            Ok(vec![crate::document_parser::Part {
+                location: "Legacy Word (.doc)".into(),
+                text: trimmed.to_string(),
+                filename_only: false,
+            }])
+        }
+        Err(e) if e == "document_tool_unavailable" => Ok(vec![crate::document_parser::Part {
+            location: "Filename only (legacy .doc converter unavailable; configure MEETILY_ANTIWORD or save as .docx)".into(),
+            text: crate::document_parser::safe_filename(Path::new(name)),
+            filename_only: true,
+        }]),
+        Err(e) => Err(format!("legacy_doc_{e}")),
+    }
+}
+async fn extract(
+    app: &App,
+    id: &str,
+    name: &str,
+    work: &Path,
+) -> Result<Vec<crate::document_parser::Part>, String> {
+    let began = std::time::Instant::now();
+    let source = app.media.join(id);
+    let ext = name.rsplit('.').next().unwrap_or("").to_lowercase();
+    if ["png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp"].contains(&ext.as_str()) {
+        return Ok(vec![crate::document_parser::Part {
+            location: "Image OCR".into(),
+            text: ocr(&source).await?,
+            filename_only: false,
+        }]);
+    }
+    if ["mp4", "webm", "mkv", "mov", "avi"].contains(&ext.as_str()) {
+        let ffmpeg = crate::audio::ffmpeg();
+        command(
+            ffmpeg,
+            vec![
+                "-nostdin".into(),
+                "-v".into(),
+                "error".into(),
+                "-i".into(),
+                source.as_os_str().into(),
+                "-vf".into(),
+                "fps=1/30,scale=1280:-2".into(),
+                "-frames:v".into(),
+                "120".into(),
+                work.join("frame-%03d.png").into_os_string(),
+            ],
+            120,
+        )
+        .await?;
+        let mut parts = vec![];
+        for i in 1..=120 {
+            if began.elapsed() > Duration::from_secs(600) {
+                return Err("attachment_ocr_time_budget".into());
+            }
+            let file = work.join(format!("frame-{i:03}.png"));
+            if !file.exists() {
+                break;
+            }
+            parts.push(crate::document_parser::Part {
+                location: format!("Video {}s", (i - 1) * 30),
+                text: ocr(&file).await?,
+                filename_only: false,
+            });
+        }
+        return Ok(parts);
+    }
+    let bytes = command(
+        std::env::var_os("MEETILY_DOCUMENT_BIN")
+            .map(PathBuf::from)
+            .map(Ok)
+            .unwrap_or_else(std::env::current_exe)
+            .map_err(|_| "server_executable_unavailable")?,
+        vec![
+            "--meetily-extract-document".into(),
+            source.into_os_string(),
+            name.into(),
+        ],
+        60,
+    )
+    .await?;
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| "document_output_invalid")?;
+    if value.get("error").is_some() {
+        return Err("document_extraction_failed".into());
+    }
+    let parts: Vec<crate::document_parser::Part> =
+        serde_json::from_value(value["parts"].clone()).map_err(|_| "document_passages_invalid")?;
+    if ext == "pdf" && parts.iter().all(|p| p.text.trim().is_empty()) {
+        command(
+            "pdftoppm".into(),
+            vec![
+                "-f".into(),
+                "1".into(),
+                "-l".into(),
+                "50".into(),
+                "-scale-to".into(),
+                "1600".into(),
+                "-png".into(),
+                app.media.join(id).into_os_string(),
+                work.join("page").into_os_string(),
+            ],
+            120,
+        )
+        .await?;
+        let mut files = tokio::fs::read_dir(work)
+            .await
+            .map_err(|_| "pdf_pages_unavailable")?;
+        let mut paths = vec![];
+        while let Some(entry) = files
+            .next_entry()
+            .await
+            .map_err(|_| "pdf_page_unavailable")?
+        {
+            if entry.path().extension().is_some_and(|e| e == "png") {
+                paths.push(entry.path())
+            }
+        }
+        paths.sort();
+        let mut result = vec![];
+        for path in paths {
+            if began.elapsed() > Duration::from_secs(600) {
+                return Err("attachment_ocr_time_budget".into());
+            }
+            result.push(crate::document_parser::Part {
+                location: format!(
+                    "Page {} (OCR)",
+                    path.file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .trim_start_matches("page-")
+                ),
+                text: ocr(&path).await?,
+                filename_only: false,
+            });
+        }
+        return Ok(result);
+    }
+    if ext == "doc" && parts.iter().all(|p| p.filename_only) {
+        return legacy_doc_extract(&app.media.join(id), name).await;
+    }
+    Ok(parts)
+}
+async fn is_canceled(app: &App, job: &str) -> Result<bool, String> {
+    let state: Option<String> = sqlx::query_scalar("SELECT state FROM attachment_jobs WHERE id=?")
+        .bind(job)
+        .fetch_optional(&app.db)
+        .await
+        .map_err(|_| "job_state_unavailable".to_string())?;
+    Ok(matches!(state.as_deref(), Some("cancel_requested" | "canceled") | None))
+}
+async fn update_progress(app: &App, job: &str, stage: &str, progress: Option<i64>) {
+    let _ = sqlx::query(
+        "UPDATE attachment_jobs SET stage=?,progress=? WHERE id=? AND state='running'",
+    )
+    .bind(stage)
+    .bind(progress)
+    .bind(job)
+    .execute(&app.db)
+    .await;
+}
+pub async fn worker(app: App) {
+    let _ = sqlx::query(
+        "UPDATE attachment_jobs SET state=CASE WHEN state='cancel_requested' THEN 'canceled' ELSE 'queued' END, stage=CASE WHEN state='cancel_requested' THEN 'canceled' ELSE 'queued' END, progress=NULL WHERE state IN ('running','cancel_requested')",
+    )
+    .execute(&app.db)
+    .await;
+    // Recover completed attachments that missed auto-index admission across a crash.
+    if let Ok(rows) = sqlx::query(
+        "SELECT a.id, COALESCE(m.owner_id, g.owner_id) AS owner_id FROM library_assets a LEFT JOIN library_meetings m ON m.id=a.meeting_id LEFT JOIN library_groups g ON g.id=a.group_id WHERE a.complete=1 AND a.kind='attachment' AND a.size<=67108864 AND (m.id IS NULL OR m.deleted=0) AND COALESCE(m.owner_id, g.owner_id) IS NOT NULL AND NOT EXISTS(SELECT 1 FROM attachment_indexes i WHERE i.asset_id=a.id AND (i.indexed_at>0 OR i.enabled=0)) AND NOT EXISTS(SELECT 1 FROM attachment_jobs j WHERE j.asset_id=a.id) LIMIT 500",
+    )
+    .fetch_all(&app.db)
+    .await
+    {
+        for row in rows {
+            let asset_id: String = row.get("id");
+            let owner_id: String = row.get("owner_id");
+            if let Ok(asset) = crate::library::own_asset(&app, &owner_id, &asset_id).await {
+                let _ = enqueue_auto(&app, &owner_id, &asset).await;
+            }
+        }
+    }
+    loop {
+        match run_one(&app).await {
+            Ok(true) => {}
+            _ => tokio::time::sleep(Duration::from_millis(500)).await,
+        }
+    }
+}
+pub async fn run_one(app: &App) -> Result<bool, ApiError> {
+    let Some(row)=sqlx::query("SELECT id,owner_id,asset_id FROM attachment_jobs WHERE state='queued' ORDER BY created_at,rowid LIMIT 1").fetch_optional(&app.db).await.map_err(internal)?else{return Ok(false)};
+    let job: String = row.get("id");
+    let owner: String = row.get("owner_id");
+    let asset: String = row.get("asset_id");
+    if sqlx::query(
+        "UPDATE attachment_jobs SET state='running',stage='extracting',progress=5,error=NULL WHERE id=? AND state='queued'",
+    )
+    .bind(&job)
+    .execute(&app.db)
+    .await
+    .map_err(internal)?
+    .rows_affected()
+        == 0
+    {
+        return Ok(true);
+    }
+    let work = app.media.join(format!("extract-{}", uuid::Uuid::new_v4()));
+    let result: Result<(String, String, Option<String>), String> = async {
+        if is_canceled(app, &job).await? {
+            return Err("canceled".into());
+        }
+        let a = crate::library::own_asset(app, &owner, &asset)
+            .await
+            .map_err(|_| "attachment_unavailable")?;
+        tokio::fs::create_dir(&work)
+            .await
+            .map_err(|_| "document_scratch_unavailable")?;
+        let max_text_bytes = std::env::var("MEETILY_ATTACHMENT_MAX_TEXT_BYTES")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(4 * 1024 * 1024)
+            .clamp(200_000, 16 * 1024 * 1024);
+        let max_passages = std::env::var("MEETILY_ATTACHMENT_MAX_PASSAGES")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(10_000)
+            .clamp(128, 20_000);
+        let embed_batch_size = std::env::var("MEETILY_ATTACHMENT_EMBED_BATCH_SIZE")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(32)
+            .clamp(1, 128);
+        let max_embed_passages = std::env::var("MEETILY_ATTACHMENT_MAX_EMBED_PASSAGES")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(1_000)
+            .clamp(1, max_passages);
+
+        let parts = extract(app, &asset, &a.name, &work).await?;
+        if is_canceled(app, &job).await? {
+            return Err("canceled".into());
+        }
+        update_progress(app, &job, "chunking", Some(20)).await;
+        let text = parts
+            .iter()
+            .map(|p| format!("{}: {}", p.location, p.text))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if text.len() > max_text_bytes {
+            return Err("attachment_extracted_text_exceeds_limit".into());
+        }
+        let configured: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM model_providers WHERE kind='embed')")
+                .fetch_one(&app.db)
+                .await
+                .map_err(|_| "provider_lookup_failed")?;
+        let mut encoded = vec![];
+        let mut embeddable_indices = vec![];
+        for part in &parts {
+            let chars = part.text.chars().collect::<Vec<_>>();
+            for chunk in chars.chunks(1800) {
+                if encoded.len() >= max_passages {
+                    return Err("attachment_passage_limit_exceeded".into());
+                }
+                let chunk_text = chunk.iter().collect::<String>();
+                if !part.filename_only && !chunk_text.trim().is_empty() {
+                    embeddable_indices.push(encoded.len());
+                }
+                if part.filename_only {
+                    encoded.push(json!({"location":part.location,"text":chunk_text,"filename_only":true}));
+                } else {
+                    encoded.push(json!({"location":part.location,"text":chunk_text}));
+                }
+            }
+        }
+        let began = std::time::Instant::now();
+        let mut aggregate: Vec<f64> = vec![];
+        let mut model_identity = None;
+        let mut input_format_name: Option<&'static str> = None;
+        let mut embedded_count = 0usize;
+        let total_embeddable = embeddable_indices.len();
+        if configured && !embeddable_indices.is_empty() {
+            let target = total_embeddable.min(max_embed_passages);
+            for batch_indices in embeddable_indices[..target].chunks(embed_batch_size) {
+                if is_canceled(app, &job).await? {
+                    return Err("canceled".into());
+                }
+                if began.elapsed() > Duration::from_secs(900) {
+                    if embedded_count == 0 {
+                        return Err("attachment_embedding_time_budget".into());
+                    }
+                    break;
+                }
+                let pct = 20 + ((embedded_count * 75) / target.max(1)) as i64;
+                update_progress(
+                    app,
+                    &job,
+                    &format!("embedding {embedded_count}/{target}"),
+                    Some(pct.clamp(20, 95)),
+                )
+                .await;
+                let batch_texts = batch_indices
+                    .iter()
+                    .map(|&idx| encoded[idx]["text"].as_str().unwrap_or("").to_string())
+                    .collect::<Vec<_>>();
+                let (identity, input_format, vectors) =
+                    crate::processing::embed_batch_documents(app, &batch_texts, Some(&a.name))
+                        .await
+                        .map_err(|_| "attachment_embedding_failed")?;
+                for (&idx, vector) in batch_indices.iter().zip(vectors.into_iter()) {
+                    if vector.len() > 4096 {
+                        return Err("attachment_embedding_dimension_limit_4096".into());
+                    }
+                    if model_identity.as_ref().is_some_and(|old| old != &identity)
+                        || !aggregate.is_empty() && aggregate.len() != vector.len()
+                    {
+                        return Err("attachment_embedding_model_changed".into());
+                    }
+                    if aggregate.is_empty() {
+                        aggregate = vec![0.; vector.len()];
+                    }
+                    for (sum, v) in aggregate.iter_mut().zip(&vector) {
+                        *sum += v;
+                    }
+                    embedded_count += 1;
+                    model_identity = Some(identity.clone());
+                    input_format_name = Some(input_format);
+                    encoded[idx]["embedding"] = json!(vector);
+                }
+                tokio::task::yield_now().await;
+            }
+        }
+        update_progress(app, &job, "saving", Some(96)).await;
+        let serialized_passages = json!(encoded).to_string();
+        if serialized_passages.len() > 32 * 1024 * 1024 {
+            return Err("attachment_passages_storage_limit_exceeded".into());
+        }
+        let embedding = model_identity.map(|identity| {
+            for v in &mut aggregate {
+                *v /= embedded_count.max(1) as f64;
+            }
+            json!({
+                "model_identity": identity,
+                "input_format": input_format_name.unwrap_or("plain"),
+                "vector": aggregate,
+                "embedded_passages": embedded_count,
+                "total_passages": total_embeddable,
+                "complete": embedded_count == total_embeddable
+            })
+            .to_string()
+        });
+        Ok((text, serialized_passages, embedding))
+    }
+    .await;
+    // Scratch path is generated here beneath media, never supplied by clients.
+    let _ = tokio::fs::remove_dir_all(&work).await;
+    let _lock = app.storage.lock().await;
+    let current_state: Option<String> =
+        sqlx::query_scalar("SELECT state FROM attachment_jobs WHERE id=?")
+            .bind(&job)
+            .fetch_optional(&app.db)
+            .await
+            .map_err(internal)?;
+    if matches!(current_state.as_deref(), Some("cancel_requested" | "canceled")) {
+        sqlx::query(
+            "UPDATE attachment_jobs SET state='canceled',stage='canceled',error=NULL WHERE id=?",
+        )
+        .bind(&job)
+        .execute(&app.db)
+        .await
+        .map_err(internal)?;
+        return Ok(true);
+    }
+    match result {
+        Ok((text, parts, embedding)) => {
+            let mut tx = app.db.begin().await.map_err(internal)?;
+            let exists: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM library_assets WHERE id=?)")
+                    .bind(&asset)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(internal)?;
+            if !exists {
+                return Ok(true);
+            }
+            sqlx::query(
+                "UPDATE attachment_indexes SET text=?,indexed_at=? WHERE asset_id=? AND owner_id=?",
+            )
+            .bind(text)
+            .bind(now())
+            .bind(&asset)
+            .bind(&owner)
+            .execute(&mut *tx)
+            .await
+            .map_err(internal)?;
+            sqlx::query("INSERT INTO attachment_passages(asset_id,passages,embedding) VALUES(?,?,?) ON CONFLICT(asset_id) DO UPDATE SET passages=excluded.passages,embedding=excluded.embedding").bind(&asset).bind(parts).bind(embedding).execute(&mut *tx).await.map_err(internal)?;
+            sqlx::query("UPDATE attachment_jobs SET state='done',stage='done',progress=100 WHERE id=?")
+                .bind(job)
+                .execute(&mut *tx)
+                .await
+                .map_err(internal)?;
+            tx.commit().await.map_err(internal)?;
+        }
+        Err(e) => {
+            sqlx::query(
+                "UPDATE attachment_jobs SET state='failed',stage='failed',error=? WHERE id=?",
+            )
+            .bind(e)
+            .bind(job)
+            .execute(&app.db)
+            .await
+            .map_err(internal)?;
+        }
+    }
+    Ok(true)
+}

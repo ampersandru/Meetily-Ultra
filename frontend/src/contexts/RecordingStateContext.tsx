@@ -2,6 +2,8 @@
 
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { recordingService } from '@/services/recordingService';
+import {isNative} from '@/lib/server-api';
+import {isRemoteLibrary} from '@/lib/library-session';
 
 /**
  * Recording state synchronized with backend
@@ -89,6 +91,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
    * Called on mount (fixes refresh desync) and periodically while recording
    */
   const syncWithBackend = async () => {
+    if(isRemoteLibrary()&&!isNative())return;
     try {
       const backendState = await recordingService.getRecordingState();
 
@@ -137,6 +140,11 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
    * Set up event listeners for backend state changes
    */
   useEffect(() => {
+    if(isRemoteLibrary()&&!isNative()){
+      const update=(event:Event)=>{const data=(event as CustomEvent).detail;setState(prev=>({...prev,...data,status:data.isRecording?RecordingStatus.RECORDING:RecordingStatus.IDLE}));};
+      window.addEventListener('meetily-browser-recording-state',update);
+      return()=>window.removeEventListener('meetily-browser-recording-state',update);
+    }
     console.log('[RecordingStateContext] Setting up event listeners');
     const unsubscribers: (() => void)[] = [];
 

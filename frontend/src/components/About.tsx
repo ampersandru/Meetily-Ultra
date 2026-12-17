@@ -2,7 +2,7 @@ import { AUTO_UPDATES_ENABLED } from '@/lib/branding';
 import React, { useState, useEffect } from "react";
 import { Spinner } from '@/components/ui/spinner';
 import { getVersion } from '@tauri-apps/api/app';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import Image from 'next/image';
 import { UpdateDialog } from "./UpdateDialog";
 import { updateService, UpdateInfo } from '@/services/updateService';

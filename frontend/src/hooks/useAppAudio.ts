@@ -6,7 +6,7 @@
  * recording starts, so a change applies from the next recording.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { toast } from 'sonner';
 import type { PerAppTarget, RecordableApp, RecordingPreferences } from '@/components/RecordingSettings';
 

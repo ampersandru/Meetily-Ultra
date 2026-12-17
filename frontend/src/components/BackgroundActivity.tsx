@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { listen } from "@tauri-apps/api/event";
-import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@/lib/desktop-events";
+import { invoke } from "@/lib/desktop-api";
 import { toast } from "sonner";
 import { Pause, Play, X } from "lucide-react";
 type Job = {
@@ -11,6 +11,8 @@ type Job = {
   stage: string;
   status: string;
   progress?: number | null;
+  canPause?:boolean;
+  canCancel?:boolean;
 };
 const active = (j: Job) =>
   ["running", "queued", "paused", "pause_requested", "cancelling"].includes(
@@ -115,8 +117,8 @@ export function BackgroundActivity() {
   const list = (
     <>
       <div className="flex gap-2">
-        {actionIcon("pause", "Pause all")}
-        {actionIcon("resume", "Resume all")}
+        {actionIcon("pause", "Pause all",undefined,!live.some(j=>j.canPause!==false))}
+        {actionIcon("resume", "Resume all",undefined,!live.some(j=>j.canPause!==false))}
         {actionIcon("cancel", "Cancel all")}
       </div>
       <p className="my-2 text-xs text-af-text-3">
@@ -147,7 +149,7 @@ export function BackgroundActivity() {
                         : "pause",
                       `${["paused", "pause_requested"].includes(j.status) ? "Resume" : "Pause"} ${j.label}`,
                       j.id,
-                      j.status === "cancelling",
+                      j.status === "cancelling"||j.canPause===false,
                     )}
                     {actionIcon(
                       "cancel",
@@ -213,8 +215,8 @@ export function BackgroundActivity() {
           )}
           {expanded && (
             <div className="mt-1 flex gap-2">
-              {actionIcon("pause", "Pause all")}
-              {actionIcon("resume", "Resume all")}
+              {actionIcon("pause", "Pause all",undefined,!live.some(j=>j.canPause!==false))}
+              {actionIcon("resume", "Resume all",undefined,!live.some(j=>j.canPause!==false))}
               {actionIcon("cancel", "Cancel all")}
             </div>
           )}

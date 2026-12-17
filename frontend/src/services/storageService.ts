@@ -7,6 +7,8 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { Transcript } from '@/types';
+import {readLiveTitle} from '@/lib/live-session';
+import {activeSpeakerMeeting,speakerConfirmationLookup} from '@/lib/live-speaker-edits';
 
 export interface SaveMeetingRequest {
   meetingTitle: string;
@@ -40,13 +42,18 @@ export class StorageService {
     meetingTitle: string,
     transcripts: Transcript[],
     folderPath: string | null,
-    recordingStartedAt?: string | null
+    recordingStartedAt?: string | null,
+    liveMeetingId: string | null = activeSpeakerMeeting()
   ): Promise<SaveMeetingResponse> {
+    const confirmed=speakerConfirmationLookup(liveMeetingId);
     return invoke<SaveMeetingResponse>('api_save_transcript', {
       meetingTitle,
       transcripts,
       folderPath,
       recordingStartedAt: recordingStartedAt ?? null,
+      titleManual: readLiveTitle()?.manual??false,
+      confirmedSpeakerRanges: transcripts.filter(t=>confirmed(t.sequence_id??-1,t.raw_speaker??t.speaker,t.speaker_channel))
+        .map(t=>({speaker:t.speaker,start:t.audio_start_time,end:t.audio_end_time})),
     });
   }
 

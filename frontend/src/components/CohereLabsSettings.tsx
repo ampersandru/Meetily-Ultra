@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { Switch } from '@/components/ui/switch';
 import { type CohereLabs, type CohereLabFeature, notifyCohereLabs } from '@/lib/cohere-labs';
 import type { CohereModel } from '@/lib/cohere';

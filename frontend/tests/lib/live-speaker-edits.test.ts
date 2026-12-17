@@ -1,5 +1,5 @@
 import { beforeEach, expect, test } from 'bun:test';
-import { editedSpeaker, persistSpeakerRename, persistTurnSpeaker, persistForwardSpeaker } from '../../src/lib/live-speaker-edits';
+import { editedSpeaker, persistSpeakerRename, persistTurnSpeaker, persistForwardSpeaker, speakerWasConfirmed } from '../../src/lib/live-speaker-edits';
 
 beforeEach(() => {
   const values = new Map<string, string>();
@@ -70,4 +70,15 @@ test('forward separation replaces an existing assignment on the selected boundar
   expect(editedSpeaker('one', 12, 'Wrong name', 'Speaker 2')).toBe('Correct name');
   expect(editedSpeaker('one', 13, 'Speaker 2', 'Speaker 2')).toBe('Correct name');
   expect(editedSpeaker('one', 11, 'Earlier name', 'Speaker 2')).toBe('Earlier name');
+});
+
+test('automatic names grant no enrollment consent; explicit edits are scoped',()=>{
+ expect(speakerWasConfirmed('one',10,'Gabriela','Speaker 5')).toBe(false);
+ persistTurnSpeaker('one',10,'Pat');
+ expect(speakerWasConfirmed('one',10,'Gabriela','Speaker 5')).toBe(true);
+ expect(speakerWasConfirmed('one',11,'Gabriela','Speaker 5')).toBe(false);
+ persistForwardSpeaker('one','Speaker 5',20,'Pat');
+ expect(speakerWasConfirmed('one',19,'Gabriela','Speaker 5')).toBe(false);
+ expect(speakerWasConfirmed('one',20,'Gabriela','Speaker 5')).toBe(true);
+ expect(speakerWasConfirmed('two',20,'Gabriela','Speaker 5')).toBe(false);
 });

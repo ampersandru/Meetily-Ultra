@@ -6,7 +6,7 @@
  */
 
 import { useState, useCallback } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { indexedDBService, MeetingMetadata, StoredTranscript } from '@/services/indexedDBService';
 import { storageService } from '@/services/storageService';
 import { applyPinnedSummaryLanguageToMeeting } from '@/lib/summary-language-preferences';
@@ -177,6 +177,7 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
         duration: (t as any).duration,
         speaker_channel: (t as any).speaker_channel,
         // IndexedDB stores the live event shape (`source`); map it to speaker.
+        raw_speaker: (t as any).raw_speaker ?? (t as any).source ?? (t as any).speaker,
         speaker: editedSpeaker(meetingId, t.sequenceId ?? index, (t as any).speaker ?? (t as any).source ?? undefined, (t as any).speaker_channel),
       }));
 
@@ -185,7 +186,8 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
         metadata.title,
         formattedTranscripts,
         folderPath ?? null,
-        new Date(metadata.startTime).toISOString()
+        new Date(metadata.startTime).toISOString(),
+        meetingId
       );
 
       const savedMeetingId = saveResponse.meeting_id;

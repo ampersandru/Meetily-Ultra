@@ -5,7 +5,7 @@ import { FeatureSettingsSwitch } from '@/components/FeatureSettingsSwitch';
 import { useEffect, useState, useRef } from "react"
 import { Switch } from "./ui/switch"
 import { FolderCog, FolderOpen } from "lucide-react"
-import { invoke } from "@tauri-apps/api/core"
+import { invoke } from "@/lib/desktop-api"
 import { toast } from "sonner"
 import Analytics from "@/lib/analytics"
 import { useConfig, NotificationSettings } from "@/contexts/ConfigContext"

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { toast } from 'sonner';
 import { Check, Copy, KeyRound, Network, RefreshCw, Server, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';

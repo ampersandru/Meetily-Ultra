@@ -1,3 +1,4 @@
+import {localCapture,isRemoteLibrary} from '@/lib/library-session';
 import {transferLiveAnnotations,readLiveAnnotations} from '@/lib/live-annotations';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
@@ -275,6 +276,7 @@ export function useRecordingStop(
           );
 
           const meetingId = responseData.meeting_id;
+          if(meetingId&&isRemoteLibrary())localCapture(meetingId);
           if (meetingId) {
             // Saving turns names given during the call into contacts; the
             // contact list is loaded once, so tell every screen to reload it.

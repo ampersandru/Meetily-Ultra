@@ -3,7 +3,7 @@
  * contacts, notes and action items together. Screens import from here instead
  * of calling `invoke` with ad-hoc shapes, so the Rust structs have one mirror.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import type { GroupSchedule } from '@/lib/schedule';
 import { readPendingGroup, writePendingGroup } from '@/lib/groups';
 
@@ -222,6 +222,8 @@ export const updateActionItem = (item: Pick<ActionItem, 'id' | 'text' | 'done'> 
 export const deleteActionItem = (id: string) => invoke<void>('api_delete_action_item', { id });
 export const syncAiActionItems = (meetingId: string, items: ActionItemDraft[], sourceFingerprint: string) =>
   invoke<ActionItem[]>('api_sync_ai_action_items', { meetingId, items, sourceFingerprint });
+export const generateActionItems = (meetingId: string) =>
+  invoke<{ id?: string; process_id?: string; state?: string }>('api_generate_action_items', { meetingId });
 export const listUnsyncedActionMeetings = () => invoke<string[]>('api_list_unsynced_action_meetings');
 
 // ---- Meeting notes, audio, and Q&A ---------------------------------------------
@@ -238,13 +240,14 @@ export const saveMeetingNotes = (meetingId: string, markdown: string | null, jso
   invoke<void>('api_save_meeting_notes', { meetingId, markdown, json });
 
 export interface MeetingAudio {
+  durationSeconds?: number;
   path: string | null;
   videoPath?: string | null;
   micPath: string | null;
   systemPath: string | null;
 }
 
-export const getMeetingAudio = (meetingId: string) => invoke<MeetingAudio>('api_get_meeting_audio', { meetingId });
+export const getMeetingAudio = (meetingId: string, compatiblePlayback = false) => invoke<MeetingAudio>('api_get_meeting_audio', { meetingId, ...(compatiblePlayback ? {compatiblePlayback:true} : {}) });
 
 // ---- YouTube URL Ingestion ------------------------------------------------------
 

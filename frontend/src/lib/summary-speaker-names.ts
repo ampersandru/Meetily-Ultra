@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { completeSummaryMarkdown } from './summary-markdown';
 const EVENT = 'meetily-summary-speaker-names-changed';
 export type AISpeakerNames = Readonly<Record<string, string>>;
