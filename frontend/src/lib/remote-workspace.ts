@@ -37,7 +37,7 @@ export async function remoteWorkspaceCommand(command:string,args:Record<string,a
   }
   if(!targetMeetingId)throw new Error('Select a saved server meeting with this contact’s explicitly named speech.');
   const admitted=await request<{meetingId:string;revision:number;personId:string;speaker:string}>('api/v1/voice-profiles/admit','POST',{meetingId:targetMeetingId,personId:args.personId??null,speaker:args.speaker??null});
-  if(isNative()){const learned=await nativeInvoke<any>('enroll_meetily_server_voice',{scope:connectionScope(session),meetingId:admitted.meetingId,personId:admitted.personId,speaker:admitted.speaker});return {...learned,meetings:1};}
+  if(isNative()){const learned=await nativeInvoke<any>('enroll_meetily_server_voice',{scope:connectionScope(session),meetingId:admitted.meetingId,personId:admitted.personId,speaker:admitted.speaker});return {...learned,meetings:learned.source_shares?.length??1};}
   const job=await request<any>(`api/v1/meetings/${encodeURIComponent(admitted.meetingId)}/jobs`,'POST',{kind:'voice_enroll',revision:admitted.revision,personId:admitted.personId,speaker:admitted.speaker});
   if(!wait)return;
   for(let i=0;i<360;i++){await new Promise(r=>setTimeout(r,2000));const jobs=await request<any[]>('api/v1/jobs');const current=jobs.find(j=>j.id===job.id);if(current?.state==='done'){const profiles=await request<any[]>('api/v1/voice-profiles');const profile=profiles.find(p=>p.person_id===admitted.personId);if(!profile)throw new Error('Voice was not saved. Review server processing status.');return {...profile,meetings:profile.meetings??profile.source_shares?.length??1};}if(current&&['failed','canceled'].includes(current.state))throw new Error(current.error??'Voice learning canceled');}

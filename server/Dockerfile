@@ -11,6 +11,7 @@ WORKDIR /src
 COPY server/ server/
 COPY server-client/ server-client/
 COPY frontend/src-tauri/src/diarization/dsp.rs frontend/src-tauri/src/diarization/dsp.rs
+COPY frontend/src-tauri/src/embeddings/ranking.rs frontend/src-tauri/src/embeddings/ranking.rs
 RUN cargo build --locked --release --manifest-path server/Cargo.toml
 
 FROM debian:bookworm-slim

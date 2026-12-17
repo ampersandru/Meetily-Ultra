@@ -37,6 +37,8 @@ mod mcp_settings;
 pub mod documents;
 mod document_parser;
 pub mod sqlite_temp;
+#[path = "../../frontend/src-tauri/src/embeddings/ranking.rs"]
+pub(crate) mod ranking;
 
 const SESSION_SECONDS: i64 = 12 * 60 * 60;
 

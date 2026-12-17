@@ -33,6 +33,7 @@ import { LocalStackStatus } from '@/components/LocalStackStatus';
 import { McpServerSettings } from '@/components/McpServerSettings';
 import {TransferCleanupSettings} from '@/components/server/TransferCleanupSettings';
 import {ServerIndexSettings} from '@/components/server/ServerIndexSettings';
+import {ServerStorageUsage} from '@/components/server/ServerStorageUsage';
 import { SearchSettings } from '@/components/SearchSettings';
 import { AboutSettings } from '@/components/AboutSettings';
 import { VoiceProfilesSettings } from '@/components/VoiceProfilesSettings';
@@ -169,7 +170,7 @@ function SettingsInner() {
             <p className="mt-1 text-sm text-af-text-3">{section.description}</p>
           </header>
           <div className="af-settings space-y-5">
-            {active === 'general' && <><ServerConnectionSettings /><ClientModeSettings /><HostServerSettings />{helper?<ServerDisplaySettings/>:<PreferenceSettings />}</>}
+            {active === 'general' && <><ServerConnectionSettings />{helper && <ServerStorageUsage request={serverRequest} />}<ClientModeSettings /><HostServerSettings />{helper?<ServerDisplaySettings/>:<PreferenceSettings />}</>}
             {active === 'recording' && (
               <>
                 <RecordingSettings />{helper&&<TransferCleanupSettings/>}
@@ -200,7 +201,7 @@ function SettingsInner() {
               </>
             )}
             {active === 'voices' && (helper?<ServerVoiceSettings/>:<VoiceProfilesSettings />)}
-            {active === 'labs' && <><LabsSettings />{helper&&<ServerVoiceLab/>}</>}
+            {active === 'labs' && <><LabsSettings />{helper&&<ServerVoiceLab showModelConfig={false}/>}</>}
             {active === 'about' && <AboutSettings />}
           </div>
         </div>

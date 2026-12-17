@@ -542,3 +542,159 @@ async fn browser_sessions_are_http_only_and_mutations_require_same_origin_csrf_h
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     state.close().await;
 }
+
+#[tokio::test]
+async fn storage_usage_is_account_scoped_and_tracks_pending_complete_trash_and_group_assets() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = App::open(&temp.path().join("server.sqlite3"))
+        .await
+        .unwrap();
+    state
+        .bootstrap("admin", "synthetic-test-password".into())
+        .await
+        .unwrap();
+    let app = router(state.clone());
+    assert_eq!(
+        req(&app, "GET", "/api/v1/storage-usage", "", Value::Null)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let admin = login(&app, "admin").await;
+    for name in ["alice", "bob"] {
+        assert_eq!(
+            req(
+                &app,
+                "POST",
+                "/api/v1/users",
+                &admin,
+                json!({"username":name,"password":"synthetic-test-password","role":"member"})
+            )
+            .await
+            .0,
+            StatusCode::CREATED
+        );
+    }
+    let alice = login(&app, "alice").await;
+    let bob = login(&app, "bob").await;
+    let quota: u64 = 50 * 1024 * 1024 * 1024;
+    let (status, empty) = req(&app, "GET", "/api/v1/storage-usage", &alice, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        empty,
+        json!({"reserved_bytes":0,"uploaded_bytes":0,"pending_bytes":0,"trashed_bytes":0,"quota_bytes":quota})
+    );
+
+    let data = b"0123456789-synthetic-audio";
+    let (_, meeting) = req(&app, "POST", "/api/v1/meetings", &alice, manifest(data)).await;
+    let meeting_id = meeting["id"].as_str().unwrap();
+    let asset_id = meeting["assets"][0]["id"].as_str().unwrap();
+    assert_eq!(
+        req(&app, "GET", "/api/v1/storage-usage", &alice, Value::Null).await.1,
+        json!({"reserved_bytes":data.len(),"uploaded_bytes":0,"pending_bytes":data.len(),"trashed_bytes":0,"quota_bytes":quota})
+    );
+    assert_eq!(
+        req(&app, "GET", "/api/v1/storage-usage", &bob, Value::Null).await.1,
+        json!({"reserved_bytes":0,"uploaded_bytes":0,"pending_bytes":0,"trashed_bytes":0,"quota_bytes":quota})
+    );
+
+    let upload = |app: Router, token: String, id: String, offset: usize, bytes: Vec<u8>| async move {
+        app.oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/api/v1/assets/{id}/chunks?offset={offset}"))
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::from(bytes))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status()
+    };
+    assert_eq!(
+        upload(app.clone(), alice.clone(), asset_id.into(), 0, data[..10].to_vec()).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        req(&app, "GET", "/api/v1/storage-usage", &alice, Value::Null).await.1,
+        json!({"reserved_bytes":data.len(),"uploaded_bytes":10,"pending_bytes":data.len()-10,"trashed_bytes":0,"quota_bytes":quota})
+    );
+    assert_eq!(
+        upload(app.clone(), alice.clone(), asset_id.into(), 10, data[10..].to_vec()).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        req(&app, "POST", &format!("/api/v1/assets/{asset_id}/finalize"), &alice, Value::Null)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        req(&app, "GET", "/api/v1/storage-usage", &alice, Value::Null).await.1,
+        json!({"reserved_bytes":data.len(),"uploaded_bytes":data.len(),"pending_bytes":0,"trashed_bytes":0,"quota_bytes":quota})
+    );
+
+    let group_data = b"group-attach";
+    let (_, group) = req(&app, "POST", "/api/v1/groups", &alice, json!({"name":"Project"})).await;
+    let group_id = group["id"].as_str().unwrap();
+    let (_, group_asset) = req(
+        &app,
+        "POST",
+        &format!("/api/v1/groups/{group_id}/assets"),
+        &alice,
+        json!({"key":"doc","name":"notes.txt","kind":"attachment","size":group_data.len(),"sha256":hex::encode(Sha256::digest(group_data))}),
+    )
+    .await;
+    let group_asset_id = group_asset["id"].as_str().unwrap();
+    assert_eq!(
+        upload(app.clone(), alice.clone(), group_asset_id.into(), 0, group_data[..5].to_vec()).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        req(&app, "GET", "/api/v1/storage-usage", &alice, Value::Null).await.1,
+        json!({"reserved_bytes":data.len()+group_data.len(),"uploaded_bytes":data.len()+5,"pending_bytes":group_data.len()-5,"trashed_bytes":0,"quota_bytes":quota})
+    );
+
+    assert_eq!(
+        req(&app, "DELETE", &format!("/api/v1/meetings/{meeting_id}"), &alice, Value::Null)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        req(&app, "GET", "/api/v1/storage-usage", &alice, Value::Null).await.1,
+        json!({"reserved_bytes":data.len()+group_data.len(),"uploaded_bytes":data.len()+5,"pending_bytes":group_data.len()-5,"trashed_bytes":data.len(),"quota_bytes":quota})
+    );
+    assert_eq!(
+        req(&app, "POST", &format!("/api/v1/trash/{meeting_id}/restore"), &alice, Value::Null)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        req(&app, "GET", "/api/v1/storage-usage", &alice, Value::Null).await.1["trashed_bytes"],
+        0
+    );
+    state.close().await;
+}
+
+#[tokio::test]
+async fn default_layout_is_atomic_private_and_keeps_existing_inheritance(){
+    let temp=tempfile::tempdir().unwrap();let state=App::open(&temp.path().join("layout.sqlite3")).await.unwrap();
+    state.bootstrap("admin","synthetic-test-password".into()).await.unwrap();let app=router(state.clone());let token=login(&app,"admin").await;
+    let g=req(&app,"POST","/api/v1/groups",&token,json!({"name":"Existing","metadata":{"other":"kept"}})).await.1;let id=g["id"].as_str().unwrap();
+    let save=|revision,layout,apply|json!({"revision":revision,"layout":layout,"applyToExisting":apply});
+    assert_eq!(req(&app,"POST","/api/v1/group-layout/default",&token,save(0,json!(["first"]),false)).await.0,StatusCode::OK);
+    let path=format!("/api/v1/groups/{id}");let old=req(&app,"GET",&path,&token,Value::Null).await.1;
+    assert_eq!(old["metadata"]["layout"],json!([]));assert_eq!(old["metadata"]["other"],"kept");
+    assert_eq!(req(&app,"POST","/api/v1/group-layout/default",&token,save(0,json!(["conflicting"]),true)).await.0,StatusCode::CONFLICT);
+    assert_eq!(req(&app,"GET",&path,&token,Value::Null).await.1["metadata"]["layout"],json!([]));
+    assert_eq!(req(&app,"POST","/api/v1/group-layout/default",&token,save(1,json!(["all"]),true)).await.0,StatusCode::OK);
+    assert_eq!(req(&app,"GET",&path,&token,Value::Null).await.1["metadata"]["layout"],json!(["all"]));
+    req(&app,"POST","/api/v1/users",&token,json!({"username":"other","password":"synthetic-test-password","role":"member"})).await;
+    let other=login(&app,"other").await;
+    assert!(req(&app,"GET","/api/v1/workspace/preferences/group-default-layout",&other,Value::Null).await.1["data"].is_null());
+    assert_eq!(req(&app,"POST","/api/v1/group-layout/default",&other,save(0,json!(["private"]),true)).await.0,StatusCode::OK);
+    assert_eq!(req(&app,"GET",&path,&token,Value::Null).await.1["metadata"]["layout"],json!(["all"]));
+    state.close().await;
+}

@@ -43,9 +43,9 @@ async fn recording_pipeline_preserves_contacts_generates_previews_indexes_and_tr
     let address = format!("http://{}/v1", listener.local_addr().unwrap());
     let provider=Router::new().route("/v1/chat/completions",post(|Json(body):Json<Value>|async move{
   let system=body["messages"][0]["content"].as_str().unwrap_or("");
-  let content=if system.starts_with("Translate"){json!([{"id":"t","text":"Bonjour"}]).to_string()}else{json!({"title":"Car design review","brief":"Reviewed vehicle design.","tags":["Engineering","Cars"],"markdown":"## Summary\nReviewed the car design."}).to_string()};
+  let content=if system.starts_with("Translate"){serde_json::from_str::<Vec<Value>>(body["messages"][1]["content"].as_str().unwrap()).unwrap().iter().map(|r|json!({"id":r["id"],"text":"Bonjour"})).collect::<Vec<_>>().into_iter().collect::<Value>().to_string()}else{json!({"title":"Car design review","brief":"Reviewed vehicle design.","tags":["Engineering","Cars"],"markdown":"## Summary\nReviewed the car design."}).to_string()};
   Json(json!({"choices":[{"message":{"content":content}}]}))
- })).route("/v1/embeddings",post(||async{Json(json!({"data":[{"embedding":[1.,0.]}]}))}));
+ })).route("/v1/embeddings",post(|Json(body):Json<Value>|async move{let inputs=body["input"].as_array().cloned().unwrap_or_else(||vec![body["input"].clone()]);let data=inputs.iter().enumerate().map(|(i,_)|json!({"index":i,"embedding":[1.,0.]})).collect::<Vec<_>>();Json(json!({"data":data}))}));
     let handle = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
     let temp = tempfile::tempdir().unwrap();
     let state = App::open(&temp.path().join("workspace.sqlite3"))
@@ -321,6 +321,7 @@ async fn generated_audio_server_voice_enrollment_is_durable_and_repeated_meeting
         json!({"revision":0,"data":{"displayName":"Synthetic Voice"}}),
     )
     .await;
+    assert_eq!(req(&app,"PUT","/api/v1/workspace/voice_profiles/p",&token,json!({"revision":0,"data":{"person_id":"p","name":"Synthetic Voice","samples":30,"model":"wespeaker-resnet34-LM/lda-128","embedding":(0..128).map(|i|if i==0{1.}else{0.}).collect::<Vec<_>>()}})).await.0,StatusCode::OK);
     assert_eq!(req(&app,"PUT","/api/v1/providers",&token,json!({"id":"voice","kind":"voice","protocol":"voice_embed","base_url":address,"model":"wespeaker-resnet34-LM/lda-128"})).await.0,StatusCode::OK);
     let count = 16000 * 8;
     let mut wav = vec![];
@@ -390,8 +391,9 @@ async fn generated_audio_server_voice_enrollment_is_durable_and_repeated_meeting
         let profiles = req(&app, "GET", "/api/v1/voice-profiles", &token, Value::Null)
             .await
             .1;
-        assert_eq!(profiles[0]["samples"], 2);
-        assert_eq!(profiles[0]["source_shares"].as_array().unwrap().len(), 1);
+        assert_eq!(profiles[0]["samples"], 32);
+        assert_eq!(profiles[0]["meetings"], 2);
+        assert!(profiles[0].get("source_shares").is_none());
     }
     handle.abort();
     state.close().await;
@@ -979,4 +981,179 @@ async fn voice_admission_and_profile_list_stay_compact_and_private(){
  let listed=req(&app,"GET","/api/v1/voice-profiles",&token,Value::Null).await;assert_eq!(listed.0,StatusCode::OK);assert!(listed.1[0].get("source_shares").is_none());assert_eq!(listed.1[0]["meetings"],12);assert_eq!(listed.1[0]["embedding"].as_array().unwrap().len(),128);
  assert_eq!(req(&app,"POST","/api/v1/users",&token,json!({"username":"member","password":"synthetic-password","role":"member"})).await.0,StatusCode::CREATED);
  let other=req(&app,"POST","/api/v1/session","",json!({"username":"member","password":"synthetic-password"})).await.1["token"].as_str().unwrap().to_owned();assert_eq!(req(&app,"POST","/api/v1/voice-profiles/admit",&other,json!({"meetingId":id,"personId":"p"})).await.0,StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn server_retrieval_ranking_parity_grounds_passages_filters_ocr_and_is_honest_for_legacy_vectors() {
+    use axum::routing::post;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/v1", listener.local_addr().unwrap());
+    let provider = Router::new().route(
+        "/v1/embeddings",
+        post(|Json(body): Json<Value>| async move {
+            let inputs = body["input"]
+                .as_array()
+                .cloned()
+                .unwrap_or_else(|| vec![body["input"].clone()]);
+            let data = inputs
+                .iter()
+                .enumerate()
+                .map(|(i, item)| {
+                    let text = item.as_str().unwrap_or("").to_lowercase();
+                    let vec = if text.contains("quantum") || text.contains("qubit") {
+                        vec![1.0, 0.0]
+                    } else {
+                        vec![0.0, 1.0]
+                    };
+                    json!({"index": i, "embedding": vec})
+                })
+                .collect::<Vec<_>>();
+            Json(json!({"data": data}))
+        }),
+    );
+    let handle = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+    let temp = tempfile::tempdir().unwrap();
+    let state = App::open(&temp.path().join("ranking.sqlite3")).await.unwrap();
+    state
+        .bootstrap("admin", "synthetic-password".into())
+        .await
+        .unwrap();
+    let app = router(state.clone());
+    let token = req(
+        &app,
+        "POST",
+        "/api/v1/session",
+        "",
+        json!({"username":"admin","password":"synthetic-password"}),
+    )
+    .await
+    .1["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        req(
+            &app,
+            "PUT",
+            "/api/v1/providers",
+            &token,
+            json!({"id":"embed","kind":"embed","protocol":"openai","base_url":address,"model":"fixture"}),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    // Meeting with 1 relevant passage and 3 unrelated passages.
+    let m = req(
+        &app,
+        "POST",
+        "/api/v1/meetings",
+        &token,
+        json!({
+            "recording_id": "rank-1",
+            "title": "Physics Sync",
+            "created_at": "2026-12-17",
+            "duration_seconds": 20.0,
+            "content": {
+                "transcripts": [
+                    {"id": "t0", "text": "We reviewed lunch options today.", "speaker": "You", "audio_start_time": 0.0},
+                    {"id": "t1", "text": "The qubit coherence time improved significantly.", "speaker": "You", "audio_start_time": 5.0},
+                    {"id": "t2", "text": "Parking permits renew next month.", "speaker": "You", "audio_start_time": 10.0},
+                    {"id": "t3", "text": "Office chairs arrived yesterday.", "speaker": "You", "audio_start_time": 15.0}
+                ]
+            }
+        }),
+    )
+    .await
+    .1;
+    let mid = m["id"].as_str().unwrap();
+    assert_eq!(
+        req(&app, "POST", &format!("/api/v1/meetings/{mid}/finalize"), &token, Value::Null)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let current = req(&app, "GET", &format!("/api/v1/meetings/{mid}"), &token, Value::Null).await.1;
+    assert_eq!(
+        req(
+            &app,
+            "POST",
+            &format!("/api/v1/meetings/{mid}/jobs"),
+            &token,
+            json!({"kind":"embed","revision":current["revision"]}),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert!(meetily_server::processing::run_one(&state).await.unwrap());
+
+    let hits = req(
+        &app,
+        "POST",
+        "/api/v1/search",
+        &token,
+        json!({"query":"quantum","mode":"semantic"}),
+    )
+    .await;
+    assert_eq!(hits.0, StatusCode::OK);
+    let arr = hits.1.as_array().unwrap();
+    assert_eq!(arr.len(), 1, "only the grounded passage should match: {arr:?}");
+    assert_eq!(arr[0]["transcriptId"], "t1");
+    assert_eq!(arr[0]["audioStartTime"], 5.0);
+
+    // Legacy whole-meeting vector without passages must not stamp every transcript row.
+    let identity = hex::encode(sha2::Sha256::digest(
+        format!("openai|{address}|fixture").as_bytes(),
+    ));
+    let legacy = req(
+        &app,
+        "POST",
+        "/api/v1/meetings",
+        &token,
+        json!({
+            "recording_id": "legacy-vec",
+            "title": "Legacy Meeting",
+            "created_at": "2026-12-17",
+            "duration_seconds": 10.0,
+            "content": {
+                "transcripts": [
+                    {"id": "l0", "text": "First unrelated row", "speaker": "You", "audio_start_time": 0.0},
+                    {"id": "l1", "text": "Second unrelated row", "speaker": "You", "audio_start_time": 5.0}
+                ],
+                "metadata": {
+                    "embedding": {
+                        "model_identity": identity,
+                        "vector": [1.0, 0.0],
+                        "text": "Legacy whole-meeting text"
+                    }
+                }
+            }
+        }),
+    )
+    .await
+    .1;
+    let lid = legacy["id"].as_str().unwrap();
+    assert_eq!(
+        req(&app, "POST", &format!("/api/v1/meetings/{lid}/finalize"), &token, Value::Null)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let legacy_hits = req(
+        &app,
+        "POST",
+        "/api/v1/search",
+        &token,
+        json!({"query":"quantum","mode":"semantic","meetingId":lid}),
+    )
+    .await;
+    assert_eq!(legacy_hits.0, StatusCode::OK);
+    let larr = legacy_hits.1.as_array().unwrap();
+    assert_eq!(larr.len(), 1);
+    assert_eq!(larr[0]["sourceType"], "meeting");
+    assert!(larr[0]["transcriptId"].is_null());
+
+    handle.abort();
+    state.close().await;
 }

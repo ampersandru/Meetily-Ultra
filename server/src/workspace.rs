@@ -142,10 +142,15 @@ async fn write(
 ) -> Result<Json<Value>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
     kind(&category)?;
+    let max_bytes = if category == "voice_profiles" {
+        48_000
+    } else {
+        12_000
+    };
     if id.len() > 64
         || id.is_empty()
         || !doc.data.is_object()
-        || doc.data.to_string().len() > 12_000
+        || doc.data.to_string().len() > max_bytes
         || doc.revision < 0
     {
         return Err(invalid());
@@ -309,15 +314,25 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
         &scope.query
     };
     let embedding = if semantic && !query.trim().is_empty() {
-        Some(crate::processing::embed_query(app, query).await?)
+        let (identity, vec) = crate::processing::embed_query(app, query).await?;
+        Some((identity, vec.into_iter().map(|v| v as f32).collect::<Vec<f32>>()))
     } else {
         None
     };
-    let mut similarities = std::collections::HashMap::<String, f64>::new();
-    let mut output = vec![];
-    let mut content_bytes=0usize;
+    struct Candidate {
+        evidence: Evidence,
+        raw_vector: Option<f32>,
+        ranking_kind: String,
+    }
+    let mut calibration = crate::ranking::Calibration::default();
+    let mut output: Vec<Candidate> = vec![];
+    let mut content_bytes = 0usize;
     for row in rows {
-        let raw: String=row.get("content");content_bytes+=raw.len();if content_bytes>8388608{break;}
+        let raw: String = row.get("content");
+        content_bytes += raw.len();
+        if content_bytes > 8388608 {
+            break;
+        }
         let id: String = row.get("id");
         let group: Option<String> = row.get("group_id");
         if scope
@@ -334,15 +349,29 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
                 continue;
             }
         }
-        let content: Value = serde_json::from_str(&raw).map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"meeting_evidence_invalid"))?;
+        let content: Value = serde_json::from_str(&raw)
+            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "meeting_evidence_invalid"))?;
         let title: String = row.get("title");
-        if let Some((identity, query)) = &embedding {
+        let mut meeting_passage_scores: Vec<(String, Option<String>, String, f32)> = vec![];
+        let mut legacy_meeting_score: Option<f32> = None;
+        if let Some((identity, query_vec)) = &embedding {
             let saved = &content["metadata"]["embedding"];
             if saved["model_identity"] == identity.as_str() {
-                if let Some(vector) = saved["vector"].as_array() {
-                    if let Some(score) = cosine(query, vector) {
-                        similarities.insert(id.clone(), score);
+                if let Some(passages) = saved["passages"].as_array().filter(|p| !p.is_empty()) {
+                    for p in passages {
+                        if let Some(vec) = p["vector"].as_array().and_then(|v| json_vec_f32(v)) {
+                            if let Some(score) = crate::ranking::cosine(query_vec, &vec) {
+                                meeting_passage_scores.push((
+                                    p["source_type"].as_str().unwrap_or("transcript").into(),
+                                    p["transcript_id"].as_str().map(str::to_owned),
+                                    p["text"].as_str().unwrap_or("").into(),
+                                    score,
+                                ));
+                            }
+                        }
                     }
+                } else if let Some(vec) = saved["vector"].as_array().and_then(|v| json_vec_f32(v)) {
+                    legacy_meeting_score = crate::ranking::cosine(query_vec, &vec);
                 }
             }
         }
@@ -380,17 +409,38 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
                 .as_str()
                 .or(t["text"].as_str())
                 .unwrap_or("");
+            let tid = t["id"].as_str().map(str::to_owned);
             for part in text.chars().collect::<Vec<_>>().chunks(1800) {
-                output.push(Evidence {
-                    meeting_id: id.clone(),
-                    meeting_title: title.clone(),
-                    source_type: "transcript".into(),
-                    location: None,
-                    snippet: part.iter().collect(),
-                    transcript_id: t["id"].as_str().map(str::to_owned),
-                    audio_start_time: t["audio_start_time"].as_f64().or(t["start"].as_f64()),
-                    attachment_id: None,
-                    group_id: group.clone(),
+                let snippet: String = part.iter().collect();
+                let raw_vector = meeting_passage_scores
+                    .iter()
+                    .filter(|(st, ptid, ptext, _)| {
+                        st == "transcript"
+                            && (if ptid.is_some() {
+                                ptid == &tid && (ptext == &snippet || crate::ranking::anchors(ptext, &snippet))
+                            } else {
+                                crate::ranking::anchors(ptext, &snippet)
+                            })
+                    })
+                    .map(|(_, _, _, s)| *s)
+                    .fold(None, |acc: Option<f32>, s| Some(acc.map_or(s, |a| a.max(s))));
+                if let Some(raw) = raw_vector {
+                    calibration.observe("transcript", &id, raw);
+                }
+                output.push(Candidate {
+                    evidence: Evidence {
+                        meeting_id: id.clone(),
+                        meeting_title: title.clone(),
+                        source_type: "transcript".into(),
+                        location: None,
+                        snippet,
+                        transcript_id: tid.clone(),
+                        audio_start_time: t["audio_start_time"].as_f64().or(t["start"].as_f64()),
+                        attachment_id: None,
+                        group_id: group.clone(),
+                    },
+                    raw_vector,
+                    ranking_kind: "transcript".into(),
                 });
             }
         }
@@ -407,17 +457,60 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
                 ),
             ] {
                 if !text.is_empty() {
-                    output.push(Evidence {
-                        meeting_id: id.clone(),
-                        meeting_title: title.clone(),
-                        source_type: kind.into(),
-                        location: None,
-                        snippet: text.chars().take(1800).collect(),
-                        transcript_id: None,
-                        audio_start_time: None,
-                        attachment_id: None,
-                        group_id: group.clone(),
+                    let snippet: String = text.chars().take(1800).collect();
+                    let raw_vector = meeting_passage_scores
+                        .iter()
+                        .filter(|(st, _, ptext, _)| {
+                            st == kind && (ptext == &snippet || crate::ranking::anchors(ptext, &snippet))
+                        })
+                        .map(|(_, _, _, s)| *s)
+                        .fold(None, |acc: Option<f32>, s| Some(acc.map_or(s, |a| a.max(s))));
+                    if let Some(raw) = raw_vector {
+                        calibration.observe(kind, &id, raw);
+                    }
+                    output.push(Candidate {
+                        evidence: Evidence {
+                            meeting_id: id.clone(),
+                            meeting_title: title.clone(),
+                            source_type: kind.into(),
+                            location: None,
+                            snippet,
+                            transcript_id: None,
+                            audio_start_time: None,
+                            attachment_id: None,
+                            group_id: group.clone(),
+                        },
+                        raw_vector,
+                        ranking_kind: kind.into(),
                     });
+                }
+            }
+            {
+                if let Some(score) = legacy_meeting_score {
+                    let fallback_text = content["metadata"]["embedding"]["text"]
+                        .as_str()
+                        .unwrap_or("")
+                        .chars()
+                        .take(1800)
+                        .collect::<String>();
+                    if !fallback_text.is_empty() {
+                        calibration.observe("meeting", &id, score);
+                        output.push(Candidate {
+                            evidence: Evidence {
+                                meeting_id: id.clone(),
+                                meeting_title: title.clone(),
+                                source_type: "meeting".into(),
+                                location: None,
+                                snippet: fallback_text,
+                                transcript_id: None,
+                                audio_start_time: None,
+                                attachment_id: None,
+                                group_id: group.clone(),
+                            },
+                            raw_vector: Some(score),
+                            ranking_kind: "meeting".into(),
+                        });
+                    }
                 }
             }
         }
@@ -536,19 +629,14 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
                     break;
                 }
                 attachment_count += 1;
-                if let Some((identity, query)) = &embedding {
-                    if let Some(raw) = &embedding_raw {
-                        if let Ok(saved) = serde_json::from_str::<Value>(raw) {
-                            if saved["model_identity"] == identity.as_str() {
-                                if let Some(vector) = saved["vector"].as_array() {
-                                    if let Some(score) = cosine(query, vector) {
-                                        similarities.insert(id.clone(), score);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                let saved_embedding = embedding_raw
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok());
+                let compatible = embedding.as_ref().is_some_and(|(identity, _)| {
+                    saved_embedding
+                        .as_ref()
+                        .is_some_and(|v| v["model_identity"] == identity.as_str())
+                });
                 let stored = passages_raw
                     .as_deref()
                     .and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok());
@@ -559,12 +647,6 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
                         .map(|part| json!({"text":part.iter().collect::<String>()}))
                         .collect()
                 });
-                let compatible = embedding.as_ref().is_some_and(|(identity, _)| {
-                    embedding_raw
-                        .as_deref()
-                        .and_then(|s| serde_json::from_str::<Value>(s).ok())
-                        .is_some_and(|v| v["model_identity"] == identity.as_str())
-                });
                 for part in parts {
                     let snippet = part["text"]
                         .as_str()
@@ -572,25 +654,45 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
                         .chars()
                         .take(1800)
                         .collect::<String>();
-                    if compatible {
-                        if let Some((_, query)) = &embedding {
-                            if let Some(vector) = part["embedding"].as_array() {
-                                if let Some(score) = cosine(query, vector) {
-                                    similarities.insert(format!("{id}|{snippet}"), score);
-                                }
-                            }
-                        }
+                    let location = part["location"].as_str().map(str::to_owned);
+                    let is_ocr = snippet.starts_with("OCR (may contain recognition errors)")
+                        || location
+                            .as_deref()
+                            .is_some_and(|l| l.starts_with("Video ") || l.starts_with("Image "));
+                    let ranking_kind = if is_ocr { "video_ocr" } else { "attachment" };
+                    if is_ocr && !query.trim().is_empty() && !crate::ranking::useful_ocr(&snippet, query) {
+                        continue;
                     }
-                    output.push(Evidence {
-                        meeting_id: meeting.clone().unwrap_or_default(),
-                        meeting_title: meeting_title.clone().unwrap_or_else(|| name.clone()),
-                        source_type: "attachment".into(),
-                        location: part["location"].as_str().map(str::to_owned),
-                        snippet,
-                        transcript_id: None,
-                        audio_start_time: None,
-                        attachment_id: Some(id.clone()),
-                        group_id: group.clone(),
+                    let raw_vector = if compatible {
+                        if let Some((_, query_vec)) = &embedding {
+                            if let Some(vec) = part["embedding"].as_array().and_then(|v| json_vec_f32(v)) {
+                                crate::ranking::cosine(query_vec, &vec)
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(raw) = raw_vector {
+                        calibration.observe(ranking_kind, &id, raw);
+                    }
+                    output.push(Candidate {
+                        evidence: Evidence {
+                            meeting_id: meeting.clone().unwrap_or_default(),
+                            meeting_title: meeting_title.clone().unwrap_or_else(|| name.clone()),
+                            source_type: "attachment".into(),
+                            location,
+                            snippet,
+                            transcript_id: None,
+                            audio_start_time: None,
+                            attachment_id: Some(id.clone()),
+                            group_id: group.clone(),
+                        },
+                        raw_vector,
+                        ranking_kind: ranking_kind.into(),
                     });
                 }
                 if attachment_count >= 100 {
@@ -603,46 +705,33 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
             att_offset += page_len as i64;
         }
     }
-    let terms: Vec<String> = if scope.query.is_empty() {
-        &scope.question
-    } else {
-        &scope.query
-    }
-    .split_whitespace()
-    .map(str::to_lowercase)
-    .filter(|v| v.len() > 2)
-    .take(40)
-    .collect();
+    let terms: Vec<String> = query
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .filter(|v| v.len() > 2)
+        .take(40)
+        .collect();
     let keyword = |e: &Evidence| {
         let text = format!("{} {}", e.meeting_title, e.snippet).to_lowercase();
         terms.iter().filter(|t| text.contains(t.as_str())).count() as f64
     };
-    let score = |e: &Evidence| {
-        let vector = e
-            .attachment_id
-            .as_ref()
-            .and_then(|id| similarities.get(&format!("{id}|{}", e.snippet)))
-            .or_else(|| similarities.get(e.attachment_id.as_ref().unwrap_or(&e.meeting_id)))
-            .copied()
+    let score = |c: &Candidate| {
+        let calibrated = c
+            .raw_vector
+            .map(|raw| calibration.score(&c.ranking_kind, raw) as f64)
             .unwrap_or(0.0);
         match scope.mode.as_str() {
-            "semantic" => vector,
-            "hybrid" => vector.max(0.0) + keyword(e) * 0.2,
-            _ => keyword(e),
+            "semantic" => calibrated,
+            "hybrid" => calibrated.max(0.0) + keyword(&c.evidence) * 0.2,
+            _ => keyword(&c.evidence),
         }
     };
-    if !scope.query.trim().is_empty() {
-        output.retain(|e| {
-            if scope.mode == "semantic" {
-                score(e) > 0.1
-            } else {
-                score(e) > 0.0
-            }
-        });
+    if !query.trim().is_empty() {
+        output.retain(|c| score(c) > 0.0);
     }
     output.sort_by(|a, b| score(b).total_cmp(&score(a)));
     output.truncate(30);
-    Ok(output)
+    Ok(output.into_iter().map(|c| c.evidence).collect())
 }
 async fn search(
     State(app): State<App>,
@@ -1206,19 +1295,10 @@ async fn index_detail(
     }))
 }
 
-fn cosine(query: &[f64], saved: &[Value]) -> Option<f64> {
-    if query.len() != saved.len() {
-        return None;
-    }
+fn json_vec_f32(saved: &[Value]) -> Option<Vec<f32>> {
     let vector = saved
         .iter()
-        .map(Value::as_f64)
+        .map(|v| v.as_f64().filter(|n| n.is_finite()).map(|n| n as f32))
         .collect::<Option<Vec<_>>>()?;
-    if vector.iter().any(|v| !v.is_finite()) {
-        return None;
-    }
-    let a = query.iter().map(|v| v * v).sum::<f64>().sqrt();
-    let b = vector.iter().map(|v| v * v).sum::<f64>().sqrt();
-    (a.is_finite() && b.is_finite() && (a * b).is_finite() && a > 1e-9 && b > 1e-9)
-        .then(|| query.iter().zip(vector).map(|(a, b)| a * b).sum::<f64>() / (a * b))
+    (!vector.is_empty()).then_some(vector)
 }

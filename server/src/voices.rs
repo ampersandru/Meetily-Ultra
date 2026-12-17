@@ -540,8 +540,10 @@ pub async fn enroll(
             shares.push(json!({"meeting_id":"published","embedding":old["embedding"],"samples":old["samples"]}));
         }
     }
+    // Learning more cannot replace a richer enrollment with a shorter retry.
+    let incoming=shares.iter().find(|s|s["meeting_id"]==meeting.id && s["samples"].as_u64().unwrap_or(0)>vectors.len() as u64).cloned().unwrap_or_else(||json!({"meeting_id":meeting.id,"embedding":vector,"samples":vectors.len()}));
     shares.retain(|s| s["meeting_id"] != meeting.id);
-    shares.push(json!({"meeting_id":meeting.id,"embedding":vector,"samples":vectors.len()}));
+    shares.push(incoming);
     while shares.len() > 12 {
         shares.remove(0);
     }

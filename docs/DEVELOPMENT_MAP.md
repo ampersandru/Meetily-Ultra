@@ -670,3 +670,13 @@ Built-in headless CPU voice preparation/extraction: `server/src/voice_runtime.rs
 Legacy server upgrades: `server/src/migrations.rs`; FFmpeg pipe WAV compatibility and bounded document embedding batches are covered in the Gemini reviewed repair slice of [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md). Contact meeting-count invalidation is owned by `contexts/WorkspaceContext.tsx`.
 
 SQLite temp-path startup ownership and verified error6410: `server/src/sqlite_temp.rs`, `server/src/main.rs`; interactive inference admission/activity is in `processing.rs`/`documents.rs`. Persistent live Guest display preference: `lib/live-transcript-filter.ts` and `components/LiveGuestFilterSetting.tsx`. Contracts/limits are in [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md).
+
+Server parity regression ownership: `lib/blocknote-normalize.ts` / `NotesEditor.tsx`
+protect serialized notes and autosave recovery; `group-layout-storage.ts` and
+`server/src/library.rs` own transactional account defaults and storage usage;
+`lib/action-owner.ts` owns generated-owner resolution. `server_voice.rs` and
+`server/src/voices.rs` preserve additive enrollment. Server retrieval shares native
+`embeddings/ranking.rs`; passage indexing and adaptive translation are in
+`processing.rs` / `translations.rs`. Contracts, regression coverage and limits:
+[SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md); user acceptance/open P1–P3 gates:
+[SERVER_PARITY_CHECKLIST.md](SERVER_PARITY_CHECKLIST.md).

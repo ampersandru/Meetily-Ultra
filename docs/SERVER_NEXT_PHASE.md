@@ -370,3 +370,97 @@ schema guess, established the temp-path root cause. No private meeting data,
 credentials or voice vectors are committed.
 
 Verification for this slice: 46 server tests passed (five optional fixtures ignored by default), 533 CUDA native tests passed (18 optional fixtures ignored), all 100 isolated frontend files and TypeScript passed, and production server-web export passed. Explicit generated FFmpeg pipe and real CPU WeSpeaker fixtures passed. Temp/startup checks cover default directory/probe preservation, invalid override, child/version bypass and safe error classification. The live server still needs rebuild/restart and real call/voice qualification; no installation or release is implied by these tests.
+
+## Retrieval ranking parity and adaptive translation batching
+
+Server retrieval now shares `frontend/src-tauri/src/embeddings/ranking.rs` directly
+(and includes it in `.dockerignore` and `server/Dockerfile`) for cosine validation,
+per-modality `Calibration`, `useful_ocr` noise filtering, and `anchors` verification.
+Meeting embedding jobs now embed bounded passages (up to 128 passages, 32 per batch)
+with stable `transcript_id` and `audio_start_time` anchors alongside an aggregate
+vector. Legacy whole-meeting and whole-attachment vectors without passage vectors
+never stamp their cosine onto every transcript row or passage. Old meeting indexes
+produce one meeting-level result with no timestamp; old attachment aggregates require
+reindexing for semantic passage results (keyword evidence remains available). Existing corpus/byte/owner/group budgets remain enforced.
+
+Server translation now partitions transcripts into smaller character- and count-bounded
+batches (max 16 rows and 6,000 characters; longer turns are split into internal
+fragments, translated and reassembled under their original IDs; 25,000 row/fragment
+cap). On missing, truncated, duplicate, or invalid
+IDs/JSON, batches adaptively bisect down to single rows within a bounded depth (6)
+and request budget, checking cooperative job cancellation between requests. Terminal
+HTTP/provider failures abort immediately without retries, never invent translations,
+and preserve original transcript rows, timestamps, and atomic revision commits.
+
+## Reviewed parity regressions and account storage visibility
+
+Gemini Neon supplied source-only implementation patches; review corrected test
+fixtures, transport recovery, atomic layout writes, sample retention, legacy ranking
+and long-turn translation. No private notes, audio, credentials or vectors were sent
+to the model or committed. The live 8:07 PM meeting crash was reproduced read-only:
+BlockNote received a serialized JSON array instead of an array of blocks.
+
+`blocknote-normalize.ts` accepts serialized arrays/blocks and preserves IDs/content.
+`NotesEditor` pauses autosave after lossy recovery and contains schema failures in a
+local error boundary with a markdown preview. Raw malformed content reaches this
+boundary intact; the transport refuses lossy saves. No server meeting was rewritten
+as part of diagnosis. Synthetic mounted-editor tests cover serialized notes, paused
+recovery and schema rejection. Rebuild both server web and desktop to fix reopening.
+
+`group-layout-storage.ts` now uses private default preferences and
+POST `/api/v1/group-layout/default`. The server storage owner and a single SQLite
+transaction snapshot old defaults into existing groups (new-groups-only), or apply
+the new layout to all owned groups, then CAS the default preference. Conflict rolls
+back all changes. Group metadata other than layout is preserved; no other account's
+groups participate. Frontend serialization/session checks prevent queued saves from
+crossing account switches. Tests cover inheritance, all-existing, conflict rollback
+and account isolation.
+
+Voice model/runtime management appears only in Voice profiles. Labs retains its
+experimental toggles/publication controls and links to that category; General no
+longer embeds Labs. Native uploads merge weighted per-meeting shares with revision
+CAS. A shorter retry cannot replace a richer same-meeting share. Unknown legacy
+aggregate provenance remains a baseline; automatic smaller local snapshots keep
+that richer baseline rather than count it twice. Explicit Publish/replace still
+replaces by user request. Shares remain bounded to 12 sources as before: this is
+not unbounded archival enrollment and legacy overlapping samples cannot be uniquely
+attributed. Real voice accuracy and cross-device enrollment still need acceptance.
+
+AI task headings no longer become person chips. AI ownership requires a known
+contact linked to named speech in that meeting; manual owners and edited/completed
+items are retained. Unresolved generated labels remain in `unresolvedOwnerLabel`
+for review without displaying them as people. Read-time repair hides old untouched
+AI misassignments without deleting saved tasks/contacts. Frontend owner policy and
+server list projections are covered separately; arbitrary headings never create
+contacts. Existing manually created contacts are not automatically deleted.
+
+P3 resource visibility: GET `/api/v1/storage-usage` aggregates only the authenticated
+account's reservations, acknowledged uploaded bytes, pending bytes and trashed bytes,
+including group assets. Account settings display the existing 50 GiB quota and
+80%/95% warnings. Trash and incomplete uploads continue to reserve quota; this is
+not filesystem free-space reporting, quota editing, purging or backup/restore.
+Session/request generations prevent stale storage displays across account switches.
+Tests cover partial uploads, finalize, group attachment, trash/restore and isolation.
+
+Meeting passage indexing currently covers up to 128 passages in batches of 32.
+The index dialog exposes partial coverage and actual excerpts; reindex older
+meetings for passage-level semantic retrieval. Calibration reuses desktop ranking
+without adding a new downloaded model. Source/timestamp IDs remain authoritative.
+Translation retries invalid output via bounded bisection, preserves original rows,
+checks cancellation between requests and caps the entire translation at ten minutes.
+Provider HTTP failures are terminal. Atomic commit still rejects changed meetings.
+Long context quality and multilingual speech require real-model qualification.
+
+Acceptance and remaining implementation priorities are tracked in
+[SERVER_PARITY_CHECKLIST.md](SERVER_PARITY_CHECKLIST.md). User confirmations are
+recorded separately from synthetic tests and the regressions introduced afterward.
+
+Verification of this slice: 57 default server tests passed (five optional fixtures
+ignored by default), 106/106 isolated frontend files passed, TypeScript passed and
+production server-web export passed. The CUDA native suite passed 535 tests (18
+optional fixtures ignored); the final three native voice regressions passed after
+review corrections. Explicit generated-tone/FFmpeg + synthetic voice endpoint
+fixture passed legacy 30-turn baseline retention and repeated-meeting idempotence.
+No real speaker-accuracy, GPU voice, macOS/Linux hardware, installed app or deployed
+Unraid upgrade qualification ran. The live server diagnosis reproduced the original
+crash; the running server was not redeployed by these changes.

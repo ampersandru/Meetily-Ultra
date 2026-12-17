@@ -30,6 +30,8 @@ fn conflict() -> ApiError {
 
 pub fn routes() -> Router<App> {
     Router::new()
+        .route("/api/v1/storage-usage", get(storage_usage))
+        .route("/api/v1/group-layout/default", post(save_default_layout))
         .route("/api/v1/assets", get(list_assets))
         .route("/api/v1/actions", get(list_actions))
         .route("/api/v1/assets/{id}", get(asset_detail))
@@ -957,11 +959,14 @@ async fn list_actions(
     Query(filter): Query<ActionFilter>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
-    let rows=sqlx::query("SELECT m.id AS meeting_id,m.title,m.created_at,m.group_id,a.value AS item FROM library_meetings m,json_each(m.content,'$.metadata.action_items') a WHERE m.owner_id=? AND m.deleted=0 AND a.type='object' AND (? IS NULL OR m.group_id=?) AND (? IS NULL OR json_extract(a.value,'$.id')=?) AND (? IS NULL OR COALESCE(json_extract(a.value,'$.personId'),json_extract(a.value,'$.person_id'))=?) ORDER BY m.created_at DESC LIMIT 1000").bind(user.id).bind(&filter.group).bind(&filter.group).bind(&filter.id).bind(&filter.id).bind(&filter.person).bind(&filter.person).fetch_all(&app.db).await.map_err(internal)?;
+    let rows=sqlx::query("SELECT m.id AS meeting_id,m.title,m.created_at,m.group_id,json_extract(m.content,'$.metadata.person_speakers') AS owner_links,a.value AS item FROM library_meetings m,json_each(m.content,'$.metadata.action_items') a WHERE m.owner_id=? AND m.deleted=0 AND a.type='object' AND (? IS NULL OR m.group_id=?) AND (? IS NULL OR json_extract(a.value,'$.id')=?) AND (? IS NULL OR COALESCE(json_extract(a.value,'$.personId'),json_extract(a.value,'$.person_id'))=?) ORDER BY m.created_at DESC LIMIT 1000").bind(user.id).bind(&filter.group).bind(&filter.group).bind(&filter.id).bind(&filter.id).bind(&filter.person).bind(&filter.person).fetch_all(&app.db).await.map_err(internal)?;
     let mut items = vec![];
     for row in rows {
         let mut item: serde_json::Value =
             serde_json::from_str(row.get("item")).map_err(internal)?;
+        let links=row.get::<Option<String>,_>("owner_links").and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok()).unwrap_or(serde_json::json!([]));
+        safe_generated_owner(&mut item,&links);
+        if filter.person.as_deref().is_some_and(|id|item["personId"].as_str().or(item["person_id"].as_str())!=Some(id)){continue;}
         item["meetingId"] = serde_json::json!(row.get::<String, _>("meeting_id"));
         item["meetingTitle"] = serde_json::json!(row.get::<String, _>("title"));
         item["meetingCreatedAt"] = serde_json::json!(row.get::<String, _>("created_at"));
@@ -992,4 +997,75 @@ async fn list_assets(
         result.push(value);
     }
     Ok(Json(serde_json::Value::Array(result)))
+}
+
+#[derive(serde::Serialize)]
+struct StorageUsage {
+    reserved_bytes: u64,
+    uploaded_bytes: u64,
+    pending_bytes: u64,
+    trashed_bytes: u64,
+    quota_bytes: u64,
+}
+
+async fn storage_usage(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> Result<Json<StorageUsage>, ApiError> {
+    let (user, _) = app.authenticate(&headers).await?;
+    let row = sqlx::query(
+        "SELECT \
+            COALESCE(SUM(a.size), 0) AS reserved_bytes, \
+            COALESCE(SUM(CASE WHEN a.complete = 1 THEN a.size ELSE MIN(a.offset, a.size) END), 0) AS uploaded_bytes, \
+            COALESCE(SUM(CASE WHEN a.complete = 0 THEN MAX(0, a.size - a.offset) ELSE 0 END), 0) AS pending_bytes, \
+            COALESCE(SUM(CASE WHEN m.deleted = 1 THEN a.size ELSE 0 END), 0) AS trashed_bytes \
+         FROM library_assets a \
+         LEFT JOIN library_meetings m ON m.id = a.meeting_id \
+         LEFT JOIN library_groups g ON g.id = a.group_id \
+         WHERE COALESCE(m.owner_id, g.owner_id) = ?",
+    )
+    .bind(&user.id)
+    .fetch_one(&app.db)
+    .await
+    .map_err(internal)?;
+    Ok(Json(StorageUsage {
+        reserved_bytes: row.get::<i64, _>("reserved_bytes").max(0) as u64,
+        uploaded_bytes: row.get::<i64, _>("uploaded_bytes").max(0) as u64,
+        pending_bytes: row.get::<i64, _>("pending_bytes").max(0) as u64,
+        trashed_bytes: row.get::<i64, _>("trashed_bytes").max(0) as u64,
+        quota_bytes: USER_QUOTA as u64,
+    }))
+}
+
+#[derive(Deserialize)]
+struct DefaultLayoutInput {revision:i64, layout:serde_json::Value, #[serde(rename="applyToExisting")] apply_to_existing:bool}
+async fn save_default_layout(State(app):State<App>,headers:HeaderMap,Json(input):Json<DefaultLayoutInput>)->Result<Json<serde_json::Value>,ApiError>{
+    let (user,_)=app.authenticate(&headers).await?;
+    if input.revision<0 || !input.layout.is_array() || input.layout.to_string().len()>10_000 {return Err(bad());}
+    // The storage owner and one transaction keep defaults and all existing groups
+    // together. A failed CAS or group update must not leave a half-applied layout.
+    let _guard=app.storage.lock().await;
+    let mut tx=app.db.begin().await.map_err(internal)?;
+    let old=sqlx::query("SELECT payload,revision FROM workspace_documents WHERE owner_id=? AND kind='preferences' AND id='group-default-layout'").bind(&user.id).fetch_optional(&mut *tx).await.map_err(internal)?;
+    let revision=old.as_ref().map(|r|r.get::<i64,_>("revision")).unwrap_or(0);
+    if revision!=input.revision {return Err(conflict());}
+    let previous=old.as_ref().and_then(|r|serde_json::from_str::<serde_json::Value>(r.get("payload")).ok()).and_then(|v|v.get("layout").cloned()).unwrap_or(serde_json::json!([]));
+    let selected=if input.apply_to_existing {&input.layout}else{&previous};
+    // json_set changes only layout and retains concurrent metadata managed by the
+    // same storage owner. New-only snapshots inheritance before changing default.
+    sqlx::query("INSERT OR IGNORE INTO library_group_details(group_id,metadata) SELECT id,'{}' FROM library_groups WHERE owner_id=?").bind(&user.id).execute(&mut *tx).await.map_err(internal)?;
+    sqlx::query("UPDATE library_group_details SET metadata=json_set(CASE WHEN json_type(metadata)='object' THEN metadata ELSE '{}' END,'$.layout',json(?)) WHERE group_id IN (SELECT id FROM library_groups WHERE owner_id=?) AND (? OR json_type(metadata,'$.layout') IS NULL OR json_type(metadata,'$.layout')='null')").bind(selected.to_string()).bind(&user.id).bind(input.apply_to_existing).execute(&mut *tx).await.map_err(internal)?;
+    let data=serde_json::json!({"layout":input.layout});
+    sqlx::query("INSERT INTO workspace_documents(owner_id,kind,id,payload,revision) VALUES(?,'preferences','group-default-layout',?,1) ON CONFLICT(owner_id,kind,id) DO UPDATE SET payload=excluded.payload,revision=workspace_documents.revision+1").bind(&user.id).bind(data.to_string()).execute(&mut *tx).await.map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    Ok(Json(serde_json::json!({"data":data,"revision":revision+1})))
+}
+
+fn safe_generated_owner(item:&mut serde_json::Value,links:&serde_json::Value){
+ if item["source"]!="ai" || item["edited"].as_bool()==Some(true) || item["done"].as_bool()==Some(true){return;}
+ let id=item["personId"].as_str().or(item["person_id"].as_str());let label=item["ownerLabel"].as_str().or(item["owner_label"].as_str()).unwrap_or("");
+ let linked=links.as_array().is_some_and(|rows|rows.iter().any(|l|if let Some(id)=id{l["personId"].as_str().or(l["person_id"].as_str())==Some(id)}else{l["speakerLabel"].as_str().or(l["speaker_label"].as_str()).is_some_and(|s|s.trim().eq_ignore_ascii_case(label.trim()))}));
+ if linked || label.eq_ignore_ascii_case("you"){return;}
+ if item["unresolvedOwnerLabel"].is_null(){item["unresolvedOwnerLabel"]=serde_json::json!(label);}
+ for key in ["personId","person_id","personName","ownerLabel","owner_label"]{item[key]=serde_json::Value::Null;}
 }

@@ -142,6 +142,96 @@ mod tests {
         invalid[0]["embedding"] = json!([1., 2.]);
         assert!(decode(&invalid).is_err());
     }
+
+    fn synth_profile(samples: u32, axis: usize, tilt: f32) -> VoiceProfile {
+        let mut embedding = vec![0.0_f32; 128];
+        embedding[axis] = 1.0;
+        embedding[(axis + 1) % 128] = tilt;
+        VoiceProfile {
+            person_id: "p1".into(),
+            name: "Synthetic Speaker".into(),
+            samples,
+            model: VOICE_MODEL.into(),
+            embedding,
+            sources: vec![],
+        }
+    }
+
+    #[test]
+    fn additive_merge_retains_legacy_baseline_and_is_idempotent_on_retry() {
+        let mut base_vec = vec![0.0_f64; 128];
+        base_vec[0] = 1.0;
+        let legacy = json!({
+            "person_id": "c1",
+            "name": "Synthetic Speaker",
+            "samples": 30,
+            "model": VOICE_MODEL,
+            "embedding": base_vec,
+        });
+        let incoming = synth_profile(12, 0, 0.1);
+        let merged = merge_voice_profile(
+            Some(&legacy),
+            "c1",
+            "Synthetic Speaker",
+            &incoming,
+            Some("meeting-2"),
+            false,
+        )
+        .unwrap();
+        assert_eq!(merged["samples"], 42);
+        assert_eq!(merged["source_shares"].as_array().unwrap().len(), 2);
+
+        // Retrying the same meeting must not double-count.
+        let retried = merge_voice_profile(
+            Some(&merged),
+            "c1",
+            "Synthetic Speaker",
+            &incoming,
+            Some("meeting-2"),
+            false,
+        )
+        .unwrap();
+        assert_eq!(retried["samples"], 42);
+        assert_eq!(retried["source_shares"].as_array().unwrap().len(), 2);
+        let shorter=synth_profile(4,0,0.1);
+        assert_eq!(merge_voice_profile(Some(&merged),"c1","Synthetic Speaker",&shorter,Some("meeting-2"),false).unwrap()["samples"],42);
+        assert_eq!(merge_voice_profile(Some(&legacy),"c1","Synthetic Speaker",&incoming,Some("local:synthetic"),false).unwrap()["samples"],30);
+
+    }
+
+    #[test]
+    fn additive_merge_rejects_divergent_or_other_model_and_allows_explicit_replace() {
+        let mut base_vec = vec![0.0_f64; 128];
+        base_vec[0] = 1.0;
+        let existing = json!({
+            "person_id": "c1",
+            "name": "Synthetic Speaker",
+            "samples": 30,
+            "model": VOICE_MODEL,
+            "embedding": base_vec,
+        });
+        let divergent = synth_profile(12, 1, 0.0);
+        assert!(merge_voice_profile(
+            Some(&existing),
+            "c1",
+            "Synthetic Speaker",
+            &divergent,
+            Some("meeting-3"),
+            false,
+        )
+        .is_err());
+        let replaced = merge_voice_profile(
+            Some(&existing),
+            "c1",
+            "Synthetic Speaker",
+            &divergent,
+            Some("meeting-3"),
+            true,
+        )
+        .unwrap();
+        assert_eq!(replaced["samples"], 12);
+        assert!(replaced.get("source_shares").is_none());
+    }
 }
 
 static QUEUE_WRITE:tokio::sync::Mutex<()>=tokio::sync::Mutex::const_new(());
@@ -212,7 +302,8 @@ pub fn resume_publishing() {
                 Ok(p) => p,
                 Err(_) => continue,
             };
-            let result=upload_profile(&scope,None,profile,false).await;
+            let source_id = format!("local:{person}");
+            let result=upload_profile(&scope,None,profile,Some(&source_id),false).await;
             // A newer learning operation owns a different generation. Never erase
             // its pending publication after completing an older HTTP request.
             let _queue=QUEUE_WRITE.lock().await;
@@ -224,10 +315,176 @@ pub fn resume_publishing() {
         }
     });
 }
+const VOICE_MODEL: &str = "wespeaker-resnet34-LM/lda-128";
+const MAX_SOURCE_SHARES: usize = 12;
+const MAX_VOICE_SAMPLES: u64 = 1_000_000;
+
+fn normalize_vec(values: &[f64]) -> Result<Vec<f64>, String> {
+    if values.len() != 128 || values.iter().any(|v| !v.is_finite() || v.abs() > 10000.0) {
+        return Err("Invalid voice embedding".into());
+    }
+    let norm = values.iter().map(|v| v * v).sum::<f64>().sqrt();
+    if !norm.is_finite() || norm <= 1e-9 {
+        return Err("Invalid voice embedding".into());
+    }
+    Ok(values.iter().map(|v| v / norm).collect())
+}
+
+fn parse_embedding(value: &Value) -> Result<Vec<f64>, String> {
+    let arr = value.as_array().ok_or("Invalid existing voice")?;
+    let vec = arr
+        .iter()
+        .map(Value::as_f64)
+        .collect::<Option<Vec<_>>>()
+        .ok_or("Invalid existing voice")?;
+    normalize_vec(&vec)
+}
+
+fn cosine_similarity(a: &[f64], b: &[f64]) -> Option<f64> {
+    if a.len() != 128 || b.len() != 128 {
+        return None;
+    }
+    let dot: f64 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+    let norm = a.iter().map(|v| v * v).sum::<f64>().sqrt()
+        * b.iter().map(|v| v * v).sum::<f64>().sqrt();
+    if !norm.is_finite() || norm <= 1e-9 {
+        return None;
+    }
+    let score = dot / norm;
+    score.is_finite().then_some(score)
+}
+
+fn merge_voice_profile(
+    existing: Option<&Value>,
+    person_id: &str,
+    name: &str,
+    profile: &VoiceProfile,
+    source_id: Option<&str>,
+    replace: bool,
+) -> Result<Value, String> {
+    if profile.model != VOICE_MODEL {
+        return Err("Incompatible voice model".into());
+    }
+    let new_samples = u64::try_from(profile.samples)
+        .ok()
+        .filter(|&n| (2..=MAX_VOICE_SAMPLES).contains(&n))
+        .ok_or("Invalid voice sample count")?;
+    let new_vec = normalize_vec(
+        &profile.embedding.iter().map(|&v| v as f64).collect::<Vec<_>>(),
+    )?;
+    if replace {
+        return Ok(json!({
+            "person_id": person_id,
+            "name": name,
+            "embedding": new_vec,
+            "samples": new_samples,
+            "model": profile.model,
+        }));
+    }
+    let share_key = source_id
+        .filter(|s| !s.is_empty() && s.len() <= 128)
+        .unwrap_or("published");
+    if let Some(old) = existing.filter(|v| v.is_object()) {
+        if old["model"].as_str() != Some(VOICE_MODEL) {
+            return Err("Existing server voice model differs; review before replacing it".into());
+        }
+        let old_vec = parse_embedding(&old["embedding"])?;
+        let old_samples = old["samples"]
+            .as_u64()
+            .filter(|&n| (2..=MAX_VOICE_SAMPLES).contains(&n))
+            .ok_or("Invalid existing voice")?;
+        if cosine_similarity(&old_vec, &new_vec).is_none_or(|s| s < 0.55) {
+            return Err("Server voice differs; review before replacing it".into());
+        }
+        let mut shares = match old.get("source_shares").and_then(Value::as_array) {
+            Some(existing_shares) => {
+                if existing_shares.len() > MAX_SOURCE_SHARES {
+                    return Err("Invalid existing voice shares".into());
+                }
+                let mut validated = Vec::with_capacity(existing_shares.len());
+                for s in existing_shares {
+                    let mid = s["meeting_id"]
+                        .as_str()
+                        .filter(|id| !id.is_empty() && id.len() <= 128)
+                        .ok_or("Invalid existing voice share")?;
+                    let n = s["samples"]
+                        .as_u64()
+                        .filter(|&n| (1..=MAX_VOICE_SAMPLES).contains(&n))
+                        .ok_or("Invalid existing voice share")?;
+                    let emb = parse_embedding(&s["embedding"])?;
+                    validated.push(json!({"meeting_id": mid, "embedding": emb, "samples": n}));
+                }
+                validated
+            }
+            None => vec![],
+        };
+        if shares.is_empty() {
+            shares.push(json!({
+                "meeting_id": "published",
+                "embedding": old_vec,
+                "samples": old_samples,
+            }));
+        }
+        // Learn-more is additive. A shorter retry cannot discard a richer share.
+        // Old aggregate-only publications have unknown overlap with a local snapshot;
+        // keep the richer baseline instead of pretending all turns are independent.
+        let legacy_local=share_key.starts_with("local:") && shares.len()==1 && shares[0]["meeting_id"]=="published";
+        if shares.iter().any(|s|s["meeting_id"]==share_key && s["samples"].as_u64().unwrap_or(0)>new_samples) || (legacy_local && old_samples>=new_samples){
+            let mut kept=old.clone();kept["person_id"]=json!(person_id);kept["name"]=json!(name);return Ok(kept);
+        }
+        if legacy_local {shares.clear();}
+        shares.retain(|s| s["meeting_id"].as_str() != Some(share_key));
+        shares.push(json!({
+            "meeting_id": share_key,
+            "embedding": new_vec,
+            "samples": new_samples,
+        }));
+        while shares.len() > MAX_SOURCE_SHARES {
+            shares.remove(0);
+        }
+        let mut total = vec![0.0_f64; 128];
+        let mut count = 0_u64;
+        for share in &shares {
+            let n = share["samples"].as_u64().ok_or("Invalid voice share")?;
+            let emb = parse_embedding(&share["embedding"])?;
+            for (sum, v) in total.iter_mut().zip(emb) {
+                *sum += v * n as f64;
+            }
+            count = count
+                .checked_add(n)
+                .filter(|&n| n <= MAX_VOICE_SAMPLES)
+                .ok_or("Voice sample budget exceeded")?;
+        }
+        let merged = normalize_vec(&total)?;
+        return Ok(json!({
+            "person_id": person_id,
+            "name": name,
+            "embedding": merged,
+            "samples": count,
+            "model": VOICE_MODEL,
+            "source_shares": shares,
+        }));
+    }
+    let shares = vec![json!({
+        "meeting_id": share_key,
+        "embedding": new_vec,
+        "samples": new_samples,
+    })];
+    Ok(json!({
+        "person_id": person_id,
+        "name": name,
+        "embedding": new_vec,
+        "samples": new_samples,
+        "model": VOICE_MODEL,
+        "source_shares": shares,
+    }))
+}
+
 async fn upload_profile(
     scope: &str,
     contact: Option<String>,
     profile: VoiceProfile,
+    source_id: Option<&str>,
     replace: bool,
 ) -> Result<Value, String> {
     let client = &crate::server_connection::CLIENT;
@@ -268,6 +525,9 @@ async fn upload_profile(
             None,
         )
         .await?;
+    let name = contact["data"]["displayName"]
+        .as_str()
+        .ok_or("Server contact missing")?;
     let current = client
         .request(
             scope,
@@ -276,31 +536,14 @@ async fn upload_profile(
             None,
         )
         .await?;
-    if !replace {
-        if let Some(values) = current["data"]["embedding"].as_array() {
-            let old = values
-                .iter()
-                .map(Value::as_f64)
-                .collect::<Option<Vec<_>>>()
-                .ok_or("Invalid existing voice")?;
-            let dot = old
-                .iter()
-                .zip(&profile.embedding)
-                .map(|(a, b)| a * (*b as f64))
-                .sum::<f64>();
-            let norm = old.iter().map(|v| v * v).sum::<f64>().sqrt()
-                * profile
-                    .embedding
-                    .iter()
-                    .map(|v| (*v as f64).powi(2))
-                    .sum::<f64>()
-                    .sqrt();
-            if old.len() != 128 || !norm.is_finite() || norm < 1e-9 || dot / norm < 0.55 {
-                return Err("Server voice differs; review before replacing it".into());
-            }
-        }
-    }
-    let data = json!({"person_id":id,"name":contact["data"]["displayName"],"embedding":profile.embedding,"samples":profile.samples,"model":profile.model});
+    let data = merge_voice_profile(
+        current.get("data").filter(|v| !v.is_null()),
+        &id,
+        name,
+        &profile,
+        source_id,
+        replace,
+    )?;
     client
         .request(
             scope,
@@ -394,7 +637,7 @@ pub async fn enroll_meetily_server_voice(
         name,
     )
     .await?;
-    let mut result = upload_profile(&scope, Some(person_id), profile.clone(), false).await?;
+    let mut result = upload_profile(&scope, Some(person_id), profile.clone(), Some(&meeting_id), false).await?;
     // A verified receipt proves this is the same device's own local recording. Only
     // its existing explicit person link may receive the learned voice locally.
     if let Some(local) = crate::server_transfer::receipt_local_id(&scope, &meeting_id).await {

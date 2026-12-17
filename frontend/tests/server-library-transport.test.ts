@@ -32,3 +32,15 @@ test('contact filtering is sent to the server instead of reading every contactâ€
 test('server index details show retained source excerpts and label legacy previews',async()=>{setLibrarySession(session,true);fixture.content.metadata.embedding={vector:[1,0],model:'embeddinggemma2',text:'Exact indexed source',indexed_at:1};try{let details:any=await invoke('get_meeting_index_details',{meetingId:'remote-1'});expect(details.samples[0]).toMatchObject({text:'Exact indexed source',source:'meeting'});delete fixture.content.metadata.embedding.text;details=await invoke('get_meeting_index_details',{meetingId:'remote-1'});expect(details.samples[0]).toMatchObject({text:'Untouched source text',stale:true});}finally{delete fixture.content.metadata.embedding;}});
 
 test('server attachment jobs show filename/progress and cancellation uses server ownership',async()=>{setLibrarySession(session,true);remoteJobs=[{id:'att',kind:'attachment_index',filename:'fixture.csv',stage:'embedding',progress:42,state:'running'},{id:'summary',kind:'summary',state:'queued'}];const jobs:any=await invoke('get_background_activity');expect(jobs[0]).toMatchObject({id:'att',label:'fixture.csv',stage:'embedding',progress:42,canPause:false});await invoke('control_background_activity',{action:'cancel'});expect(requests.some(r=>r[1]==='api/v1/jobs/att/cancel'&&r[2]==='POST')).toBe(true);expect(requests.some(r=>r[1]==='api/v1/jobs/summary/cancel'&&r[2]==='POST')).toBe(true);expect(nativeCalls).toHaveLength(0);});
+
+test('server serialized notes retain loss detection and save canonical blocks',async()=>{
+ setLibrarySession(session,true);const old=fixture.content.notes;const serialized=JSON.stringify([{id:'note',type:'paragraph',content:'Original'}]);fixture.content.notes={markdown:'Original',notes_json:serialized};
+ try{const notes:any=await invoke('api_get_meeting_notes',{meetingId:'remote-1'});expect(notes.json).toBe(serialized);
+ await expect(invoke('api_save_meeting_notes',{meetingId:'remote-1',markdown:'Original',json:[{type:'paragraph',content:'Original'},null]})).rejects.toThrow('malformed');expect(requests.filter(r=>r[2]==='PUT')).toHaveLength(0);
+ await invoke('api_save_meeting_notes',{meetingId:'remote-1',markdown:'Original',json:serialized});expect(requests.at(-1)[3].content.notes.json[0].id).toBe('note');
+ }finally{fixture.content.notes=old;}
+});
+test('meeting index reports passage coverage and grounded excerpts',async()=>{
+ setLibrarySession(session,true);fixture.content.metadata.embedding={vector:[1,0],passages:[{source_type:'transcript',text:'Exact passage'}],complete:false,embedded_passages:1,total_passages:2};
+ try{const details:any=await invoke('get_meeting_index_details',{meetingId:'remote-1'});expect(details.records[0]).toMatchObject({chunks:1,incompleteCoverage:true,totalPassages:2});expect(details.samples[0].text).toBe('Exact passage');}finally{delete fixture.content.metadata.embedding;}
+});
