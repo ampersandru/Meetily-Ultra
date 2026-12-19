@@ -105,3 +105,11 @@ work. Test POST batch clearing with the rebuilt server. Import a new video with
 remote embedding selected: it must transfer and index on the server without
 requesting a local GGUF. Also test changing accounts during a queued import and
 retrying after upload failure; original destination ownership must remain fixed.
+
+
+Video-index repair: server setting inheritance, separate video size limits,
+startup/settings recovery and duration-aware sampling are implemented. Retest the
+reported existing video after server deployment, confirm a video job appears and
+video OCR passages/coverage are shown separately from transcript indexing. Verify
+larger videos, explicit AI opt-out, no-text frames and deployment FFprobe/OCR tools.
+This does not implement visual image embeddings or establish deployed OCR accuracy.

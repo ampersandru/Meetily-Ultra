@@ -193,8 +193,14 @@ async fn write(
     if current.unwrap_or(0) != doc.revision {
         return Err(ApiError(StatusCode::CONFLICT, "workspace_record_changed"));
     }
-    sqlx::query("INSERT INTO workspace_documents(owner_id,kind,id,payload,revision) VALUES(?,?,?,?,1) ON CONFLICT(owner_id,kind,id) DO UPDATE SET payload=excluded.payload,revision=workspace_documents.revision+1").bind(&user.id).bind(category).bind(id).bind(doc.data.to_string()).execute(&mut *tx).await.map_err(internal)?;
+    sqlx::query("INSERT INTO workspace_documents(owner_id,kind,id,payload,revision) VALUES(?,?,?,?,1) ON CONFLICT(owner_id,kind,id) DO UPDATE SET payload=excluded.payload,revision=workspace_documents.revision+1").bind(&user.id).bind(&category).bind(&id).bind(doc.data.to_string()).execute(&mut *tx).await.map_err(internal)?;
     tx.commit().await.map_err(internal)?;
+    drop(_guard);
+    if category=="preferences"&&(id=="indexing"||id=="attachment-indexing"){
+        // Saving is complete; recovery owns its durable child jobs independently
+        // of the settings WebView and never holds this request's storage lock.
+        let app=app.clone();let owner=user.id.clone();tokio::spawn(async move{if let Err(error)=crate::documents::recover_missing(&app,Some(&owner)).await{eprintln!("Settings index recovery failed: {:?}",error);}});
+    }
     Ok(Json(json!({"data":doc.data,"revision":doc.revision+1})))
 }
 async fn remove(
@@ -1352,7 +1358,7 @@ async fn index_detail(
             let text: String = row.get("text");
             if let Some(parts) = parts {
                 return Ok(Json(
-                    json!({"aiEnabled":row.get::<i64,_>("enabled")!=0,"status":"indexed","incompleteCoverage":incomplete_coverage,"embeddedPassages":embedded_passages,"totalPassages":total_passages,"chunks":parts.iter().enumerate().map(|(i,p)|json!({"id":format!("{id}:{i}"),"location":p["location"],"text":p["text"],"filename_only":p["filename_only"].as_bool().unwrap_or(false),"time":p["location"].as_str().and_then(|s|s.strip_prefix("Video ")).and_then(|s|s.strip_suffix('s')).and_then(|s|s.parse::<f64>().ok()),"preview":false})).collect::<Vec<_>>()}),
+                    json!({"aiEnabled":row.get::<i64,_>("enabled")!=0,"status":"indexed","videoCoverage":embedding_meta.as_ref().and_then(|m|m.get("video_coverage")),"incompleteCoverage":incomplete_coverage,"embeddedPassages":embedded_passages,"totalPassages":total_passages,"chunks":parts.iter().enumerate().map(|(i,p)|json!({"id":format!("{id}:{i}"),"location":p["location"],"text":p["text"],"filename_only":p["filename_only"].as_bool().unwrap_or(false),"time":p["location"].as_str().and_then(|s|s.strip_prefix("Video ")).and_then(|s|s.strip_suffix('s')).and_then(|s|s.parse::<f64>().ok()),"preview":false})).collect::<Vec<_>>()}),
                 ));
             }
             json!({"aiEnabled":row.get::<i64,_>("enabled")!=0,"status":if row.get::<i64,_>("indexed_at")>0{"indexed"}else{"stored"},"chunks":text.chars().collect::<Vec<_>>().chunks(1800).enumerate().map(|(index,part)|json!({"id":format!("{id}:{index}"),"location":format!("Text chunk {}",index+1),"text":part.iter().collect::<String>(),"time":null,"preview":false})).collect::<Vec<_>>()})

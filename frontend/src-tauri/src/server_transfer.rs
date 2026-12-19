@@ -471,7 +471,9 @@ pub(crate) async fn queue_import<R:tauri::Runtime>(app:tauri::AppHandle<R>,meeti
   manifest.content.metadata["import_processing_request"]=json!(true);
   manifest.content.metadata["remote_summary"]=json!(summary);
   manifest.content.metadata["remote_index"]=json!(index||video);
-  manifest.content.metadata["remote_video_frames"]=json!(video);
+  // This local import checkbox is not a server-side opt-out. Server policy owns
+  // automatic video admission; only an explicit request needs a positive hint.
+  apply_import_video_request(&mut manifest.content.metadata,video);
   let originals=files.clone();let options=crate::server_options::read().await;
   let existing=queue().list().await?.iter().any(|t|t.destination==destination&&t.recording_id==manifest.recording_id);
   let transfer=queue().enqueue(destination,manifest,files).await?;
@@ -480,12 +482,14 @@ pub(crate) async fn queue_import<R:tauri::Runtime>(app:tauri::AppHandle<R>,meeti
  }).await.map_err(|_|"Import snapshot task failed")?
 }
 
+fn apply_import_video_request(metadata:&mut Value,video:bool){if video{metadata["remote_video_frames"]=json!(true);}}
 fn validate_import_policy(policy:&Value,video_frames:bool)->Result<(),String>{
  if video_frames&&(policy["data"]["videoEnabled"]!=true||policy["data"]["ocrEnabled"]==false){return Err("Enable Index video frames and OCR in server Indexing settings, save, then retry import.".into());}
  Ok(())
 }
 #[cfg(test)]mod import_policy_tests{
  use super::*;
+ #[test]fn unchecked_local_video_option_inherits_server_policy(){let mut meta=json!({});apply_import_video_request(&mut meta,false);assert!(meta.get("remote_video_frames").is_none());apply_import_video_request(&mut meta,true);assert_eq!(meta["remote_video_frames"],true);}
  #[test]fn connected_import_uses_server_opt_in_without_changing_local_policy(){
   assert!(validate_import_policy(&json!({"data":null}),true).is_err());
   assert!(validate_import_policy(&json!({"data":{"videoEnabled":true}}),true).is_ok());

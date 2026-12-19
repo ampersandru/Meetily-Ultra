@@ -287,7 +287,7 @@ export function ImportAudioDialog({
         enableDiarization,
         selectedDiarizationEngine,
         Number.isFinite(parsedSpeakers as number) ? parsedSpeakers : null,
-        youtubeProcessing,
+        {...youtubeProcessing,indexVideoFrames:isRemoteLibrary()?false:youtubeProcessing.indexVideoFrames},
       );
       youtubeActive.current=false;setIsProcessingYoutube(false);
       handleImportComplete(result,isRemoteLibrary());
@@ -673,7 +673,8 @@ export function ImportAudioDialog({
                 ['reindex','Index after transcription / summary'],
                 ['indexVideoFrames','Index video frames for videos (enable in Indexing settings first)'],
                 ['useFileDate','Use video upload date as meeting date'],
-              ] as const).map(([key,label])=><label key={key} className="flex items-center gap-2"><input type="checkbox" checked={youtubeProcessing[key]} onChange={e=>setYoutubeProcessing({...youtubeProcessing,[key]:e.target.checked})}/>{label}</label>)}</div>
+              ] as const).filter(([key])=>key!=='indexVideoFrames'||!isRemoteLibrary()).map(([key,label])=><label key={key} className="flex items-center gap-2"><input type="checkbox" checked={youtubeProcessing[key]} onChange={e=>setYoutubeProcessing({...youtubeProcessing,[key]:e.target.checked})}/>{label}</label>)}</div>
+              {isRemoteLibrary()&&<p className="text-xs text-af-text-3">Video frames follow your server Indexing settings.</p>}
               {/* Model selector for YouTube */}
               {availableModels.length > 0 && (
                 <div className="space-y-1.5 pt-1">

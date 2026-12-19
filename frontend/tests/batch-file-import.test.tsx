@@ -1,11 +1,13 @@
 import React from "react";
 import { act, create } from "react-test-renderer";
 import { expect, mock, test } from "bun:test";
-const calls: any[] = [];
+const calls: any[] = [];let remote=false;
+mock.module("@/lib/library-session",()=>({isRemoteLibrary:()=>remote}));
 let selection = ["first.wav"];
-mock.module("@tauri-apps/api/core", () => ({
+mock.module("@/lib/desktop-api", () => ({
   invoke: async (name: string, args: any) => {
     calls.push([name, args]);
+    if(name === "expand_import_paths")return args.paths;
     if (name === "select_import_files") return selection;
     if (name === "select_import_folder") return ["nested/third.mp4"];
     return undefined;
@@ -106,4 +108,9 @@ test("video option is last and choices survive remount", async () => {
   });
   expect(root.root.findAllByType("input")[0].props.checked).toBe(true);
   await act(async () => root.unmount());
+});
+
+test('connected imports inherit server video settings despite stored local checkbox preference',async()=>{
+ remote=true;let root:any;await act(async()=>{root=create(<BatchFileImport options={{}} preselectedPaths={['clip.mp4']} onQueued={()=>{}}/>);});
+ try{expect(JSON.stringify(root.toJSON())).toContain('Video frames follow your server');expect(root.root.findAllByType('label').some((l:any)=>l.children.some((c:any)=>typeof c==='string'&&c.includes('Index video frames')))).toBe(false);await act(async()=>root.root.findAllByType('button').find((b:any)=>Array.isArray(b.props.children)&&b.props.children[0]==='Import ').props.onClick());const submitted=calls.filter(([name])=>name==='start_import_queue').at(-1);expect(submitted[1].options.indexVideoFrames).toBe(false);}finally{remote=false;await act(async()=>root.unmount());}
 });

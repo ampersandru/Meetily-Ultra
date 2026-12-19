@@ -161,7 +161,8 @@ async fn reindex(State(app): State<App>, headers: HeaderMap) -> Result<Json<Valu
     prepare(&app, &user.id).await?;
     let mut tx = app.db.begin().await.map_err(internal)?;
     sqlx::query("INSERT INTO batch_steps(owner_id,target,kind) SELECT owner_id,id,'embed' FROM library_meetings WHERE owner_id=? AND status='ready' AND deleted=0 ORDER BY created_at,id").bind(&user.id).execute(&mut *tx).await.map_err(internal)?;
-    sqlx::query("INSERT INTO batch_steps(owner_id,target,kind) SELECT COALESCE(m.owner_id,g.owner_id),a.id,'attachment' FROM library_assets a LEFT JOIN library_meetings m ON m.id=a.meeting_id LEFT JOIN library_groups g ON g.id=a.group_id LEFT JOIN attachment_indexes i ON i.asset_id=a.id WHERE COALESCE(m.owner_id,g.owner_id)=? AND a.complete=1 AND COALESCE(m.deleted,0)=0 AND a.size<=67108864 AND a.kind IN ('attachment','image','video') AND COALESCE(i.enabled,1)=1 AND a.name NOT IN ('metadata.json','transcript.json','transcripts.json','transcript.txt') ORDER BY a.id").bind(&user.id).execute(&mut *tx).await.map_err(internal)?;
+    let sql=format!("INSERT INTO batch_steps(owner_id,target,kind) SELECT COALESCE(m.owner_id,g.owner_id),a.id,'attachment' FROM library_assets a LEFT JOIN library_meetings m ON m.id=a.meeting_id LEFT JOIN library_groups g ON g.id=a.group_id LEFT JOIN attachment_indexes i ON i.asset_id=a.id WHERE COALESCE(m.owner_id,g.owner_id)=? AND a.complete=1 AND COALESCE(m.deleted,0)=0 AND (a.size<=67108864 OR ({} AND a.size<=?)) AND a.kind IN ('attachment','image','video') AND COALESCE(i.enabled,1)=1 AND a.name NOT IN ('metadata.json','transcript.json','transcripts.json','transcript.txt') ORDER BY a.id",crate::documents::VIDEO_SQL);
+    sqlx::query(&sql).bind(&user.id).bind(crate::documents::video_limit() as i64).execute(&mut *tx).await.map_err(internal)?;
     tx.commit().await.map_err(internal)?;
     Ok(Json(json!({"started":true})))
 }
@@ -236,7 +237,7 @@ async fn tick(app: &App) -> Result<(), ApiError> {
                 Ok(asset) => {
                     let disabled:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM attachment_indexes WHERE asset_id=? AND enabled=0)").bind(&target).fetch_one(&app.db).await.map_err(internal)?;
                     asset.complete
-                        && asset.size <= 64 * 1024 * 1024
+                        && asset.size <= crate::documents::input_limit(&asset.name,&asset.kind)
                         && ["attachment", "image", "video"].contains(&asset.kind.as_str())
                         && !disabled
                 }

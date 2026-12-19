@@ -29,6 +29,10 @@ pub fn child_main() -> bool {
     println!("{out}");
     true
 }
+pub(crate) const VIDEO_SQL:&str="(a.kind='video' OR lower(a.name) LIKE '%.mp4' OR lower(a.name) LIKE '%.webm' OR lower(a.name) LIKE '%.mkv' OR lower(a.name) LIKE '%.mov' OR lower(a.name) LIKE '%.avi')";
+pub(crate) fn is_video(name:&str,kind:&str)->bool{kind=="video"||["mp4","webm","mkv","mov","avi"].contains(&name.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str())}
+pub(crate) fn video_limit()->u64{std::env::var("MEETILY_VIDEO_MAX_BYTES").ok().and_then(|s|s.parse().ok()).unwrap_or(2*1024*1024*1024u64).clamp(64*1024*1024,8*1024*1024*1024)}
+pub(crate) fn input_limit(name:&str,kind:&str)->u64{if is_video(name,kind){video_limit()}else{64*1024*1024}}
 fn is_sidecar(a: &meetily_server_client::library::Asset) -> bool {
     a.kind == "recording_metadata"
         || (a.key == a.name
@@ -68,13 +72,13 @@ pub async fn enqueue_auto(
     owner: &str,
     a: &meetily_server_client::library::Asset,
 ) -> Result<bool, ApiError> {
-    if !a.complete || a.size > 64 * 1024 * 1024 || !["attachment","image","video"].contains(&a.kind.as_str()) || is_sidecar(a) {
+    if !a.complete || a.size > input_limit(&a.name,&a.kind) || !["attachment","image","video"].contains(&a.kind.as_str()) || is_sidecar(a) {
         return Ok(false);
     }
     if !crate::index_settings::load(app,owner).await?.allows(&a.name,&a.kind) || !auto_index_enabled(app, owner).await? {
         return Ok(false);
     }
-    if a.kind=="video"{
+    if is_video(&a.name,&a.kind){
         let meeting_id:Option<String>=sqlx::query_scalar("SELECT meeting_id FROM library_assets WHERE id=?").bind(&a.id).fetch_one(&app.db).await.map_err(internal)?;
         if let Some(id)=meeting_id{let meeting=crate::library::owned(app,owner,&id).await?;if meeting.content.metadata["remote_video_frames"]==false{return Ok(false);}}
     }
@@ -122,13 +126,13 @@ pub async fn enqueue(app: &App, owner: &str, id: &str) -> Result<(), ApiError> {
     let _lock = app.storage.lock().await;
     let a = crate::library::own_asset(app, owner, id).await?;
     if !a.complete
-        || a.size > 64 * 1024 * 1024
+        || a.size > input_limit(&a.name,&a.kind)
         || !["attachment", "image", "video"].contains(&a.kind.as_str())
         || is_sidecar(&a)
     {
         return Err(ApiError(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "attachment_not_ready_or_exceeds_64mb",
+            "asset_not_ready_or_exceeds_type_size_limit",
         ));
     }
     let active: bool = sqlx::query_scalar(
@@ -253,12 +257,20 @@ async fn legacy_doc_extract(
         Err(e) => Err(format!("legacy_doc_{e}")),
     }
 }
+fn video_frame_limit()->usize{std::env::var("MEETILY_VIDEO_MAX_FRAMES").ok().and_then(|s|s.parse().ok()).unwrap_or(512).clamp(1,2000)}
+fn video_interval(requested:u32,duration:Option<f64>,limit:usize)->f64{(requested as f64).max(duration.filter(|d|d.is_finite()&&*d>0.).unwrap_or(0.)/(limit.max(1) as f64))}
+async fn video_duration(source:&Path)->Option<f64>{
+ let executable=std::env::var_os("MEETILY_FFPROBE").map(PathBuf::from).unwrap_or_else(||"ffprobe".into());
+ let bytes=command(executable,vec!["-v".into(),"error".into(),"-show_entries".into(),"format=duration".into(),"-of".into(),"json".into(),source.as_os_str().into()],15).await.ok()?;
+ serde_json::from_slice::<Value>(&bytes).ok()?["format"]["duration"].as_str()?.parse::<f64>().ok().filter(|d|d.is_finite()&&*d>0.)
+}
 async fn extract(
     app: &App,
     id: &str,
     name: &str,
     work: &Path,
     settings: &crate::index_settings::Settings,
+    coverage:&mut Option<Value>,
 ) -> Result<Vec<crate::document_parser::Part>, String> {
     let began = std::time::Instant::now();
     let source = app.media.join(id);
@@ -272,6 +284,7 @@ async fn extract(
     }
     if ["mp4", "webm", "mkv", "mov", "avi"].contains(&ext.as_str()) {
         let ffmpeg = crate::audio::ffmpeg();
+        let duration=video_duration(&source).await;let limit=video_frame_limit();let interval=video_interval(settings.interval_seconds,duration,limit);
         let mut decode:Vec<std::ffi::OsString>=vec![];
         if settings.decode_device!="cpu"{
             decode.extend(["-hwaccel".into(),if settings.decode_device=="gpu"{"cuda".into()}else{"auto".into()}]);
@@ -285,9 +298,9 @@ async fn extract(
                 "-i".into(),
                 source.as_os_str().into(),
                 "-vf".into(),
-                format!("fps=1/{},scale=1280:-2",settings.interval_seconds).into(),
+                format!("fps=1/{interval:.6},scale=1280:-2").into(),
                 "-frames:v".into(),
-                "120".into(),
+                limit.to_string().into(),
                 work.join("frame-%03d.png").into_os_string(),
 ];
         decode.extend(args.clone());
@@ -297,7 +310,8 @@ async fn extract(
         }
         let mut parts = vec![];
         let mut previous_hash=None;
-        for i in 1..=120 {
+        let mut sampled=0;
+        for i in 1..=limit {
             if began.elapsed() > Duration::from_secs(600) {
                 return Err("attachment_ocr_time_budget".into());
             }
@@ -305,6 +319,7 @@ async fn extract(
             if !file.exists() {
                 break;
             }
+            sampled+=1;
             if settings.skip_similar{
                 use sha2::{Digest,Sha256};
                 let bytes=tokio::fs::read(&file).await.map_err(|_|"video_frame_unavailable")?;
@@ -312,11 +327,12 @@ async fn extract(
                 if previous_hash.as_ref()==Some(&hash){continue;}previous_hash=Some(hash);
             }
             parts.push(crate::document_parser::Part {
-                location: format!("Video {}s", (i - 1) * settings.interval_seconds),
+                location: format!("Video {:.2}s", (i - 1) as f64 * interval),
                 text: ocr(&file).await?,
                 filename_only: false,
             });
         }
+        *coverage=Some(json!({"duration_seconds":duration,"interval_seconds":interval,"sampled_frames":sampled,"ocr_frames":parts.len(),"max_frames":limit,"duration_known":duration.is_some()}));
         return Ok(parts);
     }
     let bytes = command(
@@ -412,27 +428,21 @@ async fn update_progress(app: &App, job: &str, stage: &str, progress: Option<i64
     .execute(&app.db)
     .await;
 }
+/// Bounded recovery includes completed videos/images, not just document assets.
+/// Enqueue rechecks owner policy, AI selection and deduplicates under storage lock.
+pub(crate) async fn recover_missing(app:&App,owner:Option<&str>)->Result<usize,ApiError>{
+ let sql=format!("SELECT a.id,COALESCE(m.owner_id,g.owner_id) AS owner_id FROM library_assets a LEFT JOIN library_meetings m ON m.id=a.meeting_id LEFT JOIN library_groups g ON g.id=a.group_id WHERE a.complete=1 AND a.kind IN ('attachment','image','video') AND (a.size<=67108864 OR ({} AND a.size<=?)) AND (m.id IS NULL OR m.deleted=0) AND COALESCE(m.owner_id,g.owner_id) IS NOT NULL AND (? IS NULL OR COALESCE(m.owner_id,g.owner_id)=?) AND NOT EXISTS(SELECT 1 FROM attachment_indexes i WHERE i.asset_id=a.id AND (i.indexed_at>0 OR i.enabled=0)) AND NOT EXISTS(SELECT 1 FROM attachment_jobs j WHERE j.asset_id=a.id) ORDER BY a.rowid DESC LIMIT 500",VIDEO_SQL);
+ let rows=sqlx::query(&sql).bind(video_limit() as i64).bind(owner).bind(owner).fetch_all(&app.db).await.map_err(internal)?;
+ let mut admitted=0;for row in rows{let id:String=row.get("id");let owner:String=row.get("owner_id");let asset=crate::library::own_asset(app,&owner,&id).await?;if enqueue_auto(app,&owner,&asset).await?{admitted+=1;}}
+ Ok(admitted)
+}
 pub async fn worker(app: App) {
     let _ = sqlx::query(
         "UPDATE attachment_jobs SET state=CASE WHEN state='cancel_requested' THEN 'canceled' ELSE 'queued' END, stage=CASE WHEN state='cancel_requested' THEN 'canceled' ELSE 'queued' END, progress=NULL WHERE state IN ('running','cancel_requested')",
     )
     .execute(&app.db)
     .await;
-    // Recover completed attachments that missed auto-index admission across a crash.
-    if let Ok(rows) = sqlx::query(
-        "SELECT a.id, COALESCE(m.owner_id, g.owner_id) AS owner_id FROM library_assets a LEFT JOIN library_meetings m ON m.id=a.meeting_id LEFT JOIN library_groups g ON g.id=a.group_id WHERE a.complete=1 AND a.kind='attachment' AND a.size<=67108864 AND (m.id IS NULL OR m.deleted=0) AND COALESCE(m.owner_id, g.owner_id) IS NOT NULL AND NOT EXISTS(SELECT 1 FROM attachment_indexes i WHERE i.asset_id=a.id AND (i.indexed_at>0 OR i.enabled=0)) AND NOT EXISTS(SELECT 1 FROM attachment_jobs j WHERE j.asset_id=a.id) LIMIT 500",
-    )
-    .fetch_all(&app.db)
-    .await
-    {
-        for row in rows {
-            let asset_id: String = row.get("id");
-            let owner_id: String = row.get("owner_id");
-            if let Ok(asset) = crate::library::own_asset(&app, &owner_id, &asset_id).await {
-                let _ = enqueue_auto(&app, &owner_id, &asset).await;
-            }
-        }
-    }
+    if let Err(error)=recover_missing(&app,None).await{eprintln!("Index recovery failed: {:?}",error);}
     loop {
         match run_one(&app).await {
             Ok(true) => {}
@@ -491,7 +501,8 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
 
         let policy=crate::index_settings::load(app,&owner).await.map_err(|_|"indexing_settings_unavailable")?;
         if !policy.allows(&a.name,&a.kind){return Err("indexing_disabled_for_source_in_settings".into());}
-        let parts = extract(app, &asset, &a.name, &work,&policy).await?;
+        let mut video_coverage=None;
+        let parts = extract(app, &asset, &a.name, &work,&policy,&mut video_coverage).await?;
         if is_canceled(app, &job).await? {
             return Err("canceled".into());
         }
@@ -601,10 +612,14 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
                 "vector": aggregate,
                 "embedded_passages": embedded_count,
                 "total_passages": total_embeddable,
-                "complete": embedded_count == total_embeddable
+                "complete": embedded_count == total_embeddable,
+                "video_coverage":video_coverage.clone()
             })
             .to_string()
         });
+        // Sampling coverage is useful even when frames contain no OCR text or
+        // semantic indexing is disabled. Empty vectors are never scored.
+        let embedding=embedding.or_else(||video_coverage.map(|coverage|json!({"video_coverage":coverage,"vector":[],"embedded_passages":0,"total_passages":total_embeddable,"complete":total_embeddable==0}).to_string()));
         Ok((text, serialized_passages, embedding))
     }
     .await;
@@ -669,4 +684,20 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
         }
     }
     Ok(true)
+}
+
+#[cfg(test)]mod video_admission_tests{
+ use super::*;
+ #[test]fn long_video_sampling_covers_duration_instead_of_only_the_opening(){assert_eq!(video_interval(5,Some(1484.43),512),5.);assert!(video_interval(5,Some(7200.),512)>=7200./512.);assert_eq!(video_interval(5,None,512),5.);}
+ #[tokio::test]async fn recovery_admits_large_video_but_keeps_document_limit_and_explicit_opt_out(){
+  let temp=tempfile::tempdir().unwrap();let app=App::open(&temp.path().join("video.sqlite3")).await.unwrap();app.bootstrap("admin","synthetic-video-password".into()).await.unwrap();let owner:String=sqlx::query_scalar("SELECT id FROM users WHERE username='admin'").fetch_one(&app.db).await.unwrap();
+  sqlx::query("INSERT INTO workspace_documents(owner_id,kind,id,payload,revision) VALUES(?,'preferences','indexing',?,1)").bind(&owner).bind(json!({"videoEnabled":true,"ocrEnabled":true}).to_string()).execute(&app.db).await.unwrap();
+  let content=json!({"transcripts":[],"notes":{},"summary":null,"metadata":{"remote_video_frames":false}});
+  sqlx::query("INSERT INTO library_meetings(id,owner_id,recording_id,title,created_at,duration,status,content,manifest_hash) VALUES('m',?,'r','Video','2026-01-01',100,'ready',?,'hash')").bind(&owner).bind(content.to_string()).execute(&app.db).await.unwrap();
+  for(id,name,kind)in[("video","clip.mp4","video"),("document","large.csv","attachment")]{sqlx::query("INSERT INTO library_assets(id,meeting_id,asset_key,name,kind,size,sha256,offset,complete) VALUES(?,'m',?,?,?,?, 'synthetic',77546684,1)").bind(id).bind(id).bind(name).bind(kind).bind(77546684i64).execute(&app.db).await.unwrap();}
+  let video=crate::library::own_asset(&app,&owner,"video").await.unwrap();assert!(video.size>64*1024*1024);assert!(!enqueue_auto(&app,&owner,&video).await.unwrap());assert!(enqueue(&app,&owner,"document").await.is_err());
+  sqlx::query("UPDATE library_meetings SET content=? WHERE id='m'").bind(json!({"transcripts":[],"notes":{},"summary":null,"metadata":{}}).to_string()).execute(&app.db).await.unwrap();
+  assert_eq!(recover_missing(&app,Some(&owner)).await.unwrap(),1);assert_eq!(recover_missing(&app,Some(&owner)).await.unwrap(),0);
+  assert_eq!(sqlx::query_scalar::<_,String>("SELECT asset_id FROM attachment_jobs").fetch_one(&app.db).await.unwrap(),"video");app.close().await;
+ }
 }

@@ -711,3 +711,10 @@ One processing panel is owned by `BackgroundActivity.tsx`; native queued-file
 execution ownership is in `import_queue.rs` / `server_transfer.rs`. Batch history
 uses the POST clear route in `server/src/batches.rs`. Contracts, tests and legacy
 queue limits: [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md#unified-activity-and-connected-file-import-follow-up).
+
+
+Video type limits, missed-admission recovery and bounded duration-aware sampling
+are owned by `server/src/documents.rs`; importer inheritance by `server_transfer.rs`.
+Separate video coverage appears in `meeting/MeetingIndexDetails.tsx` through the
+shared command adapter. Diagnosis, regression fixtures and deployment limits:
+[SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md#video-admission-and-policy-inheritance-repair).

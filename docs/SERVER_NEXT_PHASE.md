@@ -697,3 +697,43 @@ POST clear routing and active-plan preservation, terminal file-history cleanup,
 persisted destination isolation, restart/retry model options, and manual-import
 versus automatic-recording policy. Fixtures are synthetic; real video transfer,
 remote model inference and optional original-file cleanup still need acceptance.
+
+
+### Video admission and policy inheritance repair
+
+The reported meeting had a completed 77,546,684-byte video but no video index job:
+its import serialized `remote_video_frames:false` despite enabled account policy,
+and all admission paths applied the 64 MiB document limit to videos. Live diagnosis
+confirmed transcript vectors only; the running server rejected manual video
+admission with `attachment_not_ready_or_exceeds_64mb`. The accidental flag was
+corrected for that meeting using optimistic revision control; video indexing still
+requires deployment of the new server size/recovery logic.
+
+Connected import dialogs now describe server-controlled frame indexing instead of
+presenting a second local toggle. Unchecked local import options no longer write
+an implicit server opt-out. Explicit positive requests are retained; standalone
+preferences and explicit existing server-side opt-outs are not overwritten.
+
+`documents.rs` shares video classification and type-specific limits with manual,
+automatic, full-reindex and startup/settings recovery paths. Videos default to
+2 GiB via `MEETILY_VIDEO_MAX_BYTES` (64 MiB–8 GiB); documents/images remain 64 MiB.
+Recovery includes completed video/image assets, rechecks account policy/AI
+selection under durable admission and deduplicates existing work. Settings saving
+releases the storage lock before a server-owned recovery task runs.
+
+The old 120-frame budget at five seconds covered only ten minutes of the reported
+24-minute meeting. `MEETILY_VIDEO_MAX_FRAMES` defaults to 512 (1–2000), with
+bounded duration probing through `MEETILY_FFPROBE` (otherwise ffprobe on PATH).
+Sampling intervals increase only when needed to span longer videos within that
+budget. If duration probing is unavailable, coverage is marked potentially partial.
+FFmpeg/Tesseract extraction remains time-bounded and retains old indexes on failure.
+Sampling metadata is retained even for OCR-empty/keyword-only results. Meeting
+index details list video OCR status/coverage separately from transcript vectors
+and allow video-only retry; a green transcript index is not video coverage.
+
+Regression coverage reproduces the original video size with metadata-only
+fixtures, checks document limits and explicit opt-out, idempotent recovery,
+unchecked-option inheritance, bounded duration-aware sampling and separate video
+status/retry DTOs. No private recording is committed. Real deployed frame OCR and
+remote model execution remain acceptance checks after updating the server. This
+is OCR text indexing, not visual image embeddings.
