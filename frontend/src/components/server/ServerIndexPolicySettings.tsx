@@ -16,7 +16,7 @@ function PolicyForm({session}:{session:NonNullable<ReturnType<typeof librarySess
  {toggle('semanticSearchEnabled','Semantic Search')}
  <label className="block">Default search method <select value={value.defaultSearchMode} disabled={busy||revision===null} onChange={e=>patch({defaultSearchMode:e.target.value})}>{['hybrid','keyword','semantic'].map(mode=><option key={mode} value={mode}>{mode}</option>)}</select></label>
  {toggle('documentEnabled','Index document attachments')}
- {toggle('imageEnabled','Index attached images using OCR')}
+ {toggle('imageEnabled','Index attached images visually')}
  {toggle('videoEnabled','Index video frames')}
  <label className="block">Frame sampling interval (seconds) <input aria-label="Frame sampling interval" type="number" min={1} max={60} value={value.intervalSeconds} disabled={busy||revision===null} onChange={e=>patch({intervalSeconds:Number(e.target.value)})}/></label>
  {toggle('skipSimilar','Skip identical sampled frames')}
@@ -24,7 +24,7 @@ function PolicyForm({session}:{session:NonNullable<ReturnType<typeof librarySess
  <label className="block">GPU adapter/device (optional) <input aria-label="Video GPU adapter" maxLength={32} value={value.gpuDevice} disabled={busy||revision===null} onChange={e=>patch({gpuDevice:e.target.value})}/></label>
  {toggle('cpuFallback','Allow CPU fallback if GPU decoding fails')}
  {toggle('ocrEnabled','Enable OCR for images, video frames and scanned PDF pages')}
- <p className="text-xs text-af-text-3">Server OCR requires the deployment OCR tools; FFmpeg must be installed on the server. Videos have a separate 2 GiB input limit by default, configurable by the server administrator. Video scans up to 512 frames by default and scanned PDFs up to 50 pages. OCR text uses the server embedding model. Visual image/projector embeddings and PDF page-image embeddings from the standalone app are not available on this server yet.</p>
+ <p className="text-xs text-af-text-3">Server OCR requires the deployment OCR tools; FFmpeg must be installed on the server. Videos have a separate 2 GiB input limit by default, configurable by the server administrator. Video scans up to 512 frames by default and scanned PDFs up to 50 pages. Pictures and sampled frames use visual embeddings from your selected image-capable embedding endpoint. OCR adds recognized text separately. Incompatible providers fail without replacing the previous index. PDF page-image embeddings remain unavailable.</p>
  <button className="rounded border border-af-border px-3 py-2" disabled={revision===null||busy||!dirty} onClick={()=>void save()}>Save indexing settings</button>{error&&<p role="alert">{error}</p>}
  </section>;
 }

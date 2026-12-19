@@ -92,8 +92,11 @@ pub async fn enqueue_auto(
     .await
     .map_err(internal)?;
     if let Some((enabled, indexed_at)) = existing_index {
-        if enabled == 0 || indexed_at > 0 {
-            return Ok(false);
+        if enabled==0{return Ok(false);}
+        if indexed_at>0{
+            if !crate::index_settings::load(app,owner).await?.semantic_search_enabled||!(crate::visual::is_image(&a.name,&a.kind)||is_video(&a.name,&a.kind)){return Ok(false);}
+            let version:Option<i64>=sqlx::query_scalar("SELECT CASE WHEN json_valid(embedding) THEN COALESCE(json_extract(embedding,'$.visual_version'),0) ELSE 0 END FROM attachment_passages WHERE asset_id=?").bind(&a.id).fetch_optional(&app.db).await.map_err(internal)?;
+            if version.unwrap_or(0)>=1{return Ok(false);}
         }
     }
     let has_job: bool = sqlx::query_scalar(
@@ -104,9 +107,10 @@ pub async fn enqueue_auto(
     .fetch_one(&app.db)
     .await
     .map_err(internal)?;
-    if has_job {
+    if has_job && existing_index.is_none_or(|(_,indexed)|indexed==0) {
         return Ok(false);
     }
+    let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM attachment_jobs WHERE asset_id=? AND state IN ('queued','running','cancel_requested'))").bind(&a.id).fetch_one(&app.db).await.map_err(internal)?;if active{return Ok(false);}
     let mut tx=app.db.begin().await.map_err(internal)?;
     sqlx::query("INSERT INTO attachment_indexes(asset_id,owner_id,text,enabled,indexed_at) VALUES(?,?,'',1,0) ON CONFLICT(asset_id) DO NOTHING").bind(&a.id).bind(owner).execute(&mut *tx).await.map_err(internal)?;
     sqlx::query(
@@ -160,7 +164,7 @@ pub async fn enqueue(app: &App, owner: &str, id: &str) -> Result<(), ApiError> {
     Ok(())
 }
 /// All external parsers are kill-on-drop children with bounded stdout and wall time.
-async fn command(
+pub(crate) async fn command(
     program: PathBuf,
     args: Vec<std::ffi::OsString>,
     seconds: u64,
@@ -275,12 +279,10 @@ async fn extract(
     let began = std::time::Instant::now();
     let source = app.media.join(id);
     let ext = name.rsplit('.').next().unwrap_or("").to_lowercase();
-    if ["png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp"].contains(&ext.as_str()) {
-        return Ok(vec![crate::document_parser::Part {
-            location: "Image OCR".into(),
-            text: ocr(&source).await?,
-            filename_only: false,
-        }]);
+    if crate::visual::is_image(name,""){
+        let image=crate::visual::normalize(app,id,work).await?;
+        if !settings.ocr_enabled{return Ok(vec![]);}
+        return Ok(vec![crate::document_parser::Part{location:"Image OCR".into(),text:ocr(&image).await?,filename_only:false}]);
     }
     if ["mp4", "webm", "mkv", "mov", "avi"].contains(&ext.as_str()) {
         let ffmpeg = crate::audio::ffmpeg();
@@ -326,11 +328,11 @@ async fn extract(
                 let hash=Sha256::digest(&bytes).to_vec();
                 if previous_hash.as_ref()==Some(&hash){continue;}previous_hash=Some(hash);
             }
-            parts.push(crate::document_parser::Part {
+            if settings.ocr_enabled{parts.push(crate::document_parser::Part {
                 location: format!("Video {:.2}s", (i - 1) as f64 * interval),
                 text: ocr(&file).await?,
                 filename_only: false,
-            });
+            });}
         }
         *coverage=Some(json!({"duration_seconds":duration,"interval_seconds":interval,"sampled_frames":sampled,"ocr_frames":parts.len(),"max_frames":limit,"duration_known":duration.is_some()}));
         return Ok(parts);
@@ -431,7 +433,7 @@ async fn update_progress(app: &App, job: &str, stage: &str, progress: Option<i64
 /// Bounded recovery includes completed videos/images, not just document assets.
 /// Enqueue rechecks owner policy, AI selection and deduplicates under storage lock.
 pub(crate) async fn recover_missing(app:&App,owner:Option<&str>)->Result<usize,ApiError>{
- let sql=format!("SELECT a.id,COALESCE(m.owner_id,g.owner_id) AS owner_id FROM library_assets a LEFT JOIN library_meetings m ON m.id=a.meeting_id LEFT JOIN library_groups g ON g.id=a.group_id WHERE a.complete=1 AND a.kind IN ('attachment','image','video') AND (a.size<=67108864 OR ({} AND a.size<=?)) AND (m.id IS NULL OR m.deleted=0) AND COALESCE(m.owner_id,g.owner_id) IS NOT NULL AND (? IS NULL OR COALESCE(m.owner_id,g.owner_id)=?) AND NOT EXISTS(SELECT 1 FROM attachment_indexes i WHERE i.asset_id=a.id AND (i.indexed_at>0 OR i.enabled=0)) AND NOT EXISTS(SELECT 1 FROM attachment_jobs j WHERE j.asset_id=a.id) ORDER BY a.rowid DESC LIMIT 500",VIDEO_SQL);
+ let sql=format!("SELECT a.id,COALESCE(m.owner_id,g.owner_id) AS owner_id FROM library_assets a LEFT JOIN library_meetings m ON m.id=a.meeting_id LEFT JOIN library_groups g ON g.id=a.group_id WHERE a.complete=1 AND a.kind IN ('attachment','image','video') AND (a.size<=67108864 OR ({} AND a.size<=?)) AND (m.id IS NULL OR m.deleted=0) AND COALESCE(m.owner_id,g.owner_id) IS NOT NULL AND (? IS NULL OR COALESCE(m.owner_id,g.owner_id)=?) AND NOT EXISTS(SELECT 1 FROM attachment_indexes i WHERE i.asset_id=a.id AND i.enabled=0) AND NOT EXISTS(SELECT 1 FROM attachment_jobs j WHERE j.asset_id=a.id AND j.state IN ('queued','running','cancel_requested','failed')) AND (NOT EXISTS(SELECT 1 FROM attachment_indexes i WHERE i.asset_id=a.id AND i.indexed_at>0) OR ({} AND NOT EXISTS(SELECT 1 FROM attachment_passages p WHERE p.asset_id=a.id AND CASE WHEN json_valid(p.embedding) THEN COALESCE(json_extract(p.embedding,'$.visual_version'),0)>=1 ELSE 0 END))) ORDER BY a.rowid DESC LIMIT 500",VIDEO_SQL,crate::visual::ASSET_SQL);
  let rows=sqlx::query(&sql).bind(video_limit() as i64).bind(owner).bind(owner).fetch_all(&app.db).await.map_err(internal)?;
  let mut admitted=0;for row in rows{let id:String=row.get("id");let owner:String=row.get("owner_id");let asset=crate::library::own_asset(app,&owner,&id).await?;if enqueue_auto(app,&owner,&asset).await?{admitted+=1;}}
  Ok(admitted)
@@ -540,12 +542,22 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
                 }
             }
         }
+        // Keep visual provenance separate from OCR text, including frame seek identity.
+        for part in &mut encoded{
+            let location=part["location"].as_str().unwrap_or("");
+            if is_video(&a.name,&a.kind){
+                if let Some(time)=location.strip_prefix("Video ").and_then(|s|s.strip_suffix('s')).and_then(|s|s.parse::<f64>().ok()){
+                    let interval=video_coverage.as_ref().and_then(|v|v["interval_seconds"].as_f64()).unwrap_or(policy.interval_seconds as f64);
+                    part["source_type"]=json!("video_ocr");part["time"]=json!(time);part["frame_index"]=json!((time/interval).round() as usize+1);
+                }
+            }else if crate::visual::is_image(&a.name,&a.kind){part["source_type"]=json!("image_ocr");}
+        }
         let began = std::time::Instant::now();
         let mut aggregate: Vec<f64> = vec![];
         let mut model_identity = None;
         let mut input_format_name: Option<&'static str> = None;
         let mut embedded_count = 0usize;
-        let total_embeddable = embeddable_indices.len();
+        let mut total_embeddable = embeddable_indices.len();
         if configured && !embeddable_indices.is_empty() {
             let target = total_embeddable.min(max_embed_passages);
             for batch_indices in embeddable_indices[..target].chunks(embed_batch_size) {
@@ -597,6 +609,37 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
                 tokio::task::yield_now().await;
             }
         }
+        let mut visual_count=0usize;let mut visual_total=0usize;
+        if configured&&(crate::visual::is_image(&a.name,&a.kind)||is_video(&a.name,&a.kind)){
+            let mut sources=vec![];
+            if crate::visual::is_image(&a.name,&a.kind){sources.push((work.join("image-visual.png"),None,0));}
+            else{
+                let interval=video_coverage.as_ref().and_then(|v|v["interval_seconds"].as_f64()).unwrap_or(policy.interval_seconds as f64);
+                let mut previous=None;
+                for index in 1..=video_frame_limit(){let path=work.join(format!("frame-{index:03}.png"));if !path.exists(){break;}if policy.skip_similar{use sha2::{Digest,Sha256};let bytes=tokio::fs::read(&path).await.map_err(|_|"visual_frame_unavailable")?;let hash=Sha256::digest(bytes).to_vec();if previous.as_ref()==Some(&hash){continue;}previous=Some(hash);}sources.push((path,Some((index-1) as f64*interval),index));}
+            }
+            visual_total=sources.len();total_embeddable+=visual_total;
+            if visual_total>0{
+                update_progress(app,&job,"checking visual embedding capability",Some(25)).await;
+                let(p,dimensions)=crate::visual::provider(app).await?;
+                let identity=crate::processing::embedding_model_identity(&p);
+                if model_identity.as_ref().is_some_and(|old|old!=&identity)||!aggregate.is_empty()&&aggregate.len()!=dimensions{return Err("visual_and_text_embedding_spaces_differ".into());}
+                if aggregate.is_empty(){aggregate.resize(dimensions,0.);}
+                let capacity=max_embed_passages.saturating_sub(embedded_count);
+                if capacity==0{return Err("visual_embedding_budget_exhausted".into());}
+                for(path,time,index)in sources.into_iter().take(capacity){
+                    if is_canceled(app,&job).await?{return Err("canceled".into());}
+                    if began.elapsed()>Duration::from_secs(900){return Err("visual_embedding_time_budget".into());}
+                    update_progress(app,&job,&format!("visual embedding {visual_count}/{visual_total}"),Some(25+((visual_count*65)/visual_total.max(1)) as i64)).await;
+                    let bytes=tokio::fs::read(&path).await.map_err(|_|"visual_image_unavailable")?;
+                    let vector=crate::visual::embed(app,&p,&bytes,dimensions).await?;
+                    for(total,value)in aggregate.iter_mut().zip(&vector){*total+=value;}
+                    let source=if time.is_some(){"video"}else{"image"};
+                    encoded.push(json!({"source_type":source,"time":time,"frame_index":index,"location":time.map(|t|format!("Video {t:.2}s")).unwrap_or_else(||"Attached image".into()),"text":"Visual similarity evidence only; image contents have not been transcribed or described.","embedding":vector}));
+                    visual_count+=1;embedded_count+=1;model_identity=Some(identity.clone());
+                }
+            }
+        }
         update_progress(app, &job, "saving", Some(96)).await;
         let serialized_passages = json!(encoded).to_string();
         if serialized_passages.len() > 32 * 1024 * 1024 {
@@ -613,7 +656,8 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
                 "embedded_passages": embedded_count,
                 "total_passages": total_embeddable,
                 "complete": embedded_count == total_embeddable,
-                "video_coverage":video_coverage.clone()
+                "video_coverage":video_coverage.clone(),
+                "visual_version":if visual_total>0{1}else{0},"visual_embedded":visual_count,"visual_total":visual_total
             })
             .to_string()
         });
@@ -699,5 +743,20 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
   sqlx::query("UPDATE library_meetings SET content=? WHERE id='m'").bind(json!({"transcripts":[],"notes":{},"summary":null,"metadata":{}}).to_string()).execute(&app.db).await.unwrap();
   assert_eq!(recover_missing(&app,Some(&owner)).await.unwrap(),1);assert_eq!(recover_missing(&app,Some(&owner)).await.unwrap(),0);
   assert_eq!(sqlx::query_scalar::<_,String>("SELECT asset_id FROM attachment_jobs").fetch_one(&app.db).await.unwrap(),"video");app.close().await;
+ }
+}
+
+#[cfg(test)]mod visual_upgrade_tests{
+ use super::*;
+ #[tokio::test]async fn legacy_ocr_receipts_upgrade_once_and_keep_ai_opt_out(){
+  let temp=tempfile::tempdir().unwrap();let app=App::open(&temp.path().join("upgrade.sqlite3")).await.unwrap();app.bootstrap("admin","synthetic-upgrade-password".into()).await.unwrap();let owner:String=sqlx::query_scalar("SELECT id FROM users WHERE username='admin'").fetch_one(&app.db).await.unwrap();
+  sqlx::query("INSERT INTO library_meetings(id,owner_id,recording_id,title,created_at,duration,status,content,manifest_hash) VALUES('m',?,'r','Test','2026-01-01',1,'ready',?,'hash')").bind(&owner).bind(json!({"transcripts":[],"notes":{},"summary":null,"metadata":{}}).to_string()).execute(&app.db).await.unwrap();
+  sqlx::query("INSERT INTO library_assets(id,meeting_id,asset_key,name,kind,size,sha256,complete) VALUES('a','m','a','photo.avif','attachment',3,'fixture',1)").execute(&app.db).await.unwrap();
+  sqlx::query("INSERT INTO attachment_indexes(asset_id,owner_id,text,enabled,indexed_at) VALUES('a',?,'',1,1)").bind(&owner).execute(&app.db).await.unwrap();
+  sqlx::query("INSERT INTO attachment_passages(asset_id,passages,embedding) VALUES('a','[]',NULL)").execute(&app.db).await.unwrap();
+  sqlx::query("INSERT INTO attachment_jobs(id,owner_id,asset_id,state,created_at) VALUES('old',?,'a','done',1)").bind(&owner).execute(&app.db).await.unwrap();
+  assert_eq!(recover_missing(&app,Some(&owner)).await.unwrap(),1);assert_eq!(recover_missing(&app,Some(&owner)).await.unwrap(),0);
+  sqlx::query("UPDATE attachment_jobs SET state='done'").execute(&app.db).await.unwrap();sqlx::query("UPDATE attachment_passages SET embedding=? WHERE asset_id='a'").bind(json!({"visual_version":1}).to_string()).execute(&app.db).await.unwrap();assert_eq!(recover_missing(&app,Some(&owner)).await.unwrap(),0);
+  sqlx::query("UPDATE attachment_passages SET embedding=NULL WHERE asset_id='a'").execute(&app.db).await.unwrap();sqlx::query("UPDATE attachment_indexes SET enabled=0 WHERE asset_id='a'").execute(&app.db).await.unwrap();assert_eq!(recover_missing(&app,Some(&owner)).await.unwrap(),0);app.close().await;
  }
 }

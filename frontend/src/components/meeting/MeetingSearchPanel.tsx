@@ -1,4 +1,5 @@
 "use client";
+import {isRemoteLibrary} from '@/lib/library-session';
 import { AttachmentPreview } from "@/components/AttachmentPreview";
 import { SearchImagePreview } from "@/components/SearchImagePreview";
 import { SearchVideoPreview } from "@/components/SearchVideoPreview";
@@ -291,7 +292,7 @@ export function MeetingSearchPanel({ meetingId }: { meetingId: string }) {
           >
             <Link
               className="text-xs text-af-accent underline"
-              href={`/meeting-details?id=${encodeURIComponent(meetingId)}${hit.kind === "attachment" ? `&section=attachments&attachment=${encodeURIComponent(hit.attachmentId||"")}&chunk=${encodeURIComponent(hit.id)}` : hit.kind === "image" ? `&image=${encodeURIComponent(hit.id)}` : hit.kind === "video" ? "&play=1" : `&t=${encodeURIComponent(hit.id)}`}${hit.time == null ? "" : `&ts=${hit.time}`}`}
+              href={`/meeting-details?id=${encodeURIComponent(meetingId)}${(hit.kind === "attachment" || hit.kind === "image" && isRemoteLibrary() && hit.attachmentId) ? `&section=attachments&attachment=${encodeURIComponent(hit.attachmentId||"")}&chunk=${encodeURIComponent(hit.id)}` : hit.kind === "image" ? `&image=${encodeURIComponent(hit.id)}` : hit.kind === "video" ? "&play=1" : `&t=${encodeURIComponent(hit.id)}`}${hit.time == null ? "" : `&ts=${hit.time}`}`}
             >
               {hit.time == null
                 ? (hit.kind === "attachment" ? "Open attachment" : "Open segment")

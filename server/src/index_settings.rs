@@ -37,11 +37,11 @@ impl Settings {
     pub fn allows(&self, name: &str, kind: &str) -> bool {
         let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
         if kind == "video" || ["mp4", "webm", "mkv", "mov", "avi"].contains(&ext.as_str()) {
-            self.video_enabled && self.ocr_enabled
+            self.video_enabled
         } else if kind == "image"
-            || ["png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp"].contains(&ext.as_str())
+            || ["png", "jpg", "jpeg", "webp", "avif", "gif", "heic", "heif", "tif", "tiff", "bmp"].contains(&ext.as_str())
         {
-            self.image_enabled && self.ocr_enabled
+            self.image_enabled
         } else {
             self.document_enabled
         }
@@ -74,7 +74,7 @@ mod tests {
         s.video_enabled = true;
         assert!(s.allows("clip.mp4", "video"));
         s.ocr_enabled = false;
-        assert!(!s.allows("clip.mp4", "video"));
+        assert!(s.allows("clip.mp4", "video"));
         s.document_enabled = false;
         assert!(!s.allows("report.csv", "attachment"));
         s.interval_seconds = 0;

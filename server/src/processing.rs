@@ -172,7 +172,8 @@ async fn test_provider(State(app):State<App>,headers:HeaderMap,Json(mut p):Json<
  let value=json_response(response).await.map_err(|_|ApiError(StatusCode::BAD_GATEWAY,"endpoint_model_list_failed"))?;
  let items=value["data"].as_array().or(value["models"].as_array()).ok_or(ApiError(StatusCode::BAD_GATEWAY,"endpoint_model_list_invalid"))?;
  let mut models=items.iter().filter_map(|v|v["id"].as_str().or(v["name"].as_str()).or(v["model"].as_str()).or(v.as_str())).filter(|s|!s.is_empty()&&s.len()<=256).take(10000).map(str::to_owned).collect::<Vec<_>>();models.sort();models.dedup();
- Ok(Json(json!({"connected":true,"models":models,"inferenceTested":false})))
+ let visual=if p.kind=="embed"&&!p.model.is_empty(){let _permit=acquire_inference(&app,true).await?;let _lease=app.runtimes.acquire(&p).await.map_err(internal)?;Some(crate::visual::probe(&p).await)}else{None};
+ Ok(Json(json!({"connected":true,"models":models,"inferenceTested":visual.is_some(),"imageEmbeddingsSupported":visual.as_ref().map(|r|r.is_ok()),"imageEmbeddingError":visual.and_then(|r|r.err())})))
 }
 
 async fn save_provider(
@@ -563,7 +564,7 @@ pub(crate) async fn queue_automatic(
     sqlx::query("INSERT INTO processing_jobs(id,owner_id,meeting_id,kind,provider,revision,state,error,created_at) VALUES(?,?,?,?,?,?,?,?,?)").bind(Uuid::new_v4().to_string()).bind(owner).bind(id).bind(kind).bind(provider.unwrap_or_else(||"{}".into())).bind(revision).bind(state).bind(error).bind(now()).execute(&app.db).await.map_err(internal)?;
     Ok(())
 }
-async fn acquire_inference(
+pub(crate) async fn acquire_inference(
     app: &App,
     interactive: bool,
 ) -> Result<tokio::sync::OwnedSemaphorePermit, ApiError> {

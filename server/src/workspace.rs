@@ -600,7 +600,7 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
                     continue;
                 }
                 let Some(asset_row) = sqlx::query(
-                    "SELECT name,meeting_id,group_id FROM library_assets WHERE id=?",
+                    "SELECT name,kind,meeting_id,group_id,audio_time FROM library_assets WHERE id=?",
                 )
                 .bind(&id)
                 .fetch_optional(&app.db)
@@ -706,16 +706,20 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
                         .take(1800)
                         .collect::<String>();
                     let location = part["location"].as_str().map(str::to_owned);
-                    let is_ocr = snippet.starts_with("OCR (may contain recognition errors)")
+                    let visual=matches!(part["source_type"].as_str(),Some("image"|"video"));
+                    let visual_kind=part["source_type"].as_str().unwrap_or("attachment");
+                    let source_video=crate::documents::is_video(&name,asset_row.get::<String,_>("kind").as_str());
+                    let frame_index=part["frame_index"].as_u64().unwrap_or_else(||part["time"].as_f64().and_then(|time|saved_embedding.as_ref().and_then(|m|m["video_coverage"]["interval_seconds"].as_f64()).filter(|i|*i>0.).map(|interval|(time/interval).round()as u64+1)).unwrap_or(part_index as u64));
+                    let is_ocr = !visual && (snippet.starts_with("OCR (may contain recognition errors)")
                         || location
                             .as_deref()
-                            .is_some_and(|l| l.starts_with("Video ") || l.starts_with("Image "));
-                    let ranking_kind = if is_ocr { "video_ocr" } else { "attachment" };
+                            .is_some_and(|l| l.starts_with("Video ") || l.starts_with("Image ")));
+                    let ranking_kind = if visual{visual_kind}else if is_ocr { "video_ocr" } else { "attachment" };
                     if is_ocr && !query.trim().is_empty() && !crate::ranking::useful_ocr(&snippet, query) {
                         continue;
                     }
                     let filename_only=part["filename_only"].as_bool()==Some(true) || location.as_deref().is_some_and(|l|l.starts_with("Filename only"));
-                    let suppress_semantic = filename_only || (!is_ocr && is_low_semantic_attachment_text(&snippet));
+                    let suppress_semantic = !visual&&(filename_only || (!is_ocr && is_low_semantic_attachment_text(&snippet)));
                     let raw_vector = if compatible && !suppress_semantic {
                         if let Some((_, query_vec)) = &embedding {
                             if let Some(vec) = part["embedding"].as_array().and_then(|v| json_vec_f32(v)) {
@@ -736,15 +740,15 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
                         evidence: Evidence {
                             meeting_id: meeting.clone().unwrap_or_default(),
                             meeting_title: meeting_title.clone().unwrap_or_else(|| name.clone()),
-                            source_type: "attachment".into(),
+                            source_type: if visual{visual_kind.into()}else if is_ocr{if source_video{"video".into()}else{"image".into()}}else{"attachment".into()},
                             location,
                             snippet,
                             transcript_id: None,
-                            audio_start_time: None,
+                            audio_start_time: if visual||is_ocr{part["time"].as_f64().or_else(||asset_row.get::<Option<f64>,_>("audio_time"))}else{None},
                             attachment_id: Some(id.clone()),
                             group_id: group.clone(),
                             filename: Some(name.clone()),
-                            chunk_id: Some(format!("{id}:{part_index}")),
+                            chunk_id: Some(if source_video&&(visual||is_ocr){format!("{id}:frame:{frame_index}")}else{format!("{id}:{part_index}")}),
                             speaker: None,
                             timestamp: None,
                         },
@@ -799,7 +803,7 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
     output.sort_by(|a, b| score(b).total_cmp(&score(a)));
     let mut seen_attachments = std::collections::HashSet::new();
     output.retain(|c| match &c.evidence.attachment_id {
-        Some(id) => seen_attachments.insert(id.clone()),
+        Some(id) => seen_attachments.insert(if c.evidence.source_type=="video"{format!("{id}:{}",c.evidence.location.as_deref().unwrap_or(""))}else{id.clone()}),
         None => true,
     });
     output.truncate(scope.limit.unwrap_or(30).clamp(1, 100));
@@ -1358,7 +1362,7 @@ async fn index_detail(
             let text: String = row.get("text");
             if let Some(parts) = parts {
                 return Ok(Json(
-                    json!({"aiEnabled":row.get::<i64,_>("enabled")!=0,"status":"indexed","videoCoverage":embedding_meta.as_ref().and_then(|m|m.get("video_coverage")),"incompleteCoverage":incomplete_coverage,"embeddedPassages":embedded_passages,"totalPassages":total_passages,"chunks":parts.iter().enumerate().map(|(i,p)|json!({"id":format!("{id}:{i}"),"location":p["location"],"text":p["text"],"filename_only":p["filename_only"].as_bool().unwrap_or(false),"time":p["location"].as_str().and_then(|s|s.strip_prefix("Video ")).and_then(|s|s.strip_suffix('s')).and_then(|s|s.parse::<f64>().ok()),"preview":false})).collect::<Vec<_>>()}),
+                    json!({"aiEnabled":row.get::<i64,_>("enabled")!=0,"status":"indexed","videoCoverage":embedding_meta.as_ref().and_then(|m|m.get("video_coverage")),"visualVersion":embedding_meta.as_ref().and_then(|m|m.get("visual_version")),"visualEmbedded":embedding_meta.as_ref().and_then(|m|m.get("visual_embedded")),"visualTotal":embedding_meta.as_ref().and_then(|m|m.get("visual_total")),"incompleteCoverage":incomplete_coverage,"embeddedPassages":embedded_passages,"totalPassages":total_passages,"chunks":parts.iter().enumerate().map(|(i,p)|json!({"id":if p["source_type"]=="video"||p["source_type"]=="video_ocr"{format!("{id}:frame:{}",p["frame_index"].as_u64().unwrap_or(i as u64))}else{format!("{id}:{i}")},"sourceType":p["source_type"],"location":p["location"],"text":p["text"],"filename_only":p["filename_only"].as_bool().unwrap_or(false),"time":p["location"].as_str().and_then(|s|s.strip_prefix("Video ")).and_then(|s|s.strip_suffix('s')).and_then(|s|s.parse::<f64>().ok()),"preview":false})).collect::<Vec<_>>()}),
                 ));
             }
             json!({"aiEnabled":row.get::<i64,_>("enabled")!=0,"status":if row.get::<i64,_>("indexed_at")>0{"indexed"}else{"stored"},"chunks":text.chars().collect::<Vec<_>>().chunks(1800).enumerate().map(|(index,part)|json!({"id":format!("{id}:{index}"),"location":format!("Text chunk {}",index+1),"text":part.iter().collect::<String>(),"time":null,"preview":false})).collect::<Vec<_>>()})
@@ -1387,4 +1391,22 @@ async fn index_stats(State(app):State<App>,headers:HeaderMap)->Result<Json<Value
 
 #[cfg(test)]mod attachment_semantic_quality {use super::*;
  #[test]fn short_names_are_evidence_but_numeric_identifiers_are_not(){assert!(!is_low_semantic_attachment_text("Boston"));assert!(!is_low_semantic_attachment_text("Boston, MA"));assert!(is_low_semantic_attachment_text("550e8400-e29b-41d4-a716-446655440000"));assert!(is_low_semantic_attachment_text("855,5286.400,99.787,2997.802,2997.908,99.927"));}
+}
+
+#[cfg(test)]mod visual_retrieval_tests{
+ use super::*;
+ #[tokio::test]async fn visual_hits_keep_type_time_scope_and_ai_opt_out(){
+  let provider=axum::Router::new().route("/v1/embeddings",axum::routing::post(||async{Json(json!({"data":[{"index":0,"embedding":[1.,0.]}]}))}));let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();let address=format!("http://{}/v1",listener.local_addr().unwrap());let task=tokio::spawn(async move{axum::serve(listener,provider).await.unwrap()});
+  let temp=tempfile::tempdir().unwrap();let app=App::open(&temp.path().join("visual.sqlite3")).await.unwrap();app.bootstrap("admin","synthetic-test-password".into()).await.unwrap();let owner:String=sqlx::query_scalar("SELECT id FROM users WHERE username='admin'").fetch_one(&app.db).await.unwrap();
+  let p=crate::processing::Provider{id:"embed".into(),kind:"embed".into(),protocol:"openai".into(),base_url:address,model:"test".into(),api_key:None,idle_seconds:0,options:json!({}),request:Value::Null};let identity=crate::processing::embedding_model_identity(&p);
+  sqlx::query("INSERT INTO model_providers(id,kind,config) VALUES('embed','embed',?)").bind(serde_json::to_string(&p).unwrap()).execute(&app.db).await.unwrap();
+  sqlx::query("INSERT INTO library_meetings(id,owner_id,recording_id,title,created_at,duration,status,content,manifest_hash) VALUES('m',?,'r','Test','2026-01-01',20,'ready',?,'hash')").bind(&owner).bind(json!({"transcripts":[],"notes":{},"summary":null,"metadata":{}}).to_string()).execute(&app.db).await.unwrap();
+  for(id,kind,time)in[("picture","image",None),("clip","video",Some(12.5))]{
+   sqlx::query("INSERT INTO library_assets(id,meeting_id,asset_key,name,kind,size,sha256,complete) VALUES(?,'m',?,?,?,1,'fixture',1)").bind(id).bind(id).bind(format!("{id}.png")).bind(kind).execute(&app.db).await.unwrap();
+   sqlx::query("INSERT INTO attachment_indexes(asset_id,owner_id,text,enabled,indexed_at) VALUES(?,?,'',1,1)").bind(id).bind(&owner).execute(&app.db).await.unwrap();
+   sqlx::query("INSERT INTO attachment_passages(asset_id,passages,embedding) VALUES(?,?,?)").bind(id).bind(json!([{"source_type":kind,"frame_index":3,"time":time,"location":"Visual match","text":"Visual similarity evidence only; contents not described.","embedding":[1.,0.]}]).to_string()).bind(json!({"model_identity":identity,"vector":[1.,0.],"visual_version":1}).to_string()).execute(&app.db).await.unwrap();
+  }
+  for(kind,id)in[("image","picture"),("video","clip")]{let scope=Scope{mode:"hybrid".into(),query:"dog".into(),meeting_id:Some("m".into()),source_kinds:Some(vec![kind.into()]),..Default::default()};let hits=evidence(&app,&owner,&scope).await.unwrap();assert_eq!(hits.len(),1);assert_eq!(hits[0].source_type,kind);assert_eq!(hits[0].attachment_id.as_deref(),Some(id));if kind=="video"{assert_eq!(hits[0].audio_start_time,Some(12.5));assert_eq!(hits[0].chunk_id.as_deref(),Some("clip:frame:3"));}assert!(evidence(&app,"another-account",&scope).await.unwrap().is_empty());}
+  sqlx::query("UPDATE attachment_indexes SET enabled=0").execute(&app.db).await.unwrap();let scope=Scope{mode:"hybrid".into(),query:"dog".into(),..Default::default()};assert!(evidence(&app,&owner,&scope).await.unwrap().is_empty());app.close().await;task.abort();
+ }
 }

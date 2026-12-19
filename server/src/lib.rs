@@ -37,6 +37,7 @@ mod voices;
 pub mod voice_runtime;
 mod mcp_settings;
 pub mod documents;
+mod visual;
 mod document_parser;
 pub mod sqlite_temp;
 #[path = "../../frontend/src-tauri/src/embeddings/ranking.rs"]
@@ -287,6 +288,7 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/me/password", post(change_password))
         .merge(library::routes())
         .merge(processing::routes())
+        .merge(visual::routes())
         .merge(batches::routes())
         .merge(workspace::routes()).merge(voices::routes()).merge(mcp_settings::routes())
         .layer(axum::middleware::from_fn_with_state(

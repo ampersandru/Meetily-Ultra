@@ -113,3 +113,11 @@ reported existing video after server deployment, confirm a video job appears and
 video OCR passages/coverage are shown separately from transcript indexing. Verify
 larger videos, explicit AI opt-out, no-text frames and deployment FFprobe/OCR tools.
 This does not implement visual image embeddings or establish deployed OCR accuracy.
+
+
+Visual image/video embeddings are now implemented for qualified OpenAI-compatible
+endpoints, separately from optional OCR. Approved real cat/dog/AVIF fixtures and a
+short generated video passed worker + hybrid retrieval + preview tests. Rebuild
+the server/client and verify the existing 24-minute meeting upgrades from OCR-only
+receipts to visual vectors. PDF page-image embeddings, exact decoded PTS,
+perceptual duplicate filtering and managed server vision model lifecycle remain open.

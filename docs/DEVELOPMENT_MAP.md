@@ -718,3 +718,10 @@ are owned by `server/src/documents.rs`; importer inheritance by `server_transfer
 Separate video coverage appears in `meeting/MeetingIndexDetails.tsx` through the
 shared command adapter. Diagnosis, regression fixtures and deployment limits:
 [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md#video-admission-and-policy-inheritance-repair).
+
+
+Server visual inference, real-image capability probing and authenticated frame
+previews are owned by `server/src/visual.rs`; durable visual passage writes are in
+`documents.rs`, typed modality retrieval in `workspace.rs`, and shared navigation
+in `remote-workspace.ts` / `SearchImagePreview.tsx`. Qualification and remaining
+limits: [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md#actual-visual-imagevideo-embedding-parity).

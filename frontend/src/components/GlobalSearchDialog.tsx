@@ -292,9 +292,10 @@ export default function GlobalSearchDialog() {
           ? go(meetingLink(result.meetingId, { transcriptId: result.transcriptId ?? (result.kind === 'transcript' ? result.id : undefined), time: result.audioStartTime }))
           : undefined;
       case 'video':
-        return result.meetingId ? go(meetingLink(result.meetingId,{time:result.audioStartTime})+'&play=1') : undefined;
+        return result.meetingId ? go(meetingLink(result.meetingId,{time:result.audioStartTime})+'&play=1') : result.groupId?go(`/groups?id=${encodeURIComponent(result.groupId)}&section=attachments&attachment=${encodeURIComponent(result.transcriptId??'')}&chunk=${encodeURIComponent(result.id)}`):undefined;
       case 'image':
-        return result.meetingId ? go(meetingLink(result.meetingId,{time:result.audioStartTime})+`&image=${encodeURIComponent(result.id)}`) : undefined;
+        if(isRemoteLibrary()&&result.transcriptId){const params=new URLSearchParams({id:result.meetingId||result.groupId||'',section:'attachments',attachment:result.transcriptId});return go(`${result.meetingId?'/meeting-details':'/groups'}?${params}`);}
+        return result.meetingId ? go(meetingLink(result.meetingId,{time:result.audioStartTime})+`&image=${encodeURIComponent(result.id)}`) : result.groupId?go(`/groups?id=${encodeURIComponent(result.groupId)}&section=attachments&attachment=${encodeURIComponent(result.id)}`):undefined;
       case 'notes':
         return result.meetingId ? go(meetingLink(result.meetingId)+'&section=notes') : undefined;
       case 'action':

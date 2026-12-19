@@ -737,3 +737,53 @@ unchecked-option inheritance, bounded duration-aware sampling and separate video
 status/retry DTOs. No private recording is committed. Real deployed frame OCR and
 remote model execution remain acceptance checks after updating the server. This
 is OCR text indexing, not visual image embeddings.
+
+
+### Actual visual image/video embedding parity
+
+The earlier OCR-only server path was not equivalent to the released desktop
+visual backend. Live inspection found 297 sampled frames at five-second intervals
+covering the 24-minute meeting, but only 91 OCR passages; most attached photos had
+zero text vectors, and AVIF was filename-only. Sampling success and an OCR receipt
+therefore did not establish visual indexing. That explains missing dog/cat image
+matches without blaming endpoint configuration.
+
+`server/src/visual.rs` now uses the desktop OpenAI-compatible image `content` input
+with inline PNG data, the selected embedding provider, shared inference leases and
+model-space identity. Real distinct-image/invalid-image probes verify capability
+and text/image dimensions. Selected-provider failure retains the prior index;
+there is no silent fallback to text/OCR. Images normalize through bounded FFmpeg
+(including AVIF); sampled video frames receive their own visual vectors. OCR remains
+optional and contributes separately labeled text. Per-passage source type, frame
+identity and playback time survive retrieval. Raw visual evidence is labeled as
+similarity evidence, never an invented caption for Ask AI.
+
+Typed image/video candidates use native modality calibration and avoid OCR-quality
+filters intended for text. Scope and AI opt-out checks precede exposure. Search
+DTOs preserve image asset IDs and video frame IDs/times; previews use authenticated
+owned-asset reads and a bounded two-child frame decoder. Attached pictures open
+attachment previews without being duplicated into the screenshot gallery. Model
+settings report actual image capability, and index details distinguish old OCR-only
+receipts from visual counts.
+
+Versioned visual receipts trigger one-time startup/settings recovery for existing
+successful OCR-only image/video indexes, including filename-only AVIF. Active work,
+AI-disabled assets and failed retries are preserved; explicit Reindex everything
+remains available. Both server and desktop must be rebuilt; the Windows installer
+alone cannot add vectors to the existing deployed server.
+
+Compatibility was checked against the user-authorized endpoint with and without
+`/v1`: both embedding paths returned 768-dimensional text/image vectors and rejected
+invalid image bytes; `/v1` supports model discovery and remains recommended. With
+explicit approval for meeting-derived fixtures, the actual new Rust worker and
+hybrid retrieval ranked the matching cat, dog and AVIF-car pictures first without
+OCR/filename hints. A generated short cat/dog video verified matching-frame time
+and authenticated PNG preview generation. These opt-in tests use environment-only
+credentials and ignored diagnostic fixtures, never committed media/databases/keys.
+The full 24-minute video was inspected for coverage, not re-embedded locally.
+
+Remaining limits: PDF page-image visual embeddings, exact original decoded-frame
+PTS/perceptual duplicate suppression parity, managed local server vision runtimes
+and cross-platform hardware qualification remain open. Current server visual
+inference requires an image-capable OpenAI-compatible selected endpoint. Ollama's
+text embedding protocol is not silently treated as a qualified image protocol.

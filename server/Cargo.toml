@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 anyhow = "1.0"
+base64 = "0.22"
 quick-xml = "=0.39.4"
 pdf-extract = "=0.12.1"
 zip = { version = "2.2", default-features = false, features = ["deflate"] }

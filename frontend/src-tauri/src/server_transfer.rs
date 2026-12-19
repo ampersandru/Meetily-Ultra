@@ -484,7 +484,7 @@ pub(crate) async fn queue_import<R:tauri::Runtime>(app:tauri::AppHandle<R>,meeti
 
 fn apply_import_video_request(metadata:&mut Value,video:bool){if video{metadata["remote_video_frames"]=json!(true);}}
 fn validate_import_policy(policy:&Value,video_frames:bool)->Result<(),String>{
- if video_frames&&(policy["data"]["videoEnabled"]!=true||policy["data"]["ocrEnabled"]==false){return Err("Enable Index video frames and OCR in server Indexing settings, save, then retry import.".into());}
+ if video_frames&&(policy["data"]["videoEnabled"]!=true){return Err("Enable Index video frames in server Indexing settings, save, then retry import.".into());}
  Ok(())
 }
 #[cfg(test)]mod import_policy_tests{
@@ -493,7 +493,7 @@ fn validate_import_policy(policy:&Value,video_frames:bool)->Result<(),String>{
  #[test]fn connected_import_uses_server_opt_in_without_changing_local_policy(){
   assert!(validate_import_policy(&json!({"data":null}),true).is_err());
   assert!(validate_import_policy(&json!({"data":{"videoEnabled":true}}),true).is_ok());
-  assert!(validate_import_policy(&json!({"data":{"videoEnabled":true,"ocrEnabled":false}}),true).is_err());
+  assert!(validate_import_policy(&json!({"data":{"videoEnabled":true,"ocrEnabled":false}}),true).is_ok());
   assert!(validate_import_policy(&json!({"data":null}),false).is_ok());
  }
 }

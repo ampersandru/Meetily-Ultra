@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
 import { invoke, convertFileSrc } from "@/lib/desktop-api";
+import {isRemoteLibrary,isLocalCapture} from "@/lib/library-session";
 import { ImageIcon } from "lucide-react";
 export function SearchImagePreview({
   meetingId,
@@ -13,6 +14,10 @@ export function SearchImagePreview({
   useEffect(() => {
     let active = true;
     setPath(null);
+    if(isRemoteLibrary()&&!isLocalCapture(meetingId)){
+      void invoke<string>("get_search_image_preview",{meetingId,imageId}).then(value=>{if(active)setPath(value);}).catch(()=>{});
+      return()=>{active=false;};
+    }
     void invoke<Array<{ id: string; path: string }>>("list_meeting_images", {
       meetingId,
       live: false,
