@@ -68,11 +68,15 @@ pub async fn enqueue_auto(
     owner: &str,
     a: &meetily_server_client::library::Asset,
 ) -> Result<bool, ApiError> {
-    if !a.complete || a.size > 64 * 1024 * 1024 || a.kind != "attachment" || is_sidecar(a) {
+    if !a.complete || a.size > 64 * 1024 * 1024 || !["attachment","image","video"].contains(&a.kind.as_str()) || is_sidecar(a) {
         return Ok(false);
     }
-    if !auto_index_enabled(app, owner).await? {
+    if !crate::index_settings::load(app,owner).await?.allows(&a.name,&a.kind) || !auto_index_enabled(app, owner).await? {
         return Ok(false);
+    }
+    if a.kind=="video"{
+        let meeting_id:Option<String>=sqlx::query_scalar("SELECT meeting_id FROM library_assets WHERE id=?").bind(&a.id).fetch_one(&app.db).await.map_err(internal)?;
+        if let Some(id)=meeting_id{let meeting=crate::library::owned(app,owner,&id).await?;if meeting.content.metadata["remote_video_frames"]==false{return Ok(false);}}
     }
     let _lock = app.storage.lock().await;
     let existing_index: Option<(i64, i64)> = sqlx::query_as(
@@ -254,6 +258,7 @@ async fn extract(
     id: &str,
     name: &str,
     work: &Path,
+    settings: &crate::index_settings::Settings,
 ) -> Result<Vec<crate::document_parser::Part>, String> {
     let began = std::time::Instant::now();
     let source = app.media.join(id);
@@ -267,24 +272,31 @@ async fn extract(
     }
     if ["mp4", "webm", "mkv", "mov", "avi"].contains(&ext.as_str()) {
         let ffmpeg = crate::audio::ffmpeg();
-        command(
-            ffmpeg,
-            vec![
+        let mut decode:Vec<std::ffi::OsString>=vec![];
+        if settings.decode_device!="cpu"{
+            decode.extend(["-hwaccel".into(),if settings.decode_device=="gpu"{"cuda".into()}else{"auto".into()}]);
+            if !settings.gpu_device.is_empty(){decode.extend(["-hwaccel_device".into(),settings.gpu_device.clone().into()]);}
+        }
+        let args:Vec<std::ffi::OsString>=vec![
                 "-nostdin".into(),
+                "-y".into(),
                 "-v".into(),
                 "error".into(),
                 "-i".into(),
                 source.as_os_str().into(),
                 "-vf".into(),
-                "fps=1/30,scale=1280:-2".into(),
+                format!("fps=1/{},scale=1280:-2",settings.interval_seconds).into(),
                 "-frames:v".into(),
                 "120".into(),
                 work.join("frame-%03d.png").into_os_string(),
-            ],
-            120,
-        )
-        .await?;
+];
+        decode.extend(args.clone());
+        if let Err(error)=command(ffmpeg.clone(),decode,120).await{
+            if settings.decode_device=="cpu"||!settings.cpu_fallback{return Err(error);}
+            command(ffmpeg,args,120).await?;
+        }
         let mut parts = vec![];
+        let mut previous_hash=None;
         for i in 1..=120 {
             if began.elapsed() > Duration::from_secs(600) {
                 return Err("attachment_ocr_time_budget".into());
@@ -293,8 +305,14 @@ async fn extract(
             if !file.exists() {
                 break;
             }
+            if settings.skip_similar{
+                use sha2::{Digest,Sha256};
+                let bytes=tokio::fs::read(&file).await.map_err(|_|"video_frame_unavailable")?;
+                let hash=Sha256::digest(&bytes).to_vec();
+                if previous_hash.as_ref()==Some(&hash){continue;}previous_hash=Some(hash);
+            }
             parts.push(crate::document_parser::Part {
-                location: format!("Video {}s", (i - 1) * 30),
+                location: format!("Video {}s", (i - 1) * settings.interval_seconds),
                 text: ocr(&file).await?,
                 filename_only: false,
             });
@@ -321,7 +339,7 @@ async fn extract(
     }
     let parts: Vec<crate::document_parser::Part> =
         serde_json::from_value(value["parts"].clone()).map_err(|_| "document_passages_invalid")?;
-    if ext == "pdf" && parts.iter().all(|p| p.text.trim().is_empty()) {
+    if settings.ocr_enabled && ext == "pdf" && parts.iter().all(|p| p.text.trim().is_empty()) {
         command(
             "pdftoppm".into(),
             vec![
@@ -471,7 +489,9 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
             .unwrap_or(1_000)
             .clamp(1, max_passages);
 
-        let parts = extract(app, &asset, &a.name, &work).await?;
+        let policy=crate::index_settings::load(app,&owner).await.map_err(|_|"indexing_settings_unavailable")?;
+        if !policy.allows(&a.name,&a.kind){return Err("indexing_disabled_for_source_in_settings".into());}
+        let parts = extract(app, &asset, &a.name, &work,&policy).await?;
         if is_canceled(app, &job).await? {
             return Err("canceled".into());
         }
@@ -489,6 +509,7 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
                 .fetch_one(&app.db)
                 .await
                 .map_err(|_| "provider_lookup_failed")?;
+        let configured=configured&&policy.semantic_search_enabled;
         let mut encoded = vec![];
         let mut embeddable_indices = vec![];
         for part in &parts {

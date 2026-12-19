@@ -337,6 +337,7 @@ pub async fn transcribe_youtube_url_command<R: Runtime>(
 
     let activity=crate::activity::start("YouTube import");
     let options=processing.unwrap_or_default();
+    let server_destination=crate::server_transfer::import_destination(options.index_video_frames).await?;
     let info=fetch_youtube_info(&app,&url_clone).await.map_err(|e|e.to_string())?;
     let video_title=title.filter(|t|!t.trim().is_empty()).unwrap_or(info.title);
     let date=if options.use_file_date {
@@ -371,6 +372,11 @@ pub async fn transcribe_youtube_url_command<R: Runtime>(
 
     let pool=app.state::<crate::state::AppState>().db_manager.pool().clone();
     crate::media_index::set_meeting_video(&pool,&result.meeting_id,options.index_video_frames).await.map_err(|e|e.to_string())?;
+    if let Some(destination)=server_destination{
+      activity.stage("Preparing verified server transfer");
+      crate::server_transfer::queue_import(app_clone,result.meeting_id.clone(),destination,options.summary,options.reindex,options.index_video_frames).await?;
+      return Ok(result);
+    }
     if options.index_video_frames && !crate::media_index::load(&pool).await.map_err(|e|e.to_string())?.video_enabled {return Err("Transcription saved; enable video indexing in Indexing settings and reindex the meeting".into());}
     crate::activity::checkpoint().await.map_err(|e|e.to_string())?;
     if options.summary || options.reindex || options.index_video_frames {

@@ -614,3 +614,47 @@ verification because the platform list omitted it. Both resource lists now
 include it; the checksum/version payload checks remain mandatory. Qualification
 of the rebuilt installer is performed by the build worker, not inferred from
 successful compilation or a staged runtime file.
+
+
+### Shared indexing options and activity history
+
+`preferences/indexing` is a revisioned, account-owned policy read by the shared
+browser/desktop form, native connected-YouTube preflight, and server extraction
+workers. It restores semantic-search/default-mode, document/image OCR/video
+controls, frame interval, duplicate-frame skipping, decoder/GPU adapter and CPU
+fallback. Settings refresh on focus/polling while clean; another client's update
+never silently replaces unsaved edits. Conflicting saves require reload. Local
+library model/download/index preferences are not overwritten.
+
+Connected YouTube imports pin their original destination before download, validate
+video/OCR opt-in before expensive work, then persist a verified transfer snapshot
+and defer summary/indexing to the server. Imported video, explicit summary/index
+choices and optional cleanup receipts travel through the existing durable queue.
+Closing the WebView cannot own package preparation. After import, the connected
+view returns to the server library rather than opening a local ID on the server.
+Standalone import processing is unchanged. Ordinary batch-file import still uses
+its existing native post-processing path; broad server batch-import parity is open.
+
+Server video extraction uses the configured interval (up to 120 frames), validated
+FFmpeg decode arguments, explicit CPU fallback and original sample timestamps.
+Duplicate suppression currently skips identical PNG frames, not near-identical
+perceptual frames. Image/video/scanned-PDF OCR needs deployment tools. True visual
+image embeddings, PDF page-image embeddings, managed OCR/model downloads and
+server-native multimodal inference are still open; the UI explains that limit.
+
+The sidebar has one activity card with embedded batch details and one batch
+heading. Connected native activity includes local imports/downloads with scoped
+`local:` control IDs. The popup and compact card expose Clear finished. Server
+`POST /api/v1/jobs/clear` records account-private dismissals of terminal inference
+and attachment jobs, retaining all durable rows and active work. Direct
+`GET /api/v1/jobs/{id}` remains available to translation polling after dismissal;
+batch recovery and automatic-stage deduplication read the retained rows. This
+clears presentation history, not storage/audit history. The meeting control is
+named Meeting Status.
+
+Coverage includes policy validation, two-account/revision isolation, two-client
+refresh/conflict behavior, native import opt-in/IPC stack checks, local-versus-
+server activity control routing and terminal-history retention (including late
+completions and attachment jobs). Real YouTube transfer/video OCR, hardware decode,
+model inference and cleanup still need deployment acceptance; synthetic fixtures
+and native compilation do not establish those outcomes.

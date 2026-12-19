@@ -697,3 +697,11 @@ YouTube runtime selection is in `audio/youtube.rs`; Windows runtime preparation
 and payload verification live in `prepare-youtube-runtime.ps1` and
 `verify-ultra-release.py`. Contracts and remaining qualification:
 [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md#batch-execution-full-reindex-and-youtube-runtime-follow-up).
+
+
+Shared server indexing policy is owned by `server/src/index_settings.rs` and
+`ServerIndexPolicySettings.tsx`; workers consume it in `documents.rs`. Connected
+YouTube ownership/preflight is in `audio/youtube.rs` and `server_transfer.rs`.
+Activity presentation/dismissal is in `BackgroundActivity.tsx`, `BatchProgress.tsx`
+and `server/src/processing.rs`. Scope, recovery contracts, coverage and unsupported
+visual embedding features: [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md#shared-indexing-options-and-activity-history).

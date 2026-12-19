@@ -1,3 +1,4 @@
+import {isRemoteLibrary,localCapture} from '@/lib/library-session';
 import { readImportPreferences, saveImportPreferences, processingDefaults } from "@/lib/import-preferences";
 import { invoke } from '@/lib/desktop-api';
 import { importModelDefault } from "@/lib/import-model-default";
@@ -172,14 +173,15 @@ export function ImportAudioDialog({
 
   const rememberSelector = (patch: Partial<{language:string;model:string;diarize:boolean;engine:string;speakers:string}>) => saveImportPreferences("selectors", {...readImportPreferences("selectors", {language:"",model:"",diarize:true,engine:"",speakers:""}), ...patch});
   const dialogVisible=useRef(open);dialogVisible.current=open;
-  const handleImportComplete = useCallback((result: ImportResult) => {
-    toast.success(`Import complete! ${result.segments_count} segments created.`);
+  const handleImportComplete = useCallback((result: ImportResult, serverQueued=false) => {
+    toast.success(serverQueued?'Import saved. Server transfer and indexing continue in the background.':`Import complete! ${result.segments_count} segments created.`);
 
-    // Refresh meetings list then navigate to the imported meeting
+    if(isRemoteLibrary()&&!serverQueued)localCapture(result.meeting_id);
+    // A queued server import has a different remote ID after upload verification.
     refetchMeetings();
     onComplete?.();
     onOpenChange(false);
-    if(dialogVisible.current)router.push(`/meeting-details?id=${result.meeting_id}`);
+    if(dialogVisible.current)router.push(serverQueued&&isRemoteLibrary()?'/':`/meeting-details?id=${result.meeting_id}`);
   }, [router, refetchMeetings, onComplete, onOpenChange]);
 
   const handleImportError = useCallback((error: string) => {
@@ -288,7 +290,7 @@ export function ImportAudioDialog({
         youtubeProcessing,
       );
       youtubeActive.current=false;setIsProcessingYoutube(false);
-      handleImportComplete(result);
+      handleImportComplete(result,isRemoteLibrary());
     } catch (err: any) {
       youtubeActive.current=false;
       setIsProcessingYoutube(false);

@@ -46,8 +46,8 @@ async fn save(id: &str, receipt: &Receipt) -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())
 }
-pub async fn prepare(
-    app: &tauri::AppHandle,
+pub async fn prepare<R:tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
     pool: &sqlx::SqlitePool,
     meeting: &str,
     transfer: &Transfer,

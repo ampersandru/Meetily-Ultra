@@ -26,6 +26,7 @@ mod library;
 mod migrations;
 pub mod processing;
 pub mod batches;
+mod index_settings;
 pub mod runtime;
 pub mod workspace;
 mod post_call;

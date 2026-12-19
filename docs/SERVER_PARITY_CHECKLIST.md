@@ -87,3 +87,12 @@ Windows payload checks. Retest real batch STT/name matching/summary/index sequen
 restart during a stage, failed stage continuation, two accounts and full-reindex
 attachment coverage. Retest the original YouTube URL and owner-heavy meetings;
 synthetic tests do not close those P1/P2 qualification gates.
+
+
+Indexing/activity follow-up awaits user acceptance: account-synced indexing
+settings, connected YouTube transfer/post-processing, unified local/server activity,
+clear finished popup history, embedded batch details and Meeting Status naming.
+Retest enabling video/OCR in browser, opening Windows settings, importing YouTube,
+verified transfer/optional local cleanup and subsequent video OCR retrieval.
+Full visual image/PDF-page embeddings, perceptual duplicate frames, managed server
+OCR/model downloads and ordinary batch-file server import parity remain open.

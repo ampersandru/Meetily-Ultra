@@ -143,6 +143,10 @@ async fn write(
 ) -> Result<Json<Value>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
     kind(&category)?;
+    if category=="preferences"&&id=="indexing"{
+        let settings:crate::index_settings::Settings=serde_json::from_value(doc.data.clone()).map_err(|_|invalid())?;
+        if !settings.valid(){return Err(invalid());}
+    }
     let max_bytes = if category == "voice_profiles" {
         48_000
     } else {
@@ -332,7 +336,7 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
         offset += page_len as i64;
     }
     let rows = meeting_rows;
-    let semantic = matches!(scope.mode.as_str(), "hybrid" | "semantic");
+    let semantic = crate::index_settings::load(app,owner).await?.semantic_search_enabled&&matches!(scope.mode.as_str(), "hybrid" | "semantic");
     if !["", "keyword", "hybrid", "semantic"].contains(&scope.mode.as_str()) {
         return Err(invalid());
     }

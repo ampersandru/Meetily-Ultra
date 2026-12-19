@@ -447,3 +447,45 @@ pub async fn sync_meetily_server_marks(state:tauri::State<'_,AppState>,scope:Str
 pub(crate) async fn receipt_local_id(scope:&str,remote:&str)->Option<String>{queue().list().await.ok()?.into_iter().find(|t|t.destination==scope&&t.meeting_id.as_deref()==Some(remote)&&t.state=="uploaded")?.recording_id.strip_prefix("desktop:").map(str::to_owned)}
 
 #[cfg(test)]mod snapshot_contract_tests{use super::*;#[tokio::test]async fn snapshot_keeps_marks_contact_exports_and_named_ranges(){let pool=sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();sqlx::raw_sql("CREATE TABLE attachments(id TEXT,meeting_id TEXT);CREATE TABLE meetings(id TEXT,title TEXT,folder_path TEXT,created_at TEXT,group_id TEXT,title_is_manual INTEGER);CREATE TABLE groups(id TEXT,name TEXT);CREATE TABLE transcripts(id TEXT,meeting_id TEXT,transcript TEXT,speaker TEXT,audio_start_time REAL,audio_end_time REAL,timestamp TEXT);CREATE TABLE meeting_notes(meeting_id TEXT);CREATE TABLE summary_processes(meeting_id TEXT,result TEXT);CREATE TABLE action_items(meeting_id TEXT,position INTEGER);CREATE TABLE people(id TEXT,display_name TEXT);CREATE TABLE person_speakers(meeting_id TEXT,person_id TEXT,speaker_label TEXT);CREATE TABLE transcript_annotations(id TEXT,meeting_id TEXT,transcript_id TEXT,kind TEXT,quote TEXT,label TEXT,color TEXT,start_offset INTEGER,end_offset INTEGER);INSERT INTO meetings VALUES('m','Call',NULL,'2026-12-16',NULL,0);INSERT INTO transcripts VALUES('t','m','Hello world','Tracy Smith',0,5,'00:00');INSERT INTO people VALUES('p','Tracy Smith');INSERT INTO person_speakers VALUES('m','p','Tracy Smith');INSERT INTO transcript_annotations VALUES('mark','m','t','highlight','world','','yellow',6,11);").execute(&pool).await.unwrap();let (manifest,_)=snapshot(&pool,"m").await.unwrap();assert_eq!(manifest.content.metadata["annotations"][0]["transcriptId"],"t");assert_eq!(manifest.content.metadata["annotations"][0]["startOffset"],6);assert_eq!(manifest.content.metadata["contact_exports"][0]["display_name"],"Tracy Smith");assert_eq!(manifest.content.metadata["recorded_speaker_turns"][0]["speaker"],"Tracy Smith");}}
+
+/// Pin the destination and read account policy before downloading/transcribing.
+/// This never writes standalone model/index settings or follows a later login.
+pub(crate) async fn import_destination(video_frames:bool)->Result<Option<String>,String>{
+ if !crate::server_options::read().await.enabled{return Ok(None);}
+ let scope=CLIENT.identity().await.ok_or("Sign in to the server before importing")?;
+ let policy=CLIENT.request(&scope,"GET","api/v1/workspace/preferences/indexing",None).await?;
+ validate_import_policy(&policy,video_frames)?;
+ Ok(Some(scope))
+}
+pub(crate) async fn queue_import<R:tauri::Runtime>(app:tauri::AppHandle<R>,meeting_id:String,destination:String,summary:bool,index:bool,video:bool)->Result<(),String>{
+ use tauri::Manager;
+ let pool=app.state::<AppState>().db_manager.pool().clone();
+ tauri::async_runtime::spawn(async move{
+  let _prepare=PREPARE.lock().await;
+  // Queue ownership is pinned before ASR; an account switch cannot retarget it.
+  if CLIENT.identity().await.as_deref()!=Some(&destination){return Err("Import saved locally. Sign in to its original server account and upload it.".into());}
+  let(mut manifest,files)=snapshot(&pool,&meeting_id).await?;
+  manifest.content.metadata["remote_summary"]=json!(summary);
+  manifest.content.metadata["remote_index"]=json!(index||video);
+  manifest.content.metadata["remote_video_frames"]=json!(video);
+  let originals=files.clone();let options=crate::server_options::read().await;
+  let existing=queue().list().await?.iter().any(|t|t.destination==destination&&t.recording_id==manifest.recording_id);
+  let transfer=queue().enqueue(destination,manifest,files).await?;
+  if options.delete_after_upload&&!existing{crate::server_transfer_cleanup::prepare(&app,&pool,&meeting_id,&transfer,originals).await?;}
+  resume();Ok::<(),String>(())
+ }).await.map_err(|_|"Import snapshot task failed")?
+}
+
+fn validate_import_policy(policy:&Value,video_frames:bool)->Result<(),String>{
+ if video_frames&&(policy["data"]["videoEnabled"]!=true||policy["data"]["ocrEnabled"]==false){return Err("Enable Index video frames and OCR in server Indexing settings, save, then retry import.".into());}
+ Ok(())
+}
+#[cfg(test)]mod import_policy_tests{
+ use super::*;
+ #[test]fn connected_import_uses_server_opt_in_without_changing_local_policy(){
+  assert!(validate_import_policy(&json!({"data":null}),true).is_err());
+  assert!(validate_import_policy(&json!({"data":{"videoEnabled":true}}),true).is_ok());
+  assert!(validate_import_policy(&json!({"data":{"videoEnabled":true,"ocrEnabled":false}}),true).is_err());
+  assert!(validate_import_policy(&json!({"data":null}),false).is_ok());
+ }
+}

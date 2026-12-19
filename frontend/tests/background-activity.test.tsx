@@ -7,6 +7,7 @@ const events = new EventTarget();
   removeEventListener: events.removeEventListener.bind(events),
 };
 const calls: any[] = [];
+mock.module("../src/components/meetings/BatchProgress",()=>({BatchProgress:()=>null}));
 mock.module("@tauri-apps/api/core", () => ({
   invoke: async (name: string, args: any) => {
     calls.push([name, args]);
@@ -47,6 +48,8 @@ test("expanded right activity panel shows progress/queue controls; minimizing do
   expect(
     root.root.findByProps({ "aria-label": "Background processes" }),
   ).toBeDefined();
+  await act(async()=>root.root.findByProps({"aria-label":"Background processes"}).findAllByType("button").find((b:any)=>b.props.children==="Clear finished").props.onClick());
+  expect(calls.some(([name])=>name==="clear_background_activity")).toBe(true);
   expect(
     root.root.findByProps({ "aria-label": "Video progress" }).props[
       "aria-valuenow"

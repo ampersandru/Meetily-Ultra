@@ -4,6 +4,9 @@ import { createPortal } from "react-dom";
 import { listen } from "@/lib/desktop-events";
 import { invoke } from "@/lib/desktop-api";
 import { toast } from "sonner";
+import {librarySession,LIBRARY_CHANGED} from "@/lib/library-session";
+import {connectionScope} from "@/lib/server-api";
+import {BatchProgress} from "./meetings/BatchProgress";
 import { Pause, Play, X } from "lucide-react";
 type Job = {
   id: string;
@@ -14,6 +17,7 @@ type Job = {
   canPause?:boolean;
   canCancel?:boolean;
 };
+const scope=()=>{const session=librarySession();return session?connectionScope(session):"local";};
 const active = (j: Job) =>
   ["running", "queued", "paused", "pause_requested", "cancelling"].includes(
     j.status,
@@ -22,10 +26,7 @@ export function BackgroundActivity() {
   const [jobs, setJobs] = useState<Job[]>([]),
     [expanded, setExpanded] = useState(false),
     [panel, setPanel] = useState(false);
-  const poll = () =>
-    void invoke<Job[]>("get_background_activity")
-      .then(setJobs)
-      .catch(() => {});
+  const poll=()=>{const owner=scope();void invoke<Job[]>("get_background_activity").then(rows=>{if(owner===scope())setJobs(rows);}).catch(()=>{});};
   useEffect(() => {
     let mounted = true;
     let off: (() => void) | undefined;
@@ -44,12 +45,13 @@ export function BackgroundActivity() {
   }, []);
   useEffect(() => {
     let mounted = true;
-    const refresh = () =>
-      void invoke<Job[]>("get_background_activity")
+    const refresh = () =>{const owner=scope();return void invoke<Job[]>("get_background_activity")
         .then((rows) => {
-          if (mounted) setJobs(rows);
+          if (mounted&&owner===scope()) setJobs(rows);
         })
-        .catch(() => {});
+        .catch(() => {});};
+    const changed=()=>{setJobs([]);refresh();};
+    window.addEventListener(LIBRARY_CHANGED,changed);
     refresh();
     const timer = setInterval(refresh, 1000);
     const open = () => {
@@ -61,6 +63,7 @@ export function BackgroundActivity() {
       mounted = false;
       clearInterval(timer);
       window.removeEventListener("open-background-activity", open);
+      window.removeEventListener(LIBRARY_CHANGED,changed);
     };
   }, []);
   const control = async (action: string, id?: string) => {
@@ -71,6 +74,7 @@ export function BackgroundActivity() {
       toast.error(String(e));
     }
   };
+  const clear = async()=>{try{await invoke("clear_background_activity");poll();}catch(e){toast.error(String(e));}};
   const live = jobs.filter(active);
   const progress = (j: Job, compact = false) => (
     <div
@@ -116,10 +120,11 @@ export function BackgroundActivity() {
   const current = live.find((j) => j.status === "running") ?? live[0];
   const list = (
     <>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {actionIcon("pause", "Pause all",undefined,!live.some(j=>j.canPause!==false))}
         {actionIcon("resume", "Resume all",undefined,!live.some(j=>j.canPause!==false))}
         {actionIcon("cancel", "Cancel all")}
+        <button className="ml-auto text-af-accent" onClick={()=>void clear()}>Clear finished</button>
       </div>
       <p className="my-2 text-xs text-af-text-3">
         Pause/cancel applies between safe processing steps. A native inference
@@ -193,7 +198,7 @@ export function BackgroundActivity() {
   );
   return (
     <>
-      {jobs.length > 0 && (
+      {(
         <section className="mx-2 my-1 min-w-0 rounded-lg border border-af-border p-2 text-xs">
           <button
             onClick={() => setExpanded(!expanded)}
@@ -223,16 +228,15 @@ export function BackgroundActivity() {
           <footer className="mt-2 flex items-center justify-between">
             <button
               className="text-af-accent"
-              onClick={() =>
-                void invoke("clear_background_activity").then(poll)
-              }
+              onClick={()=>void clear()}
             >
-              Clear
+              Clear finished
             </button>
             <button className="text-af-accent" onClick={() => setPanel(true)}>
               Expand
             </button>
           </footer>
+          <BatchProgress embedded/>
         </section>
       )}
       {panel &&

@@ -45,6 +45,8 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/providers", get(providers).put(save_provider))
         .route("/api/v1/providers/test", post(test_provider))
         .route("/api/v1/jobs", get(jobs))
+        .route("/api/v1/jobs/clear",post(clear_jobs))
+        .route("/api/v1/jobs/{id}",get(job_status))
         .route("/api/v1/jobs/{id}/cancel", post(cancel))
         .route("/api/v1/meetings/{id}/jobs", post(enqueue))
         .route("/api/v1/meetings/{id}/revisions", get(revisions))
@@ -388,9 +390,23 @@ async fn enqueue(
     sqlx::query("INSERT INTO processing_jobs (id,owner_id,meeting_id,kind,provider,revision,created_at) VALUES (?,?,?,?,?,?,?)").bind(&job).bind(user.id).bind(id).bind(task.kind).bind(provider).bind(meeting.revision).bind(now()).execute(&app.db).await.map_err(internal)?;
     Ok(Json(json!({"id":job,"state":"queued"})))
 }
+async fn job_status(State(app):State<App>,headers:HeaderMap,Path(id):Path<String>)->Result<Json<Value>,ApiError>{
+ let(user,_)=app.authenticate(&headers).await?;
+ let row=sqlx::query("SELECT id,kind,state,error FROM processing_jobs WHERE id=? AND owner_id=?").bind(&id).bind(&user.id).fetch_optional(&app.db).await.map_err(internal)?.ok_or(ApiError(StatusCode::NOT_FOUND,"job_not_found"))?;
+ Ok(Json(json!({"id":row.get::<String,_>("id"),"kind":row.get::<String,_>("kind"),"state":row.get::<String,_>("state"),"error":row.get::<Option<String>,_>("error")})))
+}
+// Hide terminal history without deleting the records used for retry/deduplication
+// and durable batch checkpoints. New completions after this transaction remain visible.
+async fn clear_jobs(State(app):State<App>,headers:HeaderMap)->Result<Json<Value>,ApiError>{
+ let(user,_)=app.authenticate(&headers).await?;let _guard=app.storage.lock().await;let mut tx=app.db.begin().await.map_err(internal)?;
+ for table in ["processing_jobs","attachment_jobs"]{
+  sqlx::query(&format!("INSERT OR IGNORE INTO activity_dismissals(owner_id,job_id) SELECT owner_id,id FROM {table} WHERE owner_id=? AND state IN ('done','failed','canceled','interrupted')")).bind(&user.id).execute(&mut *tx).await.map_err(internal)?;
+ }
+ tx.commit().await.map_err(internal)?;Ok(Json(json!({"cleared":true})))
+}
 async fn jobs(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
-    let rows=sqlx::query("SELECT id,meeting_id,kind,state,error,created_at FROM processing_jobs WHERE owner_id=? ORDER BY created_at DESC LIMIT 200").bind(&user.id).fetch_all(&app.db).await.map_err(internal)?;
+    let rows=sqlx::query("SELECT id,meeting_id,kind,state,error,created_at FROM processing_jobs WHERE owner_id=? AND NOT EXISTS(SELECT 1 FROM activity_dismissals d WHERE d.owner_id=processing_jobs.owner_id AND d.job_id=processing_jobs.id) ORDER BY created_at DESC LIMIT 200").bind(&user.id).fetch_all(&app.db).await.map_err(internal)?;
     let mut combined: Vec<(i64, Value)> = rows
         .iter()
         .map(|r| {
@@ -413,7 +429,7 @@ async fn jobs(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>,
         })
         .collect();
     let att_rows = sqlx::query(
-        "SELECT j.id,j.asset_id,j.state,j.error,j.created_at,j.stage,j.progress,a.name,a.meeting_id FROM attachment_jobs j LEFT JOIN library_assets a ON a.id=j.asset_id WHERE j.owner_id=? ORDER BY j.created_at DESC LIMIT 200",
+        "SELECT j.id,j.asset_id,j.state,j.error,j.created_at,j.stage,j.progress,a.name,a.meeting_id FROM attachment_jobs j LEFT JOIN library_assets a ON a.id=j.asset_id WHERE j.owner_id=? AND NOT EXISTS(SELECT 1 FROM activity_dismissals d WHERE d.owner_id=j.owner_id AND d.job_id=j.id) ORDER BY j.created_at DESC LIMIT 200",
     )
     .bind(&user.id)
     .fetch_all(&app.db)
@@ -1647,5 +1663,30 @@ mod action_evidence_tests {
   let rendered=transcript_with_contacts(&content,&[("alice".into(),"Alice Smith".into())]).unwrap();assert!(rendered.contains("[2.50s] Alice Smith: I will send the report"));assert_eq!(content.transcripts[0]["speaker"],"Speaker 1");
   let mut ambiguous=content.clone();ambiguous.metadata["person_speakers"].as_array_mut().unwrap().push(json!({"speakerLabel":"Speaker 1","personId":"bob"}));
   assert!(transcript_with_contacts(&ambiguous,&[("alice".into(),"Alice Smith".into()),("bob".into(),"Bob Smith".into())]).unwrap().contains("Speaker 1:"));
+ }
+}
+
+#[cfg(test)]mod activity_history_tests{
+ use super::*;
+ #[tokio::test]async fn clearing_terminal_history_keeps_active_jobs_and_durable_records(){
+  let temp=tempfile::tempdir().unwrap();let app=App::open(&temp.path().join("history.sqlite3")).await.unwrap();app.bootstrap("admin","synthetic-history-password".into()).await.unwrap();
+  let owner:String=sqlx::query_scalar("SELECT id FROM users WHERE username='admin'").fetch_one(&app.db).await.unwrap();
+  let token="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";let hash=hex::encode(Sha256::digest(token.as_bytes()));sqlx::query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)").bind(hash).bind(&owner).bind(now()+60).execute(&app.db).await.unwrap();
+  sqlx::query("INSERT INTO library_meetings(id,owner_id,recording_id,title,created_at,duration,status,content,manifest_hash) VALUES('m',?,'r','Test','2026-01-01',1,'ready','{}','hash')").bind(&owner).execute(&app.db).await.unwrap();
+  for (id,state) in [("finished","done"),("failed","failed"),("pending","queued")]{sqlx::query("INSERT INTO processing_jobs(id,owner_id,meeting_id,kind,provider,revision,state,created_at) VALUES(?,?,'m','embed','{}',1,?,0)").bind(id).bind(&owner).bind(state).execute(&app.db).await.unwrap();}
+  sqlx::query("INSERT INTO users(id,username,password_hash,role) VALUES('other','other','unused','member')").execute(&app.db).await.unwrap();
+  sqlx::query("INSERT INTO library_meetings(id,owner_id,recording_id,title,created_at,duration,status,content,manifest_hash) VALUES('other-meeting','other','other-recording','Other','2026-01-01',1,'ready','{}','hash')").execute(&app.db).await.unwrap();
+  sqlx::query("INSERT INTO processing_jobs(id,owner_id,meeting_id,kind,provider,revision,state,created_at) VALUES('other-job','other','other-meeting','embed','{}',1,'done',0)").execute(&app.db).await.unwrap();
+  sqlx::query("INSERT INTO library_assets(id,meeting_id,asset_key,name,kind,size,sha256,complete) VALUES('asset','m','a','test.txt','attachment',1,'hash',1)").execute(&app.db).await.unwrap();
+  sqlx::query("INSERT INTO attachment_jobs(id,owner_id,asset_id,state,created_at) VALUES('attachment',?,'asset','done',0)").bind(&owner).execute(&app.db).await.unwrap();
+  let mut headers=HeaderMap::new();headers.insert("authorization",format!("Bearer {token}").parse().unwrap());
+  let _=clear_jobs(State(app.clone()),headers.clone()).await.unwrap();
+  let visible=jobs(State(app.clone()),headers.clone()).await.unwrap().0;
+  assert_eq!(visible.as_array().unwrap().len(),1);assert_eq!(visible[0]["id"],"pending");
+  assert_eq!(sqlx::query_scalar::<_,i64>("SELECT COUNT(*) FROM processing_jobs").fetch_one(&app.db).await.unwrap(),4);
+  assert_eq!(sqlx::query_scalar::<_,i64>("SELECT COUNT(*) FROM attachment_jobs").fetch_one(&app.db).await.unwrap(),1);
+  assert_eq!(sqlx::query_scalar::<_,i64>("SELECT COUNT(*) FROM activity_dismissals WHERE owner_id='other'").fetch_one(&app.db).await.unwrap(),0);
+  assert_eq!(job_status(State(app.clone()),headers.clone(),Path("finished".into())).await.unwrap().0["state"],"done");
+  sqlx::query("UPDATE processing_jobs SET state='done' WHERE id='pending'").execute(&app.db).await.unwrap();assert_eq!(jobs(State(app.clone()),headers).await.unwrap().0.as_array().unwrap().len(),1);app.close().await;
  }
 }

@@ -127,7 +127,7 @@ pub async fn admit(app: &App, owner: &str, id: &str) -> Result<(), ApiError> {
         return Ok(());
     }
     let options = settings(app, owner).await?;
-    m.content.metadata["automation_plan"] = json!({"summary":options["summary"]!=false&&m.content.metadata["remote_summary"]!=false,"index":options["index"]!=false,"voice":options["voice"]==true});
+    m.content.metadata["automation_plan"] = json!({"summary":options["summary"]!=false&&m.content.metadata["remote_summary"]!=false,"index":options["index"]!=false&&m.content.metadata["remote_index"]!=false,"voice":options["voice"]==true});
     sqlx::query("UPDATE library_meetings SET content=? WHERE id=? AND owner_id=?")
         .bind(serde_json::to_string(&m.content).map_err(internal)?)
         .bind(id)
