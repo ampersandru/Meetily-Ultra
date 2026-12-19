@@ -605,3 +605,12 @@ separate staged RTX 5080 CUDA Test packaging worker.
   canonical contact evidence/conflicting identities/owner response shapes, native
   supported-runtime version gates. No real YouTube video, recording or model
   accuracy is established by synthetic fixtures. No new release version.
+
+
+Windows packaging follow-up: `tauri.windows.conf.json` replaces the base
+`bundle.resources` array, so the private YouTube runtime must be listed in both
+configs. The first CUDA Test installer compiled but correctly failed payload
+verification because the platform list omitted it. Both resource lists now
+include it; the checksum/version payload checks remain mandatory. Qualification
+of the rebuilt installer is performed by the build worker, not inferred from
+successful compilation or a staged runtime file.
