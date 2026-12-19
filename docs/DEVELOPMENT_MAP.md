@@ -740,3 +740,7 @@ Windows Whisper ISA portability (issue #8), CMake/Rust baseline configuration,
 pre-bundle/cache/compiler-flag gates and opt-in model initialization qualification
 are owned by [ULTRA_RELEASE.md](ULTRA_RELEASE.md). The policy is shared by CPU,
 CUDA, Labs/universal packaging and the native test harness; GPU targets are separate.
+
+Transcript search and person excerpts use rowid as the final tie-breaker before
+limits and snippet selection. Native search_ties_ tests cover equal/missing times
+with meeting indexes and ANALYZE; this preserves saved order, not speaker identity.
