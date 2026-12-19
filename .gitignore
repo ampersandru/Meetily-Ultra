@@ -103,3 +103,6 @@ frontend/src-tauri/server-web/
 
 frontend/src-tauri/cohere-helper/
 __pycache__/
+
+frontend/src-tauri/resources/youtube/*.exe
+frontend/src-tauri/resources/youtube/*.tmp

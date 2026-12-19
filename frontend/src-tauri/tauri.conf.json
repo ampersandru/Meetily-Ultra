@@ -116,6 +116,7 @@
             "templates/*.json",
             "resources/diarization/*",
             "resources/ocr/*",
+            "resources/youtube/*",
             "resources/document-indexing/*",
             "runtime-deps/*",
             "installer-variants/*"

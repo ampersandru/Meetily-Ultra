@@ -762,7 +762,9 @@ fn extract_structured_drafts(value: &Value) -> Vec<ExtractedDraft> {
             }
             let text = item["text"].as_str().or(item["task"].as_str()).or(item["description"].as_str())?.trim().to_string();
             if text.is_empty() { return None; }
-            let owner = item["owner"].as_str().or(item["ownerLabel"].as_str()).or(item["owner_label"].as_str()).or(item["assignee"].as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            // OpenAI-compatible endpoints sometimes emit an owner object despite a string
+            // schema. Read its name, never treat its arbitrary ID/category as identity.
+            let owner = item["owner"].as_str().or(item["owner"]["name"].as_str()).or(item["owner"]["displayName"].as_str()).or(item["ownerLabel"].as_str()).or(item["owner_label"].as_str()).or(item["assignee"].as_str()).or(item["assignee"]["name"].as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).or_else(||parse_action_line(&text).owner_label);
             let due = item["due"].as_str().or(item["dueText"].as_str()).or(item["due_text"].as_str()).or(item["deadline"].as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
             Some(ExtractedDraft { text, owner_label: owner, due_text: due })
         })
@@ -778,15 +780,16 @@ fn resolve_owner_server(
         return (None, None);
     };
     let norm = normalize_person_name(raw);
-    for link in links {
-        let label = link["speakerLabel"].as_str().or(link["speaker_label"].as_str()).unwrap_or("").trim();
-        let pid = link["personId"].as_str().or(link["person_id"].as_str()).unwrap_or("").trim();
-        if !label.is_empty() && !pid.is_empty() && normalize_person_name(label) == norm {
-            if let Some((id, name)) = contacts.iter().find(|(cid, _)| cid == pid) {
-                return (Some(id.clone()), Some(name.clone()));
-            }
-        }
-    }
+    let linked:Vec<_>=links.iter().filter(|link|{
+        let label=link["speakerLabel"].as_str().or(link["speaker_label"].as_str()).unwrap_or("");
+        normalize_person_name(label)==norm
+    }).filter_map(|link|{
+        let pid=link["personId"].as_str().or(link["person_id"].as_str())?;
+        contacts.iter().find(|(id,_)|id==pid)
+    }).collect();
+    let linked_ids:std::collections::HashSet<_>=linked.iter().map(|(id,_)|id.as_str()).collect();
+    if linked_ids.len()==1 {return (Some(linked[0].0.clone()),Some(linked[0].1.clone()));}
+    if linked_ids.len()>1{return (None,None);}
     let exact: Vec<&(String, String)> = contacts.iter().filter(|(_, name)| normalize_person_name(name) == norm).collect();
     if exact.len() == 1 {
         return (Some(exact[0].0.clone()), Some(exact[0].1.clone()));
@@ -947,5 +950,16 @@ mod action_response_contract {
   let old=c.clone();assert!(apply_action_items_only(&mut c,"unstructured provider error",&[]).is_err());assert_eq!(c.metadata,old.metadata);
   assert!(apply_action_items_only(&mut c,r#"{"action_items":[{"owner":"Alex"}]}"#,&[]).is_err());assert_eq!(c.metadata,old.metadata);
   apply_action_items_only(&mut c,r#"{"action_items":[]}"#,&[]).unwrap();assert_eq!(c.metadata["action_items"],json!([]));assert_eq!(c.summary,old.summary);
+ }
+}
+
+#[cfg(test)]
+mod owner_shape_tests {
+ use super::*;
+ #[test]fn endpoint_owner_objects_keep_known_names_but_never_accept_arbitrary_ids(){
+ let drafts=extract_structured_drafts(&json!({"action_items":[{"text":"Send report","owner":{"name":"Alice Smith","id":"untrusted"}}]}));assert_eq!(drafts[0].owner_label.as_deref(),Some("Alice Smith"));
+ let contacts=vec![("alice".into(),"Alice Smith".into()),("bob".into(),"Bob Smith".into())];
+ assert_eq!(resolve_owner_server(drafts[0].owner_label.as_deref(),&[],&contacts).0,Some("alice".into()));
+ assert_eq!(resolve_owner_server(Some("Alias"),&[json!({"speakerLabel":"Alias","personId":"alice"}),json!({"speakerLabel":"Alias","personId":"bob"})],&contacts).0,None);
  }
 }

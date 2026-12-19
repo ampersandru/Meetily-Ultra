@@ -78,3 +78,12 @@ New fixes below still need acceptance after rebuilding both components.
 
 No GPU voice engine, cross-platform hardware qualification or backup system is
 claimed complete by the current changes.
+
+
+Latest implemented follow-up (await user acceptance): durable browser/connected
+Windows batch actions, full server meeting + eligible attachment reindex, canonical
+named commitment evidence for action owners, and explicit YouTube JS runtime with
+Windows payload checks. Retest real batch STT/name matching/summary/index sequences,
+restart during a stage, failed stage continuation, two accounts and full-reindex
+attachment coverage. Retest the original YouTube URL and owner-heavy meetings;
+synthetic tests do not close those P1/P2 qualification gates.

@@ -54,6 +54,7 @@ async fn async_main(data: PathBuf) -> Result<(), String> {
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .map_err(|_| "Cannot bind listener")?;
+    let batches=tokio::spawn(meetily_server::batches::worker(app.clone()));
     let worker = processing_worker(app.clone());
     let documents=tokio::spawn(meetily_server::documents::worker(app.clone()));
     let runtimes = app.runtimes.clone();
@@ -109,6 +110,7 @@ async fn async_main(data: PathBuf) -> Result<(), String> {
         .await
         .map_err(|_| "Listener failed")?;
     documents.abort();let _=documents.await;
+    batches.abort();
     worker.abort();
     let _ = worker.await;
     reaper.abort();

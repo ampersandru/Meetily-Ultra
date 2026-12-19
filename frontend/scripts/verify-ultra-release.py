@@ -39,7 +39,7 @@ if PLATFORM == 'windows':
     require(pathlib.Path(seven).is_file(), '7-Zip is required for installer verification')
     run(seven,'t',str(installer))
     with tempfile.TemporaryDirectory(prefix='ultra-payload-') as folder:
-        run(seven,'x',str(installer),'-o'+folder,'-y','meetily-ultra.exe','ffmpeg.exe','llama-helper.exe','meetily-server.exe','server-web/*','runtime-deps/*','binaries/onnxruntime/*','cohere-helper/*')
+        run(seven,'x',str(installer),'-o'+folder,'-y','meetily-ultra.exe','ffmpeg.exe','llama-helper.exe','meetily-server.exe','server-web/*','runtime-deps/*','binaries/onnxruntime/*','cohere-helper/*','resources/youtube/*')
         stage = pathlib.Path(folder)
         packaged = (stage/'meetily-ultra.exe').read_bytes().replace(b'__TAURI_BUNDLE_TYPE_VAR_NSS',b'__TAURI_BUNDLE_TYPE_VAR_UNK')
         require(packaged == (PROFILE/'meetily-ultra.exe').read_bytes(), 'Wrong packaged application')
@@ -61,6 +61,9 @@ if PLATFORM == 'windows':
             for name in ['cudart64_13.dll','cublas64_13.dll','cublasLt64_13.dll']:
                 require((stage/'runtime-deps'/name).read_bytes()==(ROOT/'frontend/src-tauri/runtime-deps'/name).read_bytes(), 'Wrong CUDA runtime '+name)
             os.environ['PATH']=str(stage/'runtime-deps')+os.pathsep+os.environ['PATH']
+        youtube_node=stage/'resources/youtube/node.exe'
+        require(hashlib.sha256(youtube_node.read_bytes()).hexdigest()=='48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e','Missing or incorrect YouTube JavaScript runtime')
+        require(run(str(youtube_node),'--version').strip()==b'v24.24.0','YouTube runtime smoke failed')
         smoke(stage)
         helper=stage/'cohere-helper/cohere-helper.exe'
         require(helper.read_bytes()==(ROOT/'frontend/src-tauri/cohere-helper/cohere-helper.exe').read_bytes(), 'Wrong Cohere helper')

@@ -32,6 +32,34 @@ pub struct YouTubeProgress {
     pub message: String,
 }
 
+// yt-dlp only enables Deno by default. Always select a supported runtime
+// explicitly, including the private Windows payload (no system Node install).
+fn youtube_runtime_candidates<R:Runtime>(app:&AppHandle<R>)->Vec<(String,PathBuf)>{
+    let mut out=vec![];
+    if let Ok(dir)=app.path().resource_dir(){out.push(("node".into(),dir.join("resources/youtube/node.exe")));}
+    for name in ["deno","node"] {if let Ok(path)=which(name){out.push((name.into(),path));}}
+    out
+}
+async fn youtube_runtime<R:Runtime>(app:&AppHandle<R>)->Result<String>{
+    for (name,path) in youtube_runtime_candidates(app){
+        if !path.is_file(){continue;}
+        let mut command=tokio::process::Command::new(&path);
+        command.arg("--version").kill_on_drop(true);
+        #[cfg(windows)]command.creation_flags(0x08000000);
+        if let Ok(Ok(output))=tokio::time::timeout(std::time::Duration::from_secs(5),command.output()).await{
+            if output.status.success()&&supported_runtime(&name,&String::from_utf8_lossy(&output.stdout)){
+                return Ok(format!("{name}:{}",path.to_string_lossy()));
+            }
+        }
+    }
+    Err(anyhow!("YouTube requires Deno 2.3+ or Node.js 22+. Reinstall the latest Meetily Ultra Windows setup (includes Node), or install a supported runtime on PATH."))
+}
+fn supported_runtime(name:&str,version:&str)->bool{
+    let token=if name=="deno"{version.split_whitespace().nth(1).unwrap_or("")}else{version.trim().trim_start_matches('v')};
+    let mut parts=token.split('.').filter_map(|s|s.parse::<u32>().ok());
+    match (name,parts.next(),parts.next()) {("node",Some(major),Some(_))=>major>=22,("deno",Some(major),Some(minor))=>major>2||(major==2&&minor>=3),_=>false}
+}
+
 /// Locate or download yt-dlp binary
 pub async fn ensure_ytdlp_binary<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf> {
     // 1. Check in system PATH
@@ -121,6 +149,7 @@ pub async fn fetch_youtube_info<R: Runtime>(
     url: &str,
 ) -> Result<YouTubeVideoInfo> {
     let ytdlp_path = ensure_ytdlp_binary(app).await?;
+    let js_runtime=youtube_runtime(app).await?;
 
     let _ = app.emit(
         "youtube-progress",
@@ -140,6 +169,7 @@ pub async fn fetch_youtube_info<R: Runtime>(
                 use std::os::windows::process::CommandExt;
                 const CREATE_NO_WINDOW: u32 = 0x08000000;
                 Command::new(path)
+                    .args(["--js-runtimes",&js_runtime])
                     .args(["--dump-single-json", "--no-playlist", "--skip-download", &target_url])
                     .creation_flags(CREATE_NO_WINDOW)
                     .output()
@@ -147,6 +177,7 @@ pub async fn fetch_youtube_info<R: Runtime>(
             #[cfg(not(windows))]
             {
                 Command::new(path)
+                    .args(["--js-runtimes",&js_runtime])
                     .args(["--dump-single-json", "--no-playlist", "--skip-download", &target_url])
                     .output()
             }
@@ -196,6 +227,7 @@ pub async fn download_youtube_video<R: Runtime>(
     target_dir: &Path,
 ) -> Result<(PathBuf, String)> {
     let ytdlp_path = ensure_ytdlp_binary(app).await?;
+    let js_runtime=youtube_runtime(app).await?;
 
     let _ = app.emit(
         "youtube-progress",
@@ -214,6 +246,7 @@ pub async fn download_youtube_video<R: Runtime>(
     loop {
       crate::activity::checkpoint().await?;
       let mut command=tokio::process::Command::new(&ytdlp_path);
+      command.args(["--js-runtimes",&js_runtime]);
       command.args(["-f","b[ext=mp4]/bv*[ext=mp4]+ba[ext=m4a]/b","--merge-output-format","mp4","-o",&output_template_str,"--no-playlist","--continue","--newline","--progress-template","download:ULTRA:%(progress._percent_str)s",url]).kill_on_drop(true).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
       #[cfg(windows)]command.creation_flags(0x08000000);
       #[cfg(unix)]{use std::os::unix::process::CommandExt;command.as_std_mut().process_group(0);}
@@ -365,4 +398,10 @@ mod stack_tests {
         let bytes=command_future_size(transcribe_youtube_url_command::<tauri::Wry>);
         assert!(bytes < 64 * 1024, "YouTube IPC future is {bytes} bytes");
     }
+}
+
+#[cfg(test)]
+mod runtime_tests {
+ use super::*;
+ #[test]fn supported_versions(){assert!(supported_runtime("node","v24.24.0\n"));assert!(supported_runtime("deno","deno 2.3.0\nv8 13"));assert!(!supported_runtime("node","v20.1.0"));assert!(!supported_runtime("deno","deno 2.2.0"));assert!(!supported_runtime("node","unknown"));}
 }

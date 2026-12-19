@@ -689,3 +689,11 @@ Verified attachment admission and download names: `server/src/library.rs` /
 `documents.rs`; filename-only/legacy Word evidence: `document_parser.rs` and bounded
 antiword extraction. Server index stats are SQL aggregates in `workspace.rs`.
 Compare-to-main findings and qualification limits: [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md).
+
+
+Server batch plans and full-library reindex are owned by `server/src/batches.rs`
+(durable child checkpoints), exposed through the shared desktop command adapter.
+YouTube runtime selection is in `audio/youtube.rs`; Windows runtime preparation
+and payload verification live in `prepare-youtube-runtime.ps1` and
+`verify-ultra-release.py`. Contracts and remaining qualification:
+[SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md#batch-execution-full-reindex-and-youtube-runtime-follow-up).

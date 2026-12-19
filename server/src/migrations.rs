@@ -83,5 +83,7 @@ pub async fn run(db: &SqlitePool) -> Result<(), sqlx::Error> {
     // a sorter payload merely to choose the next bounded retrieval page.
     sqlx::query("CREATE INDEX IF NOT EXISTS library_owner_created ON library_meetings(owner_id,created_at DESC,id)").execute(&mut *tx).await?;
     sqlx::query("CREATE INDEX IF NOT EXISTS attachment_owner_created ON attachment_indexes(owner_id,enabled,indexed_at DESC,asset_id)").execute(&mut *tx).await?;
+    sqlx::query("CREATE TABLE IF NOT EXISTS batch_steps(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,owner_id TEXT NOT NULL,target TEXT NOT NULL,kind TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'queued',job_id TEXT,error TEXT)").execute(&mut *tx).await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS batch_owner_state ON batch_steps(owner_id,state,ordinal)").execute(&mut *tx).await?;
     tx.commit().await
 }

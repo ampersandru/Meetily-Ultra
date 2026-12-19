@@ -568,3 +568,40 @@ fixtures establish interfaces and data ownership, not real model accuracy. Optio
 real audio/model fixtures and physical macOS/Linux/Unraid qualification were not
 run for this slice. No app installation or published release is implied by the
 separate staged RTX 5080 CUDA Test packaging worker.
+
+
+### Batch execution, full reindex and YouTube runtime follow-up
+
+- Browser and connected desktop batch commands route through `/api/v1/batch`;
+  remote meeting IDs never enter native local batch storage. `server/src/batches.rs`
+  owns persisted per-account stage plans. One child job per account is admitted at
+  a time; child creation and its checkpoint commit together. After restart, the
+  coordinator watches that exact job, then reads the latest revision for the next
+  stage. Failed/canceled stages stop that target's remaining stages, retaining
+  successful prior content. Status uses the native one-entry-per-target DTO.
+- `/api/v1/reindex-all` snapshots ready, nontrashed meetings plus completed,
+  eligible meeting/group attachments (up to the existing 64 MiB limit), excluding
+  disabled AI sources and recording sidecars. Settings expose this in browser and
+  server-connected Windows. Standalone Windows retains its existing full rescan.
+  Only dispatched children appear in background activity; the full plan appears
+  in Batch progress. Per-job cancellation stops that target, not the entire plan.
+  Server speaker batches mean existing voice-profile matching, not Nemotron
+  clustering. Batch stage model choices use current administrator defaults.
+- Compared against custom desktop release commit `2a82d129`: its standard action
+  table explicitly requires owner, transcript reference and timestamp. Server
+  summary/action prompts now request that evidence and actively extract clear
+  named first-person commitments. Explicit person-speaker links project canonical
+  account contact names into model input without changing stored text, timing or
+  labels. Conflicting links stay unresolved; endpoint owner objects accept names,
+  never arbitrary model IDs. Actual model attribution accuracy still needs retest.
+- YouTube metadata and downloads explicitly pass a supported JS runtime. Windows
+  packaging prepares private Node 24.24.0 with a pinned official SHA256; the Ultra
+  verifier checks its packaged bytes and version. macOS/Linux use Deno >=2.3 or
+  Node >=22 on PATH. Official yt-dlp executables include EJS; see
+  https://github.com/yt-dlp/yt-dlp/wiki/EJS. This fixes missing-runtime integration;
+  video-specific HTTP 403/access restrictions still require a real import retest.
+- Coverage: batch restart/no duplicate child/latest revision/error propagation,
+  authenticated account isolation and remote-ID routing on browser/Windows,
+  canonical contact evidence/conflicting identities/owner response shapes, native
+  supported-runtime version gates. No real YouTube video, recording or model
+  accuracy is established by synthetic fixtures. No new release version.

@@ -25,6 +25,7 @@ use uuid::Uuid;
 mod library;
 mod migrations;
 pub mod processing;
+pub mod batches;
 pub mod runtime;
 pub mod workspace;
 mod post_call;
@@ -285,6 +286,7 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/me/password", post(change_password))
         .merge(library::routes())
         .merge(processing::routes())
+        .merge(batches::routes())
         .merge(workspace::routes()).merge(voices::routes()).merge(mcp_settings::routes())
         .layer(axum::middleware::from_fn_with_state(
             app.clone(),
