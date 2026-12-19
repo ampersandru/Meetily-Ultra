@@ -453,9 +453,12 @@ pub(crate) async fn receipt_local_id(scope:&str,remote:&str)->Option<String>{que
 pub(crate) async fn import_destination(video_frames:bool)->Result<Option<String>,String>{
  if !crate::server_options::read().await.enabled{return Ok(None);}
  let scope=CLIENT.identity().await.ok_or("Sign in to the server before importing")?;
- let policy=CLIENT.request(&scope,"GET","api/v1/workspace/preferences/indexing",None).await?;
- validate_import_policy(&policy,video_frames)?;
+ validate_import_destination(&scope,video_frames).await?;
  Ok(Some(scope))
+}
+pub(crate) async fn validate_import_destination(scope:&str,video_frames:bool)->Result<(),String>{
+ let policy=CLIENT.request(scope,"GET","api/v1/workspace/preferences/indexing",None).await?;
+ validate_import_policy(&policy,video_frames)
 }
 pub(crate) async fn queue_import<R:tauri::Runtime>(app:tauri::AppHandle<R>,meeting_id:String,destination:String,summary:bool,index:bool,video:bool)->Result<(),String>{
  use tauri::Manager;
@@ -465,6 +468,7 @@ pub(crate) async fn queue_import<R:tauri::Runtime>(app:tauri::AppHandle<R>,meeti
   // Queue ownership is pinned before ASR; an account switch cannot retarget it.
   if CLIENT.identity().await.as_deref()!=Some(&destination){return Err("Import saved locally. Sign in to its original server account and upload it.".into());}
   let(mut manifest,files)=snapshot(&pool,&meeting_id).await?;
+  manifest.content.metadata["import_processing_request"]=json!(true);
   manifest.content.metadata["remote_summary"]=json!(summary);
   manifest.content.metadata["remote_index"]=json!(index||video);
   manifest.content.metadata["remote_video_frames"]=json!(video);

@@ -95,4 +95,13 @@ clear finished popup history, embedded batch details and Meeting Status naming.
 Retest enabling video/OCR in browser, opening Windows settings, importing YouTube,
 verified transfer/optional local cleanup and subsequent video OCR retrieval.
 Full visual image/PDF-page embeddings, perceptual duplicate frames, managed server
-OCR/model downloads and ordinary batch-file server import parity remain open.
+OCR/model downloads remain open. New queued file imports now pin server ownership
+and defer indexing to the server; legacy unscoped entries require explicit upload.
+
+
+Retest the single Activity panel during file import and server batches: only one
+row per job, Close/Minimize/Expand never stop work, and Clear finished leaves active
+work. Test POST batch clearing with the rebuilt server. Import a new video with
+remote embedding selected: it must transfer and index on the server without
+requesting a local GGUF. Also test changing accounts during a queued import and
+retrying after upload failure; original destination ownership must remain fixed.

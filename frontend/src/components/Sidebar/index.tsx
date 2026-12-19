@@ -14,7 +14,6 @@
 
 import { BackgroundActivity } from '@/components/BackgroundActivity';
 import { ServerSwitcher } from '@/components/server/ServerSwitcher';
-import { ImportQueueProgress } from '@/components/ImportAudio/ImportQueueProgress';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -680,7 +679,6 @@ const Sidebar: React.FC = () => {
 
         <div className={cn('shrink-0 max-h-[45vh] overflow-y-auto px-3 py-2 space-y-2', !expanded && 'hidden')}>
           <BackgroundActivity />
-          <ImportQueueProgress />
         </div>
         {/* Footer */}
         {/* h-14 matches the meeting page's playback bar, so their top borders line up. */}

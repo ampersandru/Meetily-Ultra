@@ -151,9 +151,15 @@ pub async fn get_import_queue(state: State<'_, AppState>) -> Result<Vec<Entry>, 
     Ok(rows)
 }
 #[tauri::command]
-pub async fn clear_completed_imports(state: State<'_, AppState>) -> Result<(), String> {
+pub async fn clear_completed_imports(state: State<'_, AppState>,include_failed:Option<bool>) -> Result<(), String> {
     let _admission = ADMISSION.lock().await;
-    clear_completed_rows(state.db_manager.pool()).await.map_err(|e|e.to_string())
+    if include_failed.unwrap_or(false){
+        if !is_running(){sqlx::query("UPDATE file_import_queue SET status='interrupted' WHERE status='running'").execute(state.db_manager.pool()).await.map_err(|e|e.to_string())?;}
+        clear_terminal_rows(state.db_manager.pool()).await.map_err(|e|e.to_string())
+    }else{clear_completed_rows(state.db_manager.pool()).await.map_err(|e|e.to_string())}
+}
+async fn clear_terminal_rows(pool:&sqlx::SqlitePool)->Result<(),sqlx::Error>{
+ sqlx::query("DELETE FROM file_import_queue WHERE status IN ('completed','failed','interrupted','cancelled')").execute(pool).await?;Ok(())
 }
 async fn clear_completed_rows(pool:&sqlx::SqlitePool)->Result<(),sqlx::Error> {
     sqlx::query("DELETE FROM file_import_queue WHERE status='completed'").execute(pool).await?;
@@ -179,6 +185,9 @@ pub async fn start_import_queue<R: Runtime>(
     retry: bool,
 ) -> Result<(), String> {
     let paths = expand_import_paths(paths).await?;
+    // Pin new jobs before admission. This is execution ownership, not a model
+    // setting: switching accounts or Local mode must not retarget queued files.
+    let destination=if paths.is_empty(){None}else{crate::server_transfer::import_destination(options.index_video_frames).await?};
     let _admission = ADMISSION.lock().await;
     if crate::audio::recording_commands::is_recording().await
         || (import::is_import_in_progress() && !is_running())
@@ -202,7 +211,9 @@ pub async fn start_import_queue<R: Runtime>(
     if options.diarization_engine.is_none() {
         options.diarization_engine = Some(crate::diarization::get_active_engine())
     }
-    let raw = serde_json::to_string(&options).map_err(|e| e.to_string())?;
+    let mut payload=serde_json::to_value(&options).map_err(|e|e.to_string())?;
+    payload["_serverDestination"]=serde_json::json!(destination);
+    let raw=serde_json::to_string(&payload).map_err(|e|e.to_string())?;
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     if !is_running() {
         recover(&mut tx, retry).await.map_err(|e| e.to_string())?;
@@ -270,7 +281,10 @@ pub async fn start_import_queue<R: Runtime>(
             };
             let (id, path, title, raw, previous) = next;
             let result: Result<String, String> = crate::activity::track_id(format!("import:{id}"),format!("Import: {title}"),async {
-                let options: Options = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+                let payload:serde_json::Value=serde_json::from_str(&raw).map_err(|e|e.to_string())?;
+                let options: Options = serde_json::from_value(payload.clone()).map_err(|e| e.to_string())?;
+                let destination=queued_destination(&payload,crate::server_options::read().await.enabled)?;
+                if let Some(scope)=&destination{crate::server_transfer::validate_import_destination(scope,options.index_video_frames).await?;}
                 sqlx::query("UPDATE file_import_queue SET status='running',error=NULL WHERE id=?")
                     .bind(id)
                     .execute(pool)
@@ -329,6 +343,11 @@ pub async fn start_import_queue<R: Runtime>(
                         return Err("Transcription saved; speaker detection assigned no transcript rows. Check the audio and selected speaker model, then retry.".into());
                     }
                 }
+                if let Some(destination)=destination{
+                    let _=app.emit("queue-import-progress",serde_json::json!({"message":"Preparing verified server transfer"}));
+                    crate::server_transfer::queue_import(app.clone(),meeting.clone(),destination,options.summary,options.reindex,options.index_video_frames).await?;
+                    return Ok(meeting);
+                }
                 if options.index_video_frames {
                     let visual=crate::media_index::load(pool).await.map_err(|e|e.to_string())?;
                     if !visual.video_enabled {return Err("Transcription saved; enable video frame indexing in Indexing settings, then retry indexing".into());}
@@ -379,9 +398,32 @@ async fn recover(c: &mut sqlx::SqliteConnection, retry: bool) -> Result<(), sqlx
     }
     Ok(())
 }
+// A missing marker is an old queue entry, not consent to upload to whichever
+// account happens to be active now. Explicit null is a pinned standalone job.
+fn queued_destination(payload:&serde_json::Value,server_enabled:bool)->Result<Option<String>,String>{
+ match payload.get("_serverDestination"){
+  Some(serde_json::Value::String(scope)) if !scope.is_empty()=>Ok(Some(scope.clone())),
+  Some(serde_json::Value::Null)=>Ok(None),
+  None if !server_enabled=>Ok(None),
+  _=>Err("This older import has no pinned server destination. Keep the saved meeting and upload it explicitly, or re-add the file for this server account.".into()),
+ }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]async fn clear_finished_keeps_running_queued_and_paused(){
+        let pool=sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::raw_sql("CREATE TABLE file_import_queue(status TEXT);INSERT INTO file_import_queue VALUES('completed'),('failed'),('interrupted'),('cancelled'),('running'),('queued'),('paused');").execute(&pool).await.unwrap();
+        clear_terminal_rows(&pool).await.unwrap();let statuses:Vec<String>=sqlx::query_scalar("SELECT status FROM file_import_queue ORDER BY status").fetch_all(&pool).await.unwrap();assert_eq!(statuses,vec!["paused","queued","running"]);
+    }
+    #[test]fn destination_is_durable_and_never_inferred_from_current_account(){
+      let raw=serde_json::json!({"provider":"cohere","_serverDestination":"server|alice"});
+      let saved=serde_json::to_string(&raw).unwrap();let loaded:serde_json::Value=serde_json::from_str(&saved).unwrap();
+      assert_eq!(queued_destination(&loaded,true).unwrap().as_deref(),Some("server|alice"));
+      assert_eq!(queued_destination(&loaded,false).unwrap().as_deref(),Some("server|alice"));
+      assert!(queued_destination(&serde_json::json!({}),true).is_err());
+      assert!(queued_destination(&serde_json::json!({"_serverDestination":null}),true).unwrap().is_none());
+    }
     #[tokio::test]
     async fn restart_and_retry_preserve_completed_jobs_and_saved_model_options() {
         let p = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();

@@ -632,8 +632,9 @@ and defer summary/indexing to the server. Imported video, explicit summary/index
 choices and optional cleanup receipts travel through the existing durable queue.
 Closing the WebView cannot own package preparation. After import, the connected
 view returns to the server library rather than opening a local ID on the server.
-Standalone import processing is unchanged. Ordinary batch-file import still uses
-its existing native post-processing path; broad server batch-import parity is open.
+Standalone import processing is unchanged. Queued file imports were subsequently
+updated to pin server ownership and defer post-processing; see the unified-activity
+and file-import follow-up below.
 
 Server video extraction uses the configured interval (up to 120 frames), validated
 FFmpeg decode arguments, explicit CPU fallback and original sample timestamps.
@@ -658,3 +659,41 @@ server activity control routing and terminal-history retention (including late
 completions and attachment jobs). Real YouTube transfer/video OCR, hardware decode,
 model inference and cleanup still need deployment acceptance; synthetic fixtures
 and native compilation do not establish those outcomes.
+
+
+### Unified activity and connected file-import follow-up
+
+`BackgroundActivity.tsx` now owns the only sidebar processing surface. The separate
+`ImportQueueProgress` and nested batch widgets are no longer rendered there.
+Activity, file-history and batch DTOs merge by durable owner ID into one flat list;
+active child jobs replace aggregate batch entries. The panel supports Close
+(reopen control), Minimize and Expand without changing operation ownership. Clear
+finished clears terminal activity, batch and file-import history independently;
+active/queued/paused work survives. File stop-after-current/retry controls and
+meeting-list refresh on completion remain available in the same panel.
+
+The client clears server batches through `POST /api/v1/batch/clear`, retaining the
+DELETE route for older clients. This avoids relying on DELETE for the clear action.
+A server returning 405 gets an update-required error while independent local
+history clearing can still succeed. Both the new client and server must be deployed.
+
+New queued file imports record an internal `_serverDestination` in the persisted
+options JSON. It is set by native admission, not accepted from frontend option
+fields. The worker validates that exact scope/policy before ASR and persists a
+verified transfer after transcription/speaker processing. It returns before the
+local embedding/summary branch for server-owned imports; no local-model fallback
+occurs on a remote failure. Explicit null pins a standalone job, even if the user
+later connects a server. Legacy entries lacking ownership are not reassigned to
+an active account: keep/upload their saved meetings explicitly or re-add files.
+Retry preserves saved ASR checkpoints and destination metadata.
+
+Explicit import summary/index choices are distinguished from automatic recording
+preferences on the server. Selecting processing in the import dialog admits those
+stages even when automatic post-recording processing is disabled; explicit import
+opt-outs remain opt-outs. Selected providers are still required.
+
+Regression coverage: one-list deduplication, close/minimize/reopen without cancel,
+POST clear routing and active-plan preservation, terminal file-history cleanup,
+persisted destination isolation, restart/retry model options, and manual-import
+versus automatic-recording policy. Fixtures are synthetic; real video transfer,
+remote model inference and optional original-file cleanup still need acceptance.

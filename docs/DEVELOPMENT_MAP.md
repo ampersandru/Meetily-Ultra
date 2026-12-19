@@ -705,3 +705,9 @@ YouTube ownership/preflight is in `audio/youtube.rs` and `server_transfer.rs`.
 Activity presentation/dismissal is in `BackgroundActivity.tsx`, `BatchProgress.tsx`
 and `server/src/processing.rs`. Scope, recovery contracts, coverage and unsupported
 visual embedding features: [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md#shared-indexing-options-and-activity-history).
+
+
+One processing panel is owned by `BackgroundActivity.tsx`; native queued-file
+execution ownership is in `import_queue.rs` / `server_transfer.rs`. Batch history
+uses the POST clear route in `server/src/batches.rs`. Contracts, tests and legacy
+queue limits: [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md#unified-activity-and-connected-file-import-follow-up).

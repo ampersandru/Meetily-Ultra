@@ -130,5 +130,8 @@ async fn batches_are_account_scoped_validate_all_targets_and_keep_empty_librarie
             .1["entries"],
         json!([])
     );
+    // The client uses POST so reverse proxies need not allow DELETE for history.
+    assert_eq!(req(&app,"POST","/api/v1/batch/clear",&token,Value::Null).await.0,StatusCode::OK);
+    assert_eq!(req(&app,"GET","/api/v1/batch",&token,Value::Null).await.1["entries"].as_array().unwrap().len(),1);
     state.close().await;
 }

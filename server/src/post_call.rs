@@ -127,7 +127,10 @@ pub async fn admit(app: &App, owner: &str, id: &str) -> Result<(), ApiError> {
         return Ok(());
     }
     let options = settings(app, owner).await?;
-    m.content.metadata["automation_plan"] = json!({"summary":options["summary"]!=false&&m.content.metadata["remote_summary"]!=false,"index":options["index"]!=false&&m.content.metadata["remote_index"]!=false,"voice":options["voice"]==true});
+    // Import checkboxes are explicit user requests, distinct from recording
+    // automation defaults. Both still require this account's configured providers.
+    let manual_import=m.content.metadata["import_processing_request"]==true;
+    m.content.metadata["automation_plan"] = json!({"summary":if manual_import{m.content.metadata["remote_summary"]==true}else{options["summary"]!=false&&m.content.metadata["remote_summary"]!=false},"index":if manual_import{m.content.metadata["remote_index"]==true}else{options["index"]!=false&&m.content.metadata["remote_index"]!=false},"voice":options["voice"]==true});
     sqlx::query("UPDATE library_meetings SET content=? WHERE id=? AND owner_id=?")
         .bind(serde_json::to_string(&m.content).map_err(internal)?)
         .bind(id)
@@ -961,5 +964,17 @@ mod owner_shape_tests {
  let contacts=vec![("alice".into(),"Alice Smith".into()),("bob".into(),"Bob Smith".into())];
  assert_eq!(resolve_owner_server(drafts[0].owner_label.as_deref(),&[],&contacts).0,Some("alice".into()));
  assert_eq!(resolve_owner_server(Some("Alias"),&[json!({"speakerLabel":"Alias","personId":"alice"}),json!({"speakerLabel":"Alias","personId":"bob"})],&contacts).0,None);
+ }
+}
+
+#[cfg(test)]mod import_processing_tests{
+ use super::*;
+ #[tokio::test]async fn explicit_import_processing_is_not_disabled_by_recording_automation_defaults(){
+  let temp=tempfile::tempdir().unwrap();let app=App::open(&temp.path().join("import.sqlite3")).await.unwrap();app.bootstrap("admin","synthetic-import-password".into()).await.unwrap();let owner:String=sqlx::query_scalar("SELECT id FROM users WHERE username='admin'").fetch_one(&app.db).await.unwrap();
+  sqlx::query("INSERT INTO workspace_documents(owner_id,kind,id,payload,revision) VALUES(?,'preferences','automation',?,1)").bind(&owner).bind(json!({"summary":false,"index":false}).to_string()).execute(&app.db).await.unwrap();
+  for (id,manual) in [("import",true),("recording",false)]{
+   let content=json!({"transcripts":[{"text":"Synthetic speech"}],"notes":{},"summary":null,"metadata":{"remote_summary":true,"remote_index":true,"import_processing_request":manual}});
+   sqlx::query("INSERT INTO library_meetings(id,owner_id,recording_id,title,created_at,duration,status,content,manifest_hash) VALUES(?,?,?,'Test','2026-01-01',1,'ready',?,'hash')").bind(id).bind(&owner).bind(id).bind(content.to_string()).execute(&app.db).await.unwrap();admit(&app,&owner,id).await.unwrap();let meeting=crate::library::owned(&app,&owner,id).await.unwrap();assert_eq!(meeting.content.metadata["automation_plan"]["summary"],manual);assert_eq!(meeting.content.metadata["automation_plan"]["index"],manual);
+  }app.close().await;
  }
 }

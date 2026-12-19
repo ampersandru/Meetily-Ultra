@@ -31,6 +31,7 @@ struct Plan {
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/v1/batch", get(status).post(start).delete(clear))
+        .route("/api/v1/batch/clear",post(clear))
         .route("/api/v1/reindex-all", post(reindex))
 }
 async fn status(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
