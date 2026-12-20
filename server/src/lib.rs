@@ -479,7 +479,7 @@ async fn capabilities(
     let (user, _) = app.authenticate(&headers).await?;
     Ok(Json(
         serde_json::json!({"api_version":1,"library_scope":format!("user:{}",user.id),
-        "features":{"multi_user":true,"user_admin":user.role == "admin","remote_library":true,"uploads":true,"remote_transcription":true}}),
+        "features":{"multi_user":true,"user_admin":user.role == "admin","remote_library":true,"uploads":true,"remote_transcription":true,"visual_index_version":1}}),
     ))
 }
 async fn list_users(

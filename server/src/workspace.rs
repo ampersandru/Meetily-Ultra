@@ -932,8 +932,8 @@ async fn group_marks(
 }
 async fn indexes(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
-    let rows=sqlx::query("SELECT i.asset_id,i.enabled,i.indexed_at,length(i.text) AS characters,(SELECT state FROM attachment_jobs j WHERE j.asset_id=i.asset_id ORDER BY created_at DESC,rowid DESC LIMIT 1) AS job_state,(SELECT error FROM attachment_jobs j WHERE j.asset_id=i.asset_id ORDER BY created_at DESC,rowid DESC LIMIT 1) AS job_error FROM attachment_indexes i WHERE i.owner_id=?").bind(user.id).fetch_all(&app.db).await.map_err(internal)?;
-    Ok(Json(json!(rows.iter().map(|r|json!({"id":r.get::<String,_>("asset_id"),"aiEnabled":r.get::<i64,_>("enabled")!=0,"characters":r.get::<i64,_>("characters"),"indexedAt":r.get::<i64,_>("indexed_at"),"jobState":r.get::<Option<String>,_>("job_state"),"error":r.get::<Option<String>,_>("job_error")})).collect::<Vec<_>>())))
+    let rows=sqlx::query("SELECT i.asset_id,i.enabled,i.indexed_at,length(i.text) AS characters,(SELECT state FROM attachment_jobs j WHERE j.asset_id=i.asset_id ORDER BY created_at DESC,rowid DESC LIMIT 1) AS job_state,(SELECT error FROM attachment_jobs j WHERE j.asset_id=i.asset_id ORDER BY created_at DESC,rowid DESC LIMIT 1) AS job_error,CASE WHEN json_valid(p.embedding) THEN json_extract(p.embedding,'$.visual_version') END AS visual_version,CASE WHEN json_valid(p.embedding) THEN json_extract(p.embedding,'$.visual_embedded') END AS visual_embedded,CASE WHEN json_valid(p.passages) THEN json_array_length(p.passages) END AS chunk_count FROM attachment_indexes i LEFT JOIN attachment_passages p ON p.asset_id=i.asset_id WHERE i.owner_id=?").bind(user.id).fetch_all(&app.db).await.map_err(internal)?;
+    Ok(Json(json!(rows.iter().map(|r|json!({"id":r.get::<String,_>("asset_id"),"aiEnabled":r.get::<i64,_>("enabled")!=0,"characters":r.get::<i64,_>("characters"),"indexedAt":r.get::<i64,_>("indexed_at"),"visualVersion":r.get::<Option<i64>,_>("visual_version"),"visualEmbedded":r.get::<Option<i64>,_>("visual_embedded"),"chunkCount":r.get::<Option<i64>,_>("chunk_count"),"jobState":r.get::<Option<String>,_>("job_state"),"error":r.get::<Option<String>,_>("job_error")})).collect::<Vec<_>>())))
 }
 async fn index_asset(
     State(app): State<App>,
@@ -970,7 +970,7 @@ async fn delete_asset(
     let (user, _) = app.authenticate(&headers).await?;
     let _guard = app.storage.lock().await;
     let asset = crate::library::own_asset(&app, &user.id, &id).await?;
-    if asset.kind != "attachment" && asset.kind != "image" {
+    if !["attachment","image","video"].contains(&asset.kind.as_str()) {
         return Err(invalid());
     }
     sqlx::query("DELETE FROM library_assets WHERE id=?")
@@ -1362,7 +1362,7 @@ async fn index_detail(
             let text: String = row.get("text");
             if let Some(parts) = parts {
                 return Ok(Json(
-                    json!({"aiEnabled":row.get::<i64,_>("enabled")!=0,"status":"indexed","videoCoverage":embedding_meta.as_ref().and_then(|m|m.get("video_coverage")),"visualVersion":embedding_meta.as_ref().and_then(|m|m.get("visual_version")),"visualEmbedded":embedding_meta.as_ref().and_then(|m|m.get("visual_embedded")),"visualTotal":embedding_meta.as_ref().and_then(|m|m.get("visual_total")),"incompleteCoverage":incomplete_coverage,"embeddedPassages":embedded_passages,"totalPassages":total_passages,"chunks":parts.iter().enumerate().map(|(i,p)|json!({"id":if p["source_type"]=="video"||p["source_type"]=="video_ocr"{format!("{id}:frame:{}",p["frame_index"].as_u64().unwrap_or(i as u64))}else{format!("{id}:{i}")},"sourceType":p["source_type"],"location":p["location"],"text":p["text"],"filename_only":p["filename_only"].as_bool().unwrap_or(false),"time":p["location"].as_str().and_then(|s|s.strip_prefix("Video ")).and_then(|s|s.strip_suffix('s')).and_then(|s|s.parse::<f64>().ok()),"preview":false})).collect::<Vec<_>>()}),
+                    json!({"aiEnabled":row.get::<i64,_>("enabled")!=0,"status":if parts.is_empty(){"no searchable content"}else{"indexed"},"videoCoverage":embedding_meta.as_ref().and_then(|m|m.get("video_coverage")),"visualVersion":embedding_meta.as_ref().and_then(|m|m.get("visual_version")),"visualEmbedded":embedding_meta.as_ref().and_then(|m|m.get("visual_embedded")),"visualTotal":embedding_meta.as_ref().and_then(|m|m.get("visual_total")),"incompleteCoverage":incomplete_coverage,"embeddedPassages":embedded_passages,"totalPassages":total_passages,"chunks":parts.iter().enumerate().map(|(i,p)|json!({"id":if p["source_type"]=="video"||p["source_type"]=="video_ocr"{format!("{id}:frame:{}",p["frame_index"].as_u64().unwrap_or(i as u64))}else{format!("{id}:{i}")},"sourceType":p["source_type"],"location":p["location"],"text":p["text"],"filename_only":p["filename_only"].as_bool().unwrap_or(false),"time":p["location"].as_str().and_then(|s|s.strip_prefix("Video ")).and_then(|s|s.strip_suffix('s')).and_then(|s|s.parse::<f64>().ok()),"preview":false})).collect::<Vec<_>>()}),
                 ));
             }
             json!({"aiEnabled":row.get::<i64,_>("enabled")!=0,"status":if row.get::<i64,_>("indexed_at")>0{"indexed"}else{"stored"},"chunks":text.chars().collect::<Vec<_>>().chunks(1800).enumerate().map(|(index,part)|json!({"id":format!("{id}:{index}"),"location":format!("Text chunk {}",index+1),"text":part.iter().collect::<String>(),"time":null,"preview":false})).collect::<Vec<_>>()})
@@ -1407,6 +1407,16 @@ async fn index_stats(State(app):State<App>,headers:HeaderMap)->Result<Json<Value
    sqlx::query("INSERT INTO attachment_passages(asset_id,passages,embedding) VALUES(?,?,?)").bind(id).bind(json!([{"source_type":kind,"frame_index":3,"time":time,"location":"Visual match","text":"Visual similarity evidence only; contents not described.","embedding":[1.,0.]}]).to_string()).bind(json!({"model_identity":identity,"vector":[1.,0.],"visual_version":1}).to_string()).execute(&app.db).await.unwrap();
   }
   for(kind,id)in[("image","picture"),("video","clip")]{let scope=Scope{mode:"hybrid".into(),query:"dog".into(),meeting_id:Some("m".into()),source_kinds:Some(vec![kind.into()]),..Default::default()};let hits=evidence(&app,&owner,&scope).await.unwrap();assert_eq!(hits.len(),1);assert_eq!(hits[0].source_type,kind);assert_eq!(hits[0].attachment_id.as_deref(),Some(id));if kind=="video"{assert_eq!(hits[0].audio_start_time,Some(12.5));assert_eq!(hits[0].chunk_id.as_deref(),Some("clip:frame:3"));}assert!(evidence(&app,"another-account",&scope).await.unwrap().is_empty());}
+  // Exercise the authenticated DTO/SQL, not just the retrieval helper.
+  use tower::ServiceExt;
+  let api=crate::router(app.clone());
+  let response=api.clone().oneshot(axum::http::Request::builder().method("POST").uri("/api/v1/session").header("content-type","application/json").body(axum::body::Body::from(json!({"username":"admin","password":"synthetic-test-password"}).to_string())).unwrap()).await.unwrap();
+  let session:Value=serde_json::from_slice(&axum::body::to_bytes(response.into_body(),1024*1024).await.unwrap()).unwrap();let auth=format!("Bearer {}",session["token"].as_str().unwrap());
+  let response=api.clone().oneshot(axum::http::Request::builder().uri("/api/v1/attachment-indexes").header("authorization",&auth).body(axum::body::Body::empty()).unwrap()).await.unwrap();assert_eq!(response.status(),StatusCode::OK);
+  let receipts:Value=serde_json::from_slice(&axum::body::to_bytes(response.into_body(),1024*1024).await.unwrap()).unwrap();assert_eq!(receipts[0]["visualVersion"],1);assert_eq!(receipts[0]["chunkCount"],1);
+  let response=api.clone().oneshot(axum::http::Request::builder().uri("/api/v1/capabilities").header("authorization",&auth).body(axum::body::Body::empty()).unwrap()).await.unwrap();let caps:Value=serde_json::from_slice(&axum::body::to_bytes(response.into_body(),1024*1024).await.unwrap()).unwrap();assert_eq!(caps["features"]["visual_index_version"],1);
+  sqlx::query("UPDATE attachment_passages SET passages='[]' WHERE asset_id='picture'").execute(&app.db).await.unwrap();
+  let response=api.oneshot(axum::http::Request::builder().uri("/api/v1/assets/picture/index").header("authorization",&auth).body(axum::body::Body::empty()).unwrap()).await.unwrap();let detail:Value=serde_json::from_slice(&axum::body::to_bytes(response.into_body(),1024*1024).await.unwrap()).unwrap();assert_eq!(detail["status"],"no searchable content");assert_eq!(detail["chunks"],json!([]));
   sqlx::query("UPDATE attachment_indexes SET enabled=0").execute(&app.db).await.unwrap();let scope=Scope{mode:"hybrid".into(),query:"dog".into(),..Default::default()};assert!(evidence(&app,&owner,&scope).await.unwrap().is_empty());app.close().await;task.abort();
  }
 }

@@ -121,3 +121,5 @@ short generated video passed worker + hybrid retrieval + preview tests. Rebuild
 the server/client and verify the existing 24-minute meeting upgrades from OCR-only
 receipts to visual vectors. PDF page-image embeddings, exact decoded PTS,
 perceptual duplicate filtering and managed server vision model lifecycle remain open.
+
+- Visual deployment acceptance: audit found the running server still emits the OCR-only protocol. Deploy current PR7 server, confirm visual receipt fields/capability, then reindex the affected images/video and verify nonzero visual vectors and dog/cat hybrid results. UI completion timestamps are no longer accepted as proof of visual coverage.

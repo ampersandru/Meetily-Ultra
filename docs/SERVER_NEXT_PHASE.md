@@ -787,3 +787,30 @@ PTS/perceptual duplicate suppression parity, managed local server vision runtime
 and cross-platform hardware qualification remain open. Current server visual
 inference requires an image-capable OpenAI-compatible selected endpoint. Ollama's
 text embedding protocol is not silently treated as a qualified image protocol.
+
+
+### OCR-only deployment and attachment status follow-up
+
+A live API audit after 23137128 found that the deployed server still omitted all
+visual receipt fields. Its recent completed image jobs had zero passages (AVIF
+filename-only), and the video retained 91 OCR passages. This establishes that the
+new visual protocol was not deployed there, not a successful visual worker run.
+Deploy/restart the current server source before reindexing; installing the Test
+Windows app does not update the Docker server.
+
+Capabilities now advertise features.visual_index_version=1. Connected/browser
+manual picture/video indexing checks that protocol before admitting any selected
+batch, preserving document-only compatibility. Older servers produce an explicit
+update instruction rather than another misleading OCR-only success. Lightweight
+attachment receipts include visual version/count and passage count; active/failure
+state wins over a prior completion. Empty results and missing visual vectors are
+not labeled indexed. Video assets appear in the shared attachment list. Open
+attachment details refresh on receipt changes without downloading the file again;
+empty-content explanations distinguish queued work and old visual receipts.
+
+Coverage: transport regressions exercise old/new capabilities, atomic preflight,
+image/video list states and no local inference fallback; pure receipt tests cover
+empty output and failed reindex preserving old vectors. Server/default and web
+checks qualify source behavior, not deployment of the user's remote container.
+
+Validation: 83 default server tests passed, plus the final authenticated receipt regression; 110 isolated frontend test files, final transport/protocol tests, TypeScript and production web export passed. No native capture/inference code changed. The deployed remote server was audited read-only and was not rebuilt or restarted in this follow-up.

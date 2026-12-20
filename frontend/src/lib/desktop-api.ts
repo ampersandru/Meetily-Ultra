@@ -1,3 +1,4 @@
+import {attachmentIndexStatus,requireVisualIndex} from './server-attachment-index';
 import {remoteDocument,mutateRemoteTranscript} from './remote-transcript-editor';
 import {isInternalMeetingAsset} from './server-assets';
 import {REMOTE_WORKSPACE_COMMANDS,remoteWorkspaceCommand} from './remote-workspace';
@@ -75,7 +76,7 @@ export async function serverCommand(command:string,args:Record<string,any>={}){
  }
  case 'get_search_image_preview':{const asset=await request<ServerAsset>(`api/v1/assets/${encodeURIComponent(args.imageId)}`);return serverApi.asset(session,asset);}
  case 'get_video_frame_preview':{const match=/^([0-9a-f-]{36}):frame:(\d+)$/i.exec(args.frameId??'');if(!match)throw new Error('Frame is not a server video result.');return (await request<any>(`api/v1/assets/${match[1]}/frames/${match[2]}`)).dataUrl;}
- case 'index_video_asset':return request(`api/v1/assets/${encodeURIComponent(args.assetId)}/index`,'POST');
+ case 'index_video_asset':await requireVisualIndex(request,args.assetId);return request(`api/v1/assets/${encodeURIComponent(args.assetId)}/index`,'POST');
  case 'index_meeting_embeddings':return queue('embed');
  case 'get_indexing_meetings':return (await request<any[]>('api/v1/jobs')).filter(j=>j.kind==='embed'&&['queued','running'].includes(j.state)).map(j=>j.meeting_id);
  case 'get_meeting_index_status':return Array.isArray(object(object((await meeting()).content.metadata).embedding).vector);
@@ -105,11 +106,11 @@ export async function serverCommand(command:string,args:Record<string,any>={}){
  case 'api_generate_action_items':{const job=await queue('action_items');return {...job,process_id:job.id};}
  case 'api_cancel_summary':{const jobs=await request<any[]>('api/v1/jobs');for(const job of jobs.filter(j=>j.meeting_id===args.meetingId&&j.kind==='summary'&&['queued','running'].includes(j.state)))await request(`api/v1/jobs/${job.id}/cancel`,'POST');return;}
  case 'get_group_annotations':return [];
- case 'get_attachment_details':{const asset=await request<ServerAsset>(`api/v1/assets/${args.id}`);const index=await request<any>(`api/v1/assets/${args.id}/index`);return {attachment:{id:asset.id,filename:asset.name,kind:asset.name.split('.').pop(),sizeBytes:asset.size,aiEnabled:index.aiEnabled,status:index.status},path:await serverApi.asset(session,asset),chunks:index.chunks,incompleteCoverage:index.incompleteCoverage,embeddedPassages:index.embeddedPassages,totalPassages:index.totalPassages};}
+ case 'get_attachment_details':{const asset=await request<ServerAsset>(`api/v1/assets/${args.id}`);const index=await request<any>(`api/v1/assets/${args.id}/index`);return {attachment:{id:asset.id,filename:asset.name,kind:asset.name.split('.').pop(),sizeBytes:asset.size,aiEnabled:index.aiEnabled,status:index.status},path:args.indexOnly?'':await serverApi.asset(session,asset),chunks:index.chunks,incompleteCoverage:index.incompleteCoverage,embeddedPassages:index.embeddedPassages,totalPassages:index.totalPassages};}
 
  case 'get_transcript_document':return remoteDocument(await meeting());
  case 'edit_transcript':return remoteDocument(await edit(m=>mutateRemoteTranscript(m,args.revision,args.expected,args.edit)));
- case 'list_attachments':{const scope=args.scope??{};const filters=scope.meetingId?[`meeting=${encodeURIComponent(scope.meetingId)}`]:scope.groupIds?.length?scope.groupIds.map((id:string)=>`group=${encodeURIComponent(id)}`):[''];const indexRows=await request<any[]>('api/v1/attachment-indexes');const indexes=new Map(indexRows.map(i=>[i.id,i]));const rows:any[]=[];for(const filter of filters)rows.push(...await request<any[]>(`api/v1/assets${filter?'?'+filter:''}`));return [...new Map(rows.map(a=>[a.id,a])).values()].filter(a=>['attachment','image'].includes(a.kind)&&!isInternalMeetingAsset(a)).map(a=>({id:a.id,meetingId:a.meeting_id,groupId:a.group_id,meetingTitle:a.meeting_title,filename:a.name,kind:a.name.split('.').pop()??'file',sizeBytes:a.size,aiEnabled:!!indexes.get(a.id)?.aiEnabled,error:indexes.get(a.id)?.error,status:['queued','running','failed'].includes(indexes.get(a.id)?.jobState)?indexes.get(a.id)?.jobState:indexes.get(a.id)?.indexedAt>0?'indexed':'stored'}));}
+ case 'list_attachments':{const scope=args.scope??{};const filters=scope.meetingId?[`meeting=${encodeURIComponent(scope.meetingId)}`]:scope.groupIds?.length?scope.groupIds.map((id:string)=>`group=${encodeURIComponent(id)}`):[''];const indexRows=await request<any[]>('api/v1/attachment-indexes');const indexes=new Map(indexRows.map(i=>[i.id,i]));const rows:any[]=[];for(const filter of filters)rows.push(...await request<any[]>(`api/v1/assets${filter?'?'+filter:''}`));return [...new Map(rows.map(a=>[a.id,a])).values()].filter(a=>['attachment','image','video'].includes(a.kind)&&!isInternalMeetingAsset(a)).map(a=>({id:a.id,meetingId:a.meeting_id,groupId:a.group_id,meetingTitle:a.meeting_title,filename:a.name,kind:a.name.split('.').pop()??'file',sizeBytes:a.size,aiEnabled:!!indexes.get(a.id)?.aiEnabled,error:indexes.get(a.id)?.error,indexedAt:indexes.get(a.id)?.indexedAt,status:attachmentIndexStatus(a,indexes.get(a.id))}));}
 
  default:
    // No remote meeting ID may be interpreted as a local database identifier.

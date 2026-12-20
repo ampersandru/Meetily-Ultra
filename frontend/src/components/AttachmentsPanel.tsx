@@ -26,6 +26,7 @@ export type Attachment = {
   aiEnabled: boolean;
   status: string;
   error?: string | null;
+  indexedAt?: number;
   meetingTitle?: string | null;
 };
 type Chunk = {
@@ -106,6 +107,17 @@ export function AttachmentsPanel({
       if (active.current) setError(String(e));
     }
   }, []);
+  // Refresh only metadata when a job changes; polling must not redownload the file.
+  const detailId=details?.attachment.id;
+  const detailReceipt=JSON.stringify(items.find(a=>a.id===detailId)??null);
+  useEffect(()=>{
+    if(!detailId)return;
+    let current=true;
+    void invoke<Details>('get_attachment_details',{id:detailId,indexOnly:true}).then(next=>{
+      if(current)setDetails(old=>old?.attachment.id===detailId?{...next,path:old.path}:old);
+    }).catch(e=>{if(current)setError(String(e));});
+    return()=>{current=false;};
+  },[detailId,detailReceipt]);
   const target = params.get("attachment"),
     chunkId = params.get("chunk");
   useEffect(() => {
@@ -217,7 +229,7 @@ export function AttachmentsPanel({
             !selected.size ||
             items
               .filter((a) => selected.has(a.id))
-              .every((a) => ["queued", "indexing"].includes(a.status))
+              .every((a) => ["queued", "running", "indexing", "cancel_requested"].includes(a.status))
           }
           onClick={() => void action("index")}
         >
@@ -333,7 +345,13 @@ export function AttachmentsPanel({
           {details.incompleteCoverage&&<p role="status" className="text-xs text-amber-600">Semantic coverage: {details.embeddedPassages} of {details.totalPassages} passages. Keyword search includes extracted text; semantic results cover only these embedded passages.</p>}
           {!details.chunks.length && (
             <p className="text-xs text-af-text-3">
-              Not indexed yet. Select the attachment and choose Index.
+              {["queued","running","indexing"].includes(items.find(a=>a.id===details.attachment.id)?.status??'')
+                ? 'Indexing is in progress. Results appear after the server saves them.'
+                : items.find(a=>a.id===details.attachment.id)?.status==='visual reindex needed'
+                  ? 'No visual vectors are saved. Update the server and reindex this picture/video; an OCR-only completion is not visual indexing.'
+                  : details.attachment.status==='indexed'||details.attachment.status==='no searchable content'
+                    ? 'Processing completed without searchable content. Reindex after checking the source settings and provider.'
+                    : 'Not indexed yet. Select the attachment and choose Index.'}
             </p>
           )}
           <div className="max-h-96 space-y-3 overflow-auto">

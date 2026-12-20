@@ -725,3 +725,7 @@ previews are owned by `server/src/visual.rs`; durable visual passage writes are 
 `documents.rs`, typed modality retrieval in `workspace.rs`, and shared navigation
 in `remote-workspace.ts` / `SearchImagePreview.tsx`. Qualification and remaining
 limits: [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md#actual-visual-imagevideo-embedding-parity).
+
+Attachment visual protocol negotiation and receipt-state presentation are owned by
+`frontend/src/lib/server-attachment-index.ts`; see the OCR-only deployment follow-up
+in [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md). An old timestamp is not visual coverage.
