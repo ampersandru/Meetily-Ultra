@@ -161,16 +161,19 @@ pub async fn save(
         return remove(meeting).await;
     }
     let _ = tokio::fs::remove_file(&target).await;
-    let rows: Vec<(String, String, Option<String>, Option<String>)> =
-        sqlx::query_as("SELECT id,transcript,speaker,words FROM transcripts WHERE meeting_id=?")
+    let confirmations=crate::diarization::voice_profiles::confirmation_ranges(pool,meeting).await?;
+    let legacy=confirmations.is_empty();
+    let rows: Vec<(String, String, Option<String>, Option<String>,Option<f64>,Option<f64>)> =
+        sqlx::query_as("SELECT id,transcript,speaker,words,audio_start_time,audio_end_time FROM transcripts WHERE meeting_id=?")
             .bind(meeting)
             .fetch_all(pool)
             .await
             .map_err(|e| e.to_string())?;
     let mut saved = Vec::new();
-    for (id, text, speaker, raw) in rows {
+    for (id, text, speaker, raw,start,end) in rows {
         let speaker = speaker.unwrap_or_default();
-        if !splittable(&speaker) {
+        let protected=legacy||start.zip(end).is_some_and(|(a,b)|crate::diarization::voice_profiles::range_confirmed(&confirmations,&speaker,a,b));
+        if !splittable(&speaker)&&(protected||speaker.split(" + ").any(|s|s.eq_ignore_ascii_case("You"))) {
             continue;
         }
         let Some(raw) = raw else {
@@ -180,7 +183,7 @@ pub async fn save(
             continue;
         };
         if let Some(turns) = project(&text, &words, regions, &label) {
-            if !generated(&speaker)
+            if protected&&!generated(&speaker)
                 && turns.iter().any(|t| {
                     t.speaker
                         .split(" + ")

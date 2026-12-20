@@ -73,5 +73,7 @@ pub trait TranscriptionProvider: Send + Sync {
     async fn get_current_model(&self) -> Option<String>;
 
     /// Get the provider name (for logging/debugging)
+    fn supports_recovery(&self)->bool {false}
+    async fn recover(&self)->Result<(),TranscriptionError>{Err(TranscriptionError::ModelNotLoaded)}
     fn provider_name(&self) -> &'static str;
 }

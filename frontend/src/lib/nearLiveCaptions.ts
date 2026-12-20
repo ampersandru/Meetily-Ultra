@@ -12,15 +12,15 @@ export function previewHasFinalTurn(
     && (turn.audio_end_time ?? -Infinity) >= preview.end_time - 0.25);
 }
 
-export function liveTurnIdentity(turn: { id: string; timestamp?: number; speaker?: string }): string {
+export function liveTurnIdentity(turn: { id: string; timestamp?: number; speaker?: string; speakerChannel?: string }): string {
   if (turn.timestamp === undefined || !Number.isFinite(turn.timestamp) || !turn.speaker) return turn.id;
   // A final chunk can change the first native segment ID while this speaker's
   // displayed turn still starts at the same recording time.
-  return `${speakerKey(turn.speaker)}:${Math.floor(turn.timestamp)}`;
+  return `${speakerKey(turn.speaker)}:${turn.speakerChannel??""}:${Math.floor(turn.timestamp)}`;
 }
 
 /** Keep an already displayed prefix while out-of-order final chunks settle. */
-export function retainLiveText<T extends { id: string; text: string; timestamp?: number; speaker?: string }>(
+export function retainLiveText<T extends { id: string; text: string; timestamp?: number; speaker?: string; speakerChannel?: string }>(
   turns: T[],
   shownText: Map<string, string>,
 ): T[] {
@@ -47,7 +47,7 @@ export function mergeInterleavedSpeakerTurns(
   const out: TranscriptSegmentData[] = [];
   const latest = new Map<string, number>();
   for (const seg of segments) {
-    const key = speakerKey(seg.speaker);
+    const key = JSON.stringify([speakerKey(seg.speaker),seg.speakerChannel??null]);
     const index = latest.get(key);
     const prior = index === undefined ? undefined : out[index];
     const gap = prior ? seg.timestamp - (prior.endTime ?? prior.timestamp) : Infinity;

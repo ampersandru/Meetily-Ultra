@@ -27,8 +27,27 @@ text opens a portalled popup with a color selector; the captured selection remai
 stable while the popup receives focus. UTF-16 offsets identify the exact selected
 occurrence, including repeated phrases, Unicode, display line limits, screenshots
 and word/speaker projections. Cleaned text is mapped back by whole token; unmappable selections are refused rather than attached to guessed text.
-Canonical slices stay separate when annotation controls are active, so a mark
-never ambiguously spans merged source rows. Translated-only text cannot receive
+Adjacent slices with the same speaker name AND original diarizer channel share a display row even with annotation controls,
+up to the configured line duration (with speaker and screenshot boundaries; pauses alone do not start a row).
+Overlapping ASR windows also group when their start times remain chronological;
+the display end is the maximum source end, and original timestamps stay unchanged.
+Live, paginated and direct meeting converters carry optional `speakerChannel`;
+known/unknown or differing channels never group by name alone. Near-live merge
+and retained-text keys also include the channel. Legacy rows without provenance
+retain name-based grouping; no channel is inferred or written into stored rows.
+`transcript-turns.ts` retains source slices and `TranscriptTurnText` renders each
+with its own canonical ID, UTF-16 offset and word timings. Bookmarks and highlights
+therefore retain canonical ownership; grouping never rewrites stored rows. A single
+right-edge bookmark control targets the first finalized slice of each display row,
+while highlight selection retains the selected slice. Live right-panel tabs show
+icons with text only for the selected tab, in a content-width tab bar.
+Selections crossing source slices in one displayed row open one color popup and
+save exact per-source highlight ranges. Provisional or unmappable ranges are
+refused before saving. These sequential annotation writes are not transactional;
+an error is reported if a later source fails. Bookmark quotes capture the full
+displayed row at click time while retaining the first canonical source for linking. Streaming reveals
+only visible slices. Regression coverage: `transcript-turns.test.ts` and
+`transcript-turn-text.test.tsx`. Translated-only text cannot receive
 an original-text highlight. Newest highlight colors win only in their own ranges.
 Bookmarks are deduplicated by source segment; notes remain editable in the panel.
 Legacy quote-only marks keep their earlier all-occurrences interpretation.

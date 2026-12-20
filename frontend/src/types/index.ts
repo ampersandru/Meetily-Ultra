@@ -13,6 +13,7 @@ export interface WordTiming {
 }
 
 export interface Transcript {
+  raw_speaker?:string;
   id: string;
   text: string;
   timestamp: string; // Wall-clock time (e.g., "14:30:05")
@@ -126,6 +127,9 @@ export interface PaginatedTranscriptsResponse {
  *   - `hooks/usePaginatedTranscripts.ts`                (details, paginated)
  */
 export interface TranscriptSegmentData {
+  /** Meeting-local diarizer provenance; names do not establish channel identity. */
+  speakerChannel?: string;
+  automaticSpeakerMatch?:boolean;
     /** UTF-16 source offset for display-only image/duration slices. */
     sourceTextOffset?:number;
   /** Original persisted row for display-only line/speaker/image projections. */

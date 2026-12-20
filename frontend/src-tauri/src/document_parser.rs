@@ -1,5 +1,7 @@
 //! Bounded Office XML and PDF passages, informed by VectorDash's retrieval recipe.
 //! This module runs in a short-lived parser child, never on the capture/UI thread.
+#[path = "text_encoding.rs"]
+mod text_encoding;
 use anyhow::{bail, ensure, Context, Result};
 use quick_xml::{events::Event, Reader};
 use serde::{Deserialize, Serialize};
@@ -187,8 +189,7 @@ pub fn extract(path: &Path) -> Result<Vec<Part>> {
     .contains(&ext)
     {
         let bytes = std::fs::read(path)?;
-        ensure!(!bytes.contains(&0), "Text is not UTF-8");
-        let text = String::from_utf8(bytes).context("Text must be UTF-8")?;
+        let text = text_encoding::decode(&bytes).map_err(anyhow::Error::msg)?;
         return passages(vec![Part {
             location: "Text".into(),
             text,

@@ -402,3 +402,47 @@ bounds remain unchanged. Unlimited profiles increase memory and matching work;
 this setting does not change the selected diarization model's per-meeting channels.
 Native tests cover finite/unlimited capacity and persisted/default values;
 frontend tests cover validation, zero/custom values and failed persistence.
+
+## Conservative voice confirmation (December 2026)
+Initial and offline confirmation count uncertain samples in the supermajority
+denominator and require the latest two independent windows to support a candidate.
+The later stable-live policy below additionally requires four initial windows,
+keeps short uncertainty stable, and withdraws only after sustained contradictory
+evidence. Partial overlapping ASR audio is clipped at the previous exclusive end
+so it cannot count as a second independent sample.
+Automatic enrollment checks individual windows before aggregation: existing
+profiles require repeated confirmation and every selected window must match that
+profile; first profiles require at least two pairwise-consistent windows. Manual
+learning remains explicit and existing files are not rewritten by this change.
+No alternative diarizer is substituted.
+Synthetic regressions cover stale evidence, contradictory identities, bounded
+samples and automatic enrollment rejection. Read-only recorded-audio diagnostics
+are opt-in and are not equivalent to a ground-truth diarization accuracy test.
+
+Qualification: 519 native CUDA-harness tests passed (16 optional tests skipped),
+83 frontend test files passed in isolated Bun processes, and TypeScript passed.
+The separately invoked read-only WeSpeaker diagnostic ran against three local
+recordings: a previously accepted channel with late 0.41-0.47 scores now abstains,
+while its strong matching channel remains accepted. Several ambiguous channels
+also abstain. This is recorded-audio identity evidence, not a new full live
+Nemotron ground-truth replay or an installed-app qualification. Private audio,
+profile copies and diagnostic artifacts are excluded from the repository.
+
+## Stable identities and confirmed-only learning (December 2026)
+Four independent agreeing windows are required before a live automatic name.
+Brief uncertainty leaves it stable; three contradictory/unmatched embeddings
+withdraw it once and make that channel review-only for the remaining recording.
+Eight seconds of active speech without usable embeddings also withdraws it;
+quiet wall time does not. A rejected candidate is excluded per channel/session.
+Automatic identities show Auto and remain separate from human confirmation.
+voice_name_confirmations stores explicit meeting/name/time intervals with a
+meeting foreign key. A sentinel marks new tracked meetings even when none of the
+names were confirmed. Live edits retain native speaker and immutable sequence;
+Stop and recovery submit only explicitly edited intervals. Saved rename and
+single-line reassignment record their respective intervals. Automatic learning
+uses only those intervals; contact links and biometric guesses grant no consent.
+Other remote voices still exclude overlapping enrollment windows. Existing
+sample/history limits and explicit manual learning are unchanged. Legacy meetings
+need a new confirmation or manual Learn action before automatic enrollment.
+A confirmation-metadata save failure keeps the meeting and skips auto-learning.
+No alternative diarizer is substituted and existing meetings are not rewritten.
