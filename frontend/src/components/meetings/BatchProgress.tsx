@@ -1,7 +1,9 @@
 "use client";
 import { useEffect, useState } from "react";
+import {librarySession,LIBRARY_CHANGED} from "@/lib/library-session";
+import {connectionScope} from "@/lib/server-api";
 import { toast } from "sonner";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/lib/desktop-api";
 import { useSidebar } from "@/components/Sidebar/SidebarProvider";
 type Status = {
   options?: {
@@ -13,26 +15,29 @@ type Status = {
   running: boolean;
   entries: { meetingId: string; stage: string; error: string | null }[];
 };
-export function BatchProgress() {
+export function BatchProgress({embedded=false}:{embedded?:boolean}) {
   const { meetings } = useSidebar();
   const [status, setStatus] = useState<Status | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   useEffect(() => {
     let active = true;
-    const refresh = () =>
-      void invoke<Status>("get_meeting_batch_status")
+    const owner=()=>{const session=librarySession();return session?connectionScope(session):"local";};
+    const refresh = () =>{const scope=owner();return void invoke<Status>("get_meeting_batch_status")
         .then((value) => {
-          if (!active) return;
+          if (!active||scope!==owner()) return;
           setStatus(value);
           if (value.running) setDismissed(false);
         })
-        .catch(() => {});
+        .catch(() => {});};
+    const changed=()=>{setStatus(null);setDismissed(false);refresh();};
+    window.addEventListener(LIBRARY_CHANGED,changed);
     refresh();
     const timer = setInterval(refresh, 1000);
     return () => {
       active = false;
       clearInterval(timer);
+      window.removeEventListener(LIBRARY_CHANGED,changed);
     };
   }, []);
   if (!status?.entries.length || dismissed) return null;
@@ -48,7 +53,7 @@ export function BatchProgress() {
   return (
     <aside
       aria-label="Batch progress"
-      className="min-w-0 break-words rounded-xl border border-af-border bg-af-panel p-2 text-af-text"
+      className={embedded?"mt-2 min-w-0 border-t border-af-border pt-2":"min-w-0 break-words rounded-xl border border-af-border bg-af-panel p-2 text-af-text"}
     >
       <details>
         <summary className="cursor-pointer text-xs font-medium">
@@ -56,10 +61,6 @@ export function BatchProgress() {
           /{status.entries.length}
         </summary>
         <div className="flex items-center justify-between gap-2">
-          <strong className="text-sm">
-            {status.running ? "Batch running" : "Batch finished"} · {finished}/
-            {status.entries.length}
-          </strong>
           {!status.running && (
             <button
               aria-label="Dismiss batch status"
@@ -77,7 +78,7 @@ export function BatchProgress() {
               : `${status.entries.filter((r) => r.stage === "failed").length} failed`}
         </p>
         <button
-          className="mt-2 text-xs text-af-accent"
+          className="mr-3 mt-2 text-xs text-af-accent"
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
         >

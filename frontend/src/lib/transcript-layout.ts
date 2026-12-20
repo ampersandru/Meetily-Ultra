@@ -1,3 +1,4 @@
+import { queueAccountPreference } from '@/lib/account-preference-events';
 import { useEffect, useState } from 'react';
 const KEY = 'meetily-transcript-left-aligned';
 const EVENT = 'meetily-transcript-layout-changed';
@@ -19,6 +20,7 @@ function useLayoutPreference(key: string) {
   const save = (value: boolean) => {
     localStorage.setItem(key, String(value));
     window.dispatchEvent(new Event(EVENT));
+    queueAccountPreference({[key===KEY?'leftAligned':'hideSpeakerDots']:value});
   };
   return [enabled, save] as const;
 }

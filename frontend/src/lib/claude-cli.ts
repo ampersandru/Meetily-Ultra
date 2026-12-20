@@ -7,7 +7,7 @@
  * the CLI owns sign-in — so the UI only ever asks the backend about status.
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 
 export interface ClaudeCliModel {
   id: string;

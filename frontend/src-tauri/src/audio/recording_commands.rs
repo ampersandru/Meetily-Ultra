@@ -33,6 +33,8 @@ use super::transcription::{
 pub use super::transcription::TranscriptUpdate;
 
 async fn start_live_diarization<R: Runtime>(app: &AppHandle<R>) {
+    let options=crate::server_options::read().await;
+    if options.enabled && options.live!="local" {return;}
     let handle = app.clone();
     let result = tokio::task::spawn_blocking(move || crate::diarization::online::start(handle)).await;
     let error = match result {
@@ -241,6 +243,8 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
         return Err("Recording already in progress".to_string());
     }
 
+    // Fetch/pin the opt-in account profile snapshot before any capture starts.
+    crate::server_voice::prepare().await?;
     crate::onnx_runtime::ensure_available().map_err(|error| {
         map_recording_start_error(&app, crate::onnx_runtime::InitializationError(error).into())
     })?;
@@ -537,6 +541,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
         info!("✅ Transcript-update event listener registered for history persistence");
     }
 
+    if let Err(error)=crate::server_transfer::pin_current_recording().await{let _=app.emit("server-transfer-error",error);}
     // Emit success event
     if let Err(error) = app.emit("recording-started", serde_json::json!({
         "message": "Recording started successfully with parallel processing",
@@ -585,6 +590,8 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
         return Err("Recording already in progress".to_string());
     }
 
+    // Fetch/pin the opt-in account profile snapshot before any capture starts.
+    crate::server_voice::prepare().await?;
     crate::onnx_runtime::ensure_available().map_err(|error| {
         map_recording_start_error(&app, crate::onnx_runtime::InitializationError(error).into())
     })?;
@@ -795,6 +802,7 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
         info!("✅ Transcript-update event listener registered for history persistence");
     }
 
+    if let Err(error)=crate::server_transfer::pin_current_recording().await{let _=app.emit("server-transfer-error",error);}
     // Emit success event
     if let Err(error) = app.emit("recording-started", serde_json::json!({
         "message": "Recording started with custom devices and parallel processing",

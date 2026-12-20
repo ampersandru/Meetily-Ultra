@@ -7,7 +7,7 @@
  */
 import { usePathname, useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { ArrowUpRight, Pause, Play, Square } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';

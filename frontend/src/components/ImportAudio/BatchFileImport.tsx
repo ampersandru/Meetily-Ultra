@@ -1,6 +1,7 @@
 "use client";
+import {isRemoteLibrary} from "@/lib/library-session";
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/lib/desktop-api";
 import { toast } from "sonner";
 import { readImportPreferences, saveImportPreferences, processingDefaults } from "@/lib/import-preferences";
 import { Button } from "@/components/ui/button";
@@ -123,7 +124,7 @@ export function BatchFileImport({
           />{" "}
           Use file creation date as meeting date (modified date if unavailable)
         </label>
-        <label className="block"><input type="checkbox" checked={indexVideoFrames} onChange={e=>setIndexVideoFrames(e.target.checked)}/> Index video frames for videos (enable in Indexing settings first)</label>
+        {isRemoteLibrary()?<p>Video frames follow your server Indexing settings.</p>:<label className="block"><input type="checkbox" checked={indexVideoFrames} onChange={e=>setIndexVideoFrames(e.target.checked)}/> Index video frames for videos (enable in Indexing settings first)</label>}
       </div>
       {files.length > 0 && (
         <details open>
@@ -152,7 +153,7 @@ export function BatchFileImport({
           void run(async () => {
             await invoke("start_import_queue", {
               paths: files,
-              options: { ...options, summary, reindex, indexVideoFrames, useFileDate: fileDate },
+              options: { ...options, summary, reindex, indexVideoFrames:isRemoteLibrary()?false:indexVideoFrames, useFileDate: fileDate },
               retry: false,
             });
             toast.success(`${files.length} files submitted`);

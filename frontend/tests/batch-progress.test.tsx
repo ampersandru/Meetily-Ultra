@@ -1,6 +1,7 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { expect, mock, test } from "bun:test";
+const events=new EventTarget();(globalThis as any).window={addEventListener:events.addEventListener.bind(events),removeEventListener:events.removeEventListener.bind(events)};
 mock.module("@tauri-apps/api/core", () => ({
   invoke: async () => ({
     running: true,
@@ -24,9 +25,11 @@ const { BatchProgress } =
 test("persistent popup displays active operation and expands queued meetings", async () => {
   let view: ReactTestRenderer;
   await act(async () => {
-    view = create(<BatchProgress />);
+    view = create(<BatchProgress embedded/>);
   });
   try {
+    expect(JSON.stringify(view!.toJSON())).not.toContain("Batch running");
+    expect(view!.root.findByProps({"aria-label":"Batch progress"}).props.className).not.toContain("rounded-xl");
     expect(JSON.stringify(view!.toJSON())).toContain(
       "Budget — indexing for search",
     );

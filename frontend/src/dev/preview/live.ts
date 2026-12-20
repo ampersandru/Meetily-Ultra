@@ -3,7 +3,7 @@
  * transcript line every few seconds, pause and mute behave like the real
  * backend, and stopping runs the normal save flow into the sample library.
  */
-import { emit } from '@tauri-apps/api/event';
+import { emit } from '@/lib/desktop-events';
 import { loadLabsPreferences } from '@/lib/labs';
 import type { PreviewTranscript } from './fixtures';
 

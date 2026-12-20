@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { toast } from 'sonner';
 import { Mic, Volume2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';

@@ -12,7 +12,7 @@ import {
 import { Button } from './ui/button';
 import { UpdateInfo, UpdateProgress } from '@/services/updateService';
 import { relaunch } from '@tauri-apps/plugin-process';
-import { Channel, invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@/lib/desktop-api';
 import { toast } from 'sonner';
 
 interface UpdateDialogProps {

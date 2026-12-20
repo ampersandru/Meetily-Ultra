@@ -14,10 +14,11 @@ export function PostCallProcessingDialog(props: PostCallView) {
     meetingId: props.meetingId,
     meetingFolderPath: props.meetingFolderPath,
     enabled: props.enabled,
+    requestSummary: props.requestSummary,
     onComplete: () => { if (latest.current.meetingId === props.meetingId) latest.current.onComplete(); },
     onRefetchTranscripts: () => latest.current.meetingId === props.meetingId
       ? latest.current.onRefetchTranscripts?.() ?? Promise.resolve() : Promise.resolve(),
-  }), [attach, props.meetingId, props.meetingFolderPath, props.enabled]);
+  }), [attach, props.meetingId, props.meetingFolderPath, props.enabled, props.requestSummary]);
   // Standalone embeddings/tests retain the same component contract.
   return jobs ? null : <PostCallProcessingWorker {...props} />;
 }

@@ -19,8 +19,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../ui/select';
-import { invoke } from '@tauri-apps/api/core';
-import { listen, UnlistenFn } from '@tauri-apps/api/event';
+import { invoke } from '@/lib/desktop-api';
+import { listen, UnlistenFn } from '@/lib/desktop-events';
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useRouter } from 'next/navigation';

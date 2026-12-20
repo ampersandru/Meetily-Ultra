@@ -1,4 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
+import { queueAccountPreference } from '@/lib/account-preference-events';
+import { invoke } from '@/lib/desktop-api';
 import { normaliseLanguageCode } from '@/lib/summary-languages';
 
 export const SUMMARY_LANGUAGE_RECENTS_KEY = 'summaryLanguageRecents';
@@ -42,6 +43,8 @@ export function readPinnedSummaryLanguageDefault(): string | null {
 export function writePinnedSummaryLanguageDefault(value: string | null): void {
   if (typeof window === 'undefined') return;
   try {
+    queueAccountPreference({summaryLanguage:value});
+    window.dispatchEvent(new Event('meetily-summary-default-changed'));
     if (value) window.localStorage.setItem(SUMMARY_LANGUAGE_DEFAULT_KEY, value);
     else window.localStorage.removeItem(SUMMARY_LANGUAGE_DEFAULT_KEY);
   } catch {

@@ -1,5 +1,6 @@
+import {isRemoteLibrary,localCapture} from '@/lib/library-session';
 import { readImportPreferences, saveImportPreferences, processingDefaults } from "@/lib/import-preferences";
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { importModelDefault } from "@/lib/import-model-default";
 import { BatchFileImport } from './BatchFileImport';
 import { COHERE_LANGUAGES } from '@/lib/cohere';
@@ -22,7 +23,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useDiarizationEngine } from '@/hooks/useDiarizationEngine';
-import { listen } from '@tauri-apps/api/event';
+import { listen } from '@/lib/desktop-events';
 import { cn } from '@/lib/utils';
 import {
   fetchYoutubeInfo,
@@ -172,14 +173,15 @@ export function ImportAudioDialog({
 
   const rememberSelector = (patch: Partial<{language:string;model:string;diarize:boolean;engine:string;speakers:string}>) => saveImportPreferences("selectors", {...readImportPreferences("selectors", {language:"",model:"",diarize:true,engine:"",speakers:""}), ...patch});
   const dialogVisible=useRef(open);dialogVisible.current=open;
-  const handleImportComplete = useCallback((result: ImportResult) => {
-    toast.success(`Import complete! ${result.segments_count} segments created.`);
+  const handleImportComplete = useCallback((result: ImportResult, serverQueued=false) => {
+    toast.success(serverQueued?'Import saved. Server transfer and indexing continue in the background.':`Import complete! ${result.segments_count} segments created.`);
 
-    // Refresh meetings list then navigate to the imported meeting
+    if(isRemoteLibrary()&&!serverQueued)localCapture(result.meeting_id);
+    // A queued server import has a different remote ID after upload verification.
     refetchMeetings();
     onComplete?.();
     onOpenChange(false);
-    if(dialogVisible.current)router.push(`/meeting-details?id=${result.meeting_id}`);
+    if(dialogVisible.current)router.push(serverQueued&&isRemoteLibrary()?'/':`/meeting-details?id=${result.meeting_id}`);
   }, [router, refetchMeetings, onComplete, onOpenChange]);
 
   const handleImportError = useCallback((error: string) => {
@@ -285,10 +287,10 @@ export function ImportAudioDialog({
         enableDiarization,
         selectedDiarizationEngine,
         Number.isFinite(parsedSpeakers as number) ? parsedSpeakers : null,
-        youtubeProcessing,
+        {...youtubeProcessing,indexVideoFrames:isRemoteLibrary()?false:youtubeProcessing.indexVideoFrames},
       );
       youtubeActive.current=false;setIsProcessingYoutube(false);
-      handleImportComplete(result);
+      handleImportComplete(result,isRemoteLibrary());
     } catch (err: any) {
       youtubeActive.current=false;
       setIsProcessingYoutube(false);
@@ -671,7 +673,8 @@ export function ImportAudioDialog({
                 ['reindex','Index after transcription / summary'],
                 ['indexVideoFrames','Index video frames for videos (enable in Indexing settings first)'],
                 ['useFileDate','Use video upload date as meeting date'],
-              ] as const).map(([key,label])=><label key={key} className="flex items-center gap-2"><input type="checkbox" checked={youtubeProcessing[key]} onChange={e=>setYoutubeProcessing({...youtubeProcessing,[key]:e.target.checked})}/>{label}</label>)}</div>
+              ] as const).filter(([key])=>key!=='indexVideoFrames'||!isRemoteLibrary()).map(([key,label])=><label key={key} className="flex items-center gap-2"><input type="checkbox" checked={youtubeProcessing[key]} onChange={e=>setYoutubeProcessing({...youtubeProcessing,[key]:e.target.checked})}/>{label}</label>)}</div>
+              {isRemoteLibrary()&&<p className="text-xs text-af-text-3">Video frames follow your server Indexing settings.</p>}
               {/* Model selector for YouTube */}
               {availableModels.length > 0 && (
                 <div className="space-y-1.5 pt-1">

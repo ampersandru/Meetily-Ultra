@@ -1,0 +1,29 @@
+services:
+  server:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    ports:
+      - "127.0.0.1:8179:8179"
+    environment:
+      MEETILY_ADMIN_USERNAME: ${MEETILY_ADMIN_USERNAME:-admin}
+      MEETILY_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+    secrets:
+      - admin_password
+    volumes:
+      - meetily-data:/data
+    restart: unless-stopped
+    init: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+
+secrets:
+  admin_password:
+    file: ./secrets/admin-password.txt
+
+volumes:
+  meetily-data:

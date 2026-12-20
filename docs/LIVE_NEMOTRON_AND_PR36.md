@@ -69,3 +69,7 @@ aliases rather than incorporated wholesale with the streaming engine change:
   and dependencies. Those are independent of the live speaker panel.
 
 No PR #36 commits have been merged or cherry-picked as part of this change.
+
+Current server follow-up contracts, tests and limits are documented in
+[SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md), including contact transfer, profile
+Labs, completion automation, transcript editing/translation and document extraction.

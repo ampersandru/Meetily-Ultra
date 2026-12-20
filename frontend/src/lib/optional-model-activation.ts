@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 
 export const OPTIONAL_MODEL_PREFERENCES_CHANGED = 'optional-model-preferences-changed';
 

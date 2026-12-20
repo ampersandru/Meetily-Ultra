@@ -1,4 +1,5 @@
 pub mod labs;
+pub mod live;
 pub mod speaker_turns;
 // Optional Cohere GGUF ASR. One persistent helper owns its model and ggml state;
 // bounded callers serialize requests, with a timeout that kills a failed helper.
@@ -59,7 +60,7 @@ static RUNTIME: Lazy<std::sync::Mutex<RuntimeStatus>> =
 pub fn runtime_status() -> RuntimeStatus {
     RUNTIME.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
-fn record_inference(name: &str, backend: Option<&str>, samples: usize, elapsed: u128, ok: bool) {
+fn record_inference(name: &str, backend: Option<&str>, samples: usize, elapsed: u128, ok: bool, failure: Option<&str>) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -72,7 +73,7 @@ fn record_inference(name: &str, backend: Option<&str>, samples: usize, elapsed: 
         status.last_inference_secs = Some(now);
     }
     // This bounded audit contains model/backend/timing only, never speech or audio.
-    let row = serde_json::json!({"time":now,"model":name,"backend":backend,"audioMs":samples * 1000 / 16000,"elapsedMs":elapsed,"ok":ok});
+    let row = serde_json::json!({"time":now,"model":name,"backend":backend,"audioMs":samples * 1000 / 16000,"elapsedMs":elapsed,"ok":ok,"error":failure.map(|s|s.chars().take(512).collect::<String>())});
     let path = crate::paths::install_data_root().join("cohere-inference.jsonl");
     let _ = (|| -> std::io::Result<()> {
         use std::io::Write;
@@ -633,8 +634,9 @@ impl CohereProvider {
             .ok()
             .and_then(|(_, backend)| backend.clone());
         let ok = result.is_ok();
+        let failure=result.as_ref().err().cloned();
         let _ = tokio::task::spawn_blocking(move || {
-            record_inference(&name, observed.as_deref(), count, elapsed, ok)
+            record_inference(&name, observed.as_deref(), count, elapsed, ok, failure.as_deref())
         })
         .await;
         match result {
@@ -642,7 +644,11 @@ impl CohereProvider {
                 *slot = Some(session);
                 Ok(rows)
             }
-            Err(e) => Err(e),
+            Err(e) => {
+                // Reap the failed GPU owner before a reload allocates its model.
+                let _=tokio::time::timeout(Duration::from_secs(5),async {let _=session._child.kill().await;let _=session._child.wait().await;}).await;
+                Err(e)
+            },
         }
     }
 }
@@ -678,6 +684,9 @@ impl TranscriptionProvider for CohereProvider {
         language: Option<String>,
         _vocabulary: Option<&str>,
     ) -> Result<TranscriptResult, TranscriptionError> {
+        // A residual VAD tail shorter than 100 ms cannot provide useful words
+        // and can fail the encoder. Do not invalidate the live model for it.
+        if audio.len()<1600 {return Err(TranscriptionError::AudioTooShort{samples:audio.len(),minimum:1600});}
         self.request(
             vec![audio],
             language,
@@ -687,6 +696,15 @@ impl TranscriptionProvider for CohereProvider {
         .await
         .map(|mut rows| rows.remove(0))
         .map_err(TranscriptionError::EngineFailed)
+    }
+    fn supports_recovery(&self)->bool {true}
+    async fn recover(&self)->Result<(),TranscriptionError>{
+        let mut slot=SESSION.lock().await;
+        if slot.as_ref().is_some_and(|s|s.name!=self.name){return Err(TranscriptionError::EngineFailed("Another model owns Cohere; refusing to replace it during recording".into()));}
+        slot.take();
+        let m=model(&self.name).map_err(TranscriptionError::EngineFailed)?;
+        verify(m.clone()).await.map_err(TranscriptionError::EngineFailed)?;
+        *slot=Some(Session::start(&m).await.map_err(TranscriptionError::EngineFailed)?);Ok(())
     }
     async fn is_model_loaded(&self) -> bool {
         SESSION
@@ -778,6 +796,26 @@ mod tests {
         assert!(validate_language(Some("ja")).is_ok());
         assert!(validate_language(Some("auto-translate")).is_err());
         assert!(validate_language(Some("ru")).is_err());
+    }
+    #[tokio::test]
+    async fn tiny_live_tail_never_touches_or_invalidates_a_helper(){
+        let provider=CohereProvider{name:"cohere-transcribe-2.0-nano-Q8_0".into()};
+        let result=provider.transcribe(vec![0.1;1360],None,None).await;
+        assert!(matches!(result,Err(TranscriptionError::AudioTooShort{samples:1360,minimum:1600})));
+    }
+    #[tokio::test]
+    #[ignore="Requires pinned local Cohere model/helper and an explicit private 16kHz speech WAV; read-only model fault injection"]
+    async fn live_helper_exit_recovers_same_model_without_recording_restart(){
+      let name=std::env::var("MEETILY_COHERE_RECOVERY_MODEL").unwrap();
+      let fixture=std::env::var("MEETILY_COHERE_RECOVERY_AUDIO").unwrap();
+      let (audio,rate)=crate::diarization::dsp::read_wav(std::path::Path::new(&fixture)).unwrap();assert_eq!(rate,16000);
+      let provider=prepare(&name).await.unwrap();let old;
+      {let mut slot=SESSION.lock().await;let session=slot.as_mut().unwrap();old=session._child.id();session._child.kill().await.unwrap();let _=session._child.wait().await;}
+      assert!(provider.transcribe(audio.clone(),None,None).await.is_err());assert!(!provider.is_model_loaded().await);
+      provider.recover().await.unwrap();assert!(provider.is_model_loaded().await);assert_eq!(provider.get_current_model().await.as_deref(),Some(name.as_str()));
+      {let slot=SESSION.lock().await;assert_ne!(slot.as_ref().unwrap()._child.id(),old);}
+      assert!(matches!(provider.transcribe(vec![0.1;1360],None,None).await,Err(TranscriptionError::AudioTooShort{..})));assert!(provider.is_model_loaded().await);
+      let result=provider.transcribe(audio,None,None).await.unwrap();assert!(!result.text.trim().is_empty());unload().await;
     }
     #[test]
     fn catalog_is_pinned_and_contains_both_sizes() {

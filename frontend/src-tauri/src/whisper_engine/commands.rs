@@ -466,6 +466,7 @@ pub async fn get_local_stack_status(state: tauri::State<'_, crate::state::AppSta
         }
     };
 
+    let llm_path = crate::summary::summary_engine::client::loaded_model_path().await;
     let recording = crate::audio::recording_commands::is_recording().await;
     let models_dir = crate::paths::models_dir();
     let models_bytes = crate::audio::common::dir_size_bytes(&models_dir);
@@ -507,6 +508,8 @@ pub async fn get_local_stack_status(state: tauri::State<'_, crate::state::AppSta
             "model": embedding_path.file_name().map(|s| s.to_string_lossy().to_string()),
             "backend": if cfg!(feature="cuda") { "NVIDIA CUDA" } else if cfg!(target_os="macos") { "Metal" } else if cfg!(feature="vulkan") { "Vulkan" } else if cfg!(feature="rocm") { "ROCm" } else { "CPU" },
         },
+        "llm": {"loaded":llm_path.is_some(),"model":llm_path.as_ref().and_then(|p|p.file_name()).map(|n|n.to_string_lossy().to_string()),"path":llm_path.as_ref().map(|p|p.to_string_lossy().to_string())},
+        "diarization": {"engine":crate::diarization::get_active_engine(),"active":crate::diarization::online::is_active(),"nemotronInstalled":crate::diarization::nemotron_models_available(),"pyannoteInstalled":crate::diarization::pyannote_models_available(),"voiceMatchingLoaded":crate::diarization::voice_profiles::matching_models_loaded()},
         "recording": recording,
         "liveConfig": live_config,
         "postCallConfig": post_config,

@@ -134,3 +134,14 @@ unit tests.
 Research basis: [Cohere report sections 2.2, 2.4, Appendices B/C.1](https://github.com/Cohere-Labs/cohere-transcribe-2.0-tech-report/blob/main/cohere_transcribe_2_0_report.pdf).
 Cohere's vLLM packed-frame, FP8 and CUDA-graph results are not assumed for this
 GGUF runtime and are not exposed as pretend optimization switches.
+
+## Preserve speaker boundaries with word-aware display
+Remote retranscription always cuts at existing speaker changes, including with
+wordSpeakerTurns and longContext enabled. Short-context merging occurs before
+these cuts. Word projection protects explicitly confirmed intervals and the
+microphone, instead of protecting every automatic single-name guess. New tracked
+automatic-name rows can split using word times and selected-engine regions;
+legacy named rows retain their earlier protection. Projection keeps canonical
+text/timestamps unchanged. A regression checks cuts and sample conservation in
+a 35-second source window. Previously overwritten boundaries cannot be restored
+from an empty cache; source-audio re-diarization and review may still be needed.

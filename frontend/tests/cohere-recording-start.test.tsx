@@ -4,10 +4,12 @@ import { afterEach, expect, mock, test } from 'bun:test';
 Object.assign(globalThis, { React, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
   window: { addEventListener() {}, removeEventListener() {} } });
 let rejectPrepare = false;
+let helperLive:string|null=null;
 const calls: string[] = [];
 const start = mock(async () => {});
 mock.module('@tauri-apps/api/core', () => ({ invoke: async (name: string) => {
   calls.push(name);
+  if(name==='get_meetily_client_options')return helperLive?{enabled:true,live:helperLive}:null;
   if (name === 'cohere_prepare_model' && rejectPrepare) throw new Error('Cohere runtime missing');
 } }));
 mock.module('@/contexts/TranscriptContext', () => ({ useTranscripts: () => ({ clearTranscripts() {}, setMeetingTitle() {} }) }));
@@ -25,7 +27,7 @@ const { useRecordingStart } = await import('../src/hooks/useRecordingStart');
 let state: ReturnType<typeof useRecordingStart>;
 let root: ReactTestRenderer;
 function Harness() { state = useRecordingStart(false, () => {}); return <div />; }
-afterEach(async () => { await act(async () => root?.unmount()); calls.length = 0; start.mockClear(); rejectPrepare = false; });
+afterEach(async () => { await act(async () => root?.unmount()); calls.length = 0; start.mockClear(); rejectPrepare = false;helperLive=null; });
 test('record button prepares Cohere rather than incorrectly loading Whisper', async () => {
   await act(async () => { root = create(<Harness />); });
   await act(async () => state.handleRecordingStart());
@@ -38,5 +40,13 @@ test('Cohere preparation failure blocks capture and never loads a fallback engin
   await act(async () => { root = create(<Harness />); });
   await act(async () => state.handleRecordingStart());
   expect(start).not.toHaveBeenCalled();
-  expect(calls).toEqual(['check_transcription_runtime', 'cohere_prepare_model']);
+  expect(calls).toEqual(['get_meetily_client_options','check_transcription_runtime', 'cohere_prepare_model']);
+});
+
+test('recording-only helper captures without preparing a local STT model',async()=>{
+  helperLive='off';rejectPrepare=true;
+  await act(async()=>{root=create(<Harness/>);});
+  await act(async()=>state.handleRecordingStart());
+  expect(calls).toEqual(['get_meetily_client_options']);
+  expect(start).toHaveBeenCalledTimes(1);
 });

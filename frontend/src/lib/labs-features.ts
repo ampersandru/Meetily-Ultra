@@ -4,7 +4,7 @@
  * captions, and mic playback suppression); the
  * browser copy in lib/labs mirrors them so any page can read them at once.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { loadLabsPreferences, saveLabsPreferences, type LabsPreferences } from '@/lib/labs';
 
 export type LabsFeature = keyof LabsPreferences;

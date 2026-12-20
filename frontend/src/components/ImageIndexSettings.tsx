@@ -1,7 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { invoke } from "@/lib/desktop-api";
+import { listen } from "@/lib/desktop-events";
 import { VisualIndexSettings } from "./VisualIndexSettings";
 import { Images } from "lucide-react";
 import { Switch } from "@/components/ui/switch";

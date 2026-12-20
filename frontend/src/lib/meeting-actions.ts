@@ -2,7 +2,7 @@
  * Meeting operations shared by the sidebar, the library, and the meeting
  * page, so each behaves (and reports) the same way everywhere.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import { toast } from 'sonner';
 import Analytics from '@/lib/analytics';
 import { announceChange, setMeetingsGroup } from '@/lib/workspace-api';

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/lib/desktop-api";
 import { Switch } from "@/components/ui/switch";
 import { FileText } from "lucide-react";
 export function DocumentIndexSettings() {

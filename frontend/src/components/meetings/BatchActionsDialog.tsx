@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
+import {isRemoteLibrary} from '@/lib/library-session';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
@@ -55,7 +56,7 @@ export function BatchActionsDialog({
     try {
       await invoke('start_meeting_batch', { meetingIds, options });
       setStatus(await invoke<Status>('get_meeting_batch_status'));
-      toast.success('Batch started. Keep Meetily Ultra open while it runs.');
+      toast.success(isRemoteLibrary()?'Batch saved on the server. It continues after closing this client.':'Batch started. Keep Meetily Ultra open while it runs.');
     } catch (error) {
       toast.error(String(error));
     } finally {
@@ -77,7 +78,7 @@ export function BatchActionsDialog({
           {(
             [
               ['transcribe', 'Post-call transcribe'],
-              ['speakers', 'Re-identify speakers'],
+              ['speakers', isRemoteLibrary()?'Match names using server voice profiles':'Re-identify speakers'],
               ['summary', 'Rerun AI summary + recreate action items'],
               ['reindex', 'Reindex selected meetings'],
             ] as const
@@ -105,7 +106,7 @@ export function BatchActionsDialog({
             className="max-h-48 space-y-2 overflow-auto text-xs"
           >
             {status.entries.map((row) => (
-              <p key={row.meetingId}>
+              <p key={`${row.meetingId}:${row.stage}`}>
                 <span className="font-medium">{meetingTitles[row.meetingId] || 'Meeting'}</span>:{' '}
                 {row.stage}
                 {row.error ? ` — ${row.error}` : ''}

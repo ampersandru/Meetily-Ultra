@@ -1,75 +1,244 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { listen } from "@tauri-apps/api/event";
-import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@/lib/desktop-events";
+import { invoke } from "@/lib/desktop-api";
+import {
+  librarySession,
+  isRemoteLibrary,
+  LIBRARY_CHANGED,
+} from "@/lib/library-session";
+import { connectionScope, isNative } from "@/lib/server-api";
 import { toast } from "sonner";
+import { announceChange } from "@/lib/workspace-api";
 import { Pause, Play, X } from "lucide-react";
 type Job = {
   id: string;
   label: string;
   stage: string;
   status: string;
+  meetingId?: string;
   progress?: number | null;
+  canPause?: boolean;
+  canCancel?: boolean;
+};
+type FileEntry = {
+  id: number;
+  title: string;
+  status: string;
+  meetingId: string | null;
+  error: string | null;
+};
+type Batch = {
+  entries: { meetingId: string; stage: string; error: string | null }[];
+  running: boolean;
 };
 const active = (j: Job) =>
   ["running", "queued", "paused", "pause_requested", "cancelling"].includes(
     j.status,
   );
+const scope = () => {
+  const session = librarySession();
+  return session ? connectionScope(session) : "local";
+};
+const status = (value: string) =>
+  (
+    ({
+      completed: "done",
+      interrupted: "failed",
+      cancelled: "canceled",
+    }) as Record<string, string>
+  )[value] ?? value;
+// Activity IDs are native owner IDs, prefixed only while viewing a server library.
+// Merge queue metadata into those IDs rather than displaying three copies of work.
+export function mergeActivity(
+  activity: Job[],
+  files: FileEntry[],
+  batch: Batch | null,
+  remote: boolean,
+  detail: string,
+): Job[] {
+  const rows = new Map(activity.map((j) => [j.id, { ...j }]));
+  for (const file of files) {
+    const id = `${remote ? "local:" : ""}import:${file.id}`;
+    const previous = rows.get(id);
+    rows.set(id, {
+      ...previous,
+      id,
+      label: `Import: ${file.title}`,
+      status: status(file.status),
+      stage:
+        file.error ??
+        (file.status === "running" && detail
+          ? detail
+          : (previous?.stage ?? file.status)),
+      progress: previous?.progress,
+      canPause: true,
+      canCancel: true,
+    });
+  }
+  for (const entry of batch?.entries ?? []) {
+    const current = [...rows.values()].find(
+      (j) =>
+        (j.meetingId === entry.meetingId ||
+          j.id === `batch:${entry.meetingId}`) &&
+        active(j),
+    );
+    if (current) continue;
+    const terminal = ["completed", "failed", "interrupted"].includes(
+      entry.stage,
+    );
+    if (
+      terminal &&
+      [...rows.values()].some(
+        (j) =>
+          j.meetingId === entry.meetingId ||
+          j.id === `batch:${entry.meetingId}`,
+      )
+    )
+      continue;
+    const id = `batch:${entry.meetingId}`;
+    rows.set(id, {
+      id,
+      label: "Meeting batch",
+      meetingId: entry.meetingId,
+      status: terminal
+        ? status(entry.stage)
+        : entry.stage === "queued"
+          ? "queued"
+          : "running",
+      stage: entry.error ?? entry.stage,
+      canPause: false,
+      canCancel: false,
+    });
+  }
+  return [...rows.values()];
+}
 export function BackgroundActivity() {
   const [jobs, setJobs] = useState<Job[]>([]),
-    [expanded, setExpanded] = useState(false),
-    [panel, setPanel] = useState(false);
-  const poll = () =>
-    void invoke<Job[]>("get_background_activity")
-      .then(setJobs)
-      .catch(() => {});
+    [files, setFiles] = useState<FileEntry[]>([]),
+    [batch, setBatch] = useState<Batch | null>(null);
+  const [view, setView] = useState<"compact" | "expanded" | "closed">(
+    "compact",
+  );
+  const [detail, setDetail] = useState("");
+  const busy = useRef(false);
+  const mounted = useRef(true);
+  const lastFiles = useRef("");
+  async function poll() {
+    if (busy.current) return;
+    busy.current = true;
+    const owner = scope();
+    try {
+      const results = await Promise.allSettled([
+        invoke<Job[]>("get_background_activity"),
+        isNative()
+          ? invoke<FileEntry[]>("get_import_queue")
+          : Promise.resolve([]),
+        invoke<Batch>("get_meeting_batch_status"),
+      ]);
+      if (!mounted.current || owner !== scope()) return;
+      const [activity, imports, plan] = results;
+      if (activity.status === "fulfilled")
+        setJobs(Array.isArray(activity.value) ? activity.value : []);
+      if (imports.status === "fulfilled") {
+        const files = Array.isArray(imports.value) ? imports.value : [];
+        setFiles(files);
+        const key = JSON.stringify(files.map((f) => [f.id, f.status]));
+        if (
+          key !== lastFiles.current &&
+          files.some((f) => f.status === "completed")
+        )
+          announceChange("meetings");
+        lastFiles.current = key;
+      }
+      if (plan.status === "fulfilled")
+        setBatch(plan.value?.entries ? plan.value : null);
+    } finally {
+      busy.current = false;
+    }
+  }
   useEffect(() => {
-    let mounted = true;
-    let off: (() => void) | undefined;
-    void listen<{ version: string }>("ultra-update-available", (e) =>
-      toast.info(
-        `Meetily Ultra ${e.payload.version} is available. See Settings → About.`,
-      ),
-    ).then((fn) => {
-      if (mounted) off = fn;
-      else fn();
-    });
-    return () => {
-      mounted = false;
-      off?.();
+    mounted.current = true;
+    const off: Array<() => void> = [];
+    let alive = true;
+    for (const [name, handler] of [
+      ["queue-import-progress", (e: any) => setDetail(e.payload.message)],
+      [
+        "ultra-update-available",
+        (e: any) =>
+          toast.info(
+            `Meetily Ultra ${e.payload.version} is available. See Settings → About.`,
+          ),
+      ],
+    ] as const) {
+      void listen(name, handler).then((fn) => {
+        if (alive) off.push(fn);
+        else fn();
+      });
+    }
+    const changed = () => {
+      setJobs([]);
+      setFiles([]);
+      setBatch(null);
+      setDetail("");
+      lastFiles.current = "";
+      void poll();
     };
-  }, []);
-  useEffect(() => {
-    let mounted = true;
-    const refresh = () =>
-      void invoke<Job[]>("get_background_activity")
-        .then((rows) => {
-          if (mounted) setJobs(rows);
-        })
-        .catch(() => {});
-    refresh();
-    const timer = setInterval(refresh, 1000);
-    const open = () => {
-      setPanel(true);
-      setExpanded(true);
-    };
+    const open = () => setView("expanded");
+    window.addEventListener(LIBRARY_CHANGED, changed);
     window.addEventListener("open-background-activity", open);
+    void poll();
+    const timer = setInterval(() => void poll(), 1000);
     return () => {
-      mounted = false;
+      alive = false;
+      mounted.current = false;
+      off.forEach((fn) => fn());
       clearInterval(timer);
+      window.removeEventListener(LIBRARY_CHANGED, changed);
       window.removeEventListener("open-background-activity", open);
     };
   }, []);
-  const control = async (action: string, id?: string) => {
+  const rows = mergeActivity(jobs, files, batch, isRemoteLibrary(), detail);
+  const live = rows.filter(active);
+  const current = live.find((j) => j.status === "running") ?? live[0];
+  async function control(action: string, id?: string) {
     try {
       await invoke("control_background_activity", { id: id ?? null, action });
-      poll();
+      void poll();
     } catch (e) {
       toast.error(String(e));
     }
-  };
-  const live = jobs.filter(active);
+  }
+  async function clear() {
+    const commands = [
+      "clear_background_activity",
+      "clear_completed_batch_entries",
+      ...(isNative() ? ["clear_completed_imports"] : []),
+    ];
+    const results = await Promise.allSettled(
+      commands.map((command) =>
+        invoke(
+          command,
+          command === "clear_completed_imports"
+            ? { includeFailed: true }
+            : undefined,
+        ),
+      ),
+    );
+    void poll();
+    const failures = results.filter(
+      (r): r is PromiseRejectedResult => r.status === "rejected",
+    );
+    if (failures.length) {
+      const error = failures.map((r) => String(r.reason)).join("; ");
+      toast.error(
+        error.includes("405")
+          ? "Update the Meetily server to enable clearing server queue history (HTTP 405). Local history that could be cleared was cleared."
+          : error,
+      );
+    }
+  }
   const progress = (j: Job, compact = false) => (
     <div
       role="progressbar"
@@ -89,7 +258,7 @@ export function BackgroundActivity() {
       />
     </div>
   );
-  const actionIcon = (
+  const icon = (
     action: string,
     label: string,
     id?: string,
@@ -99,7 +268,7 @@ export function BackgroundActivity() {
       title={label}
       aria-label={label}
       disabled={disabled}
-      className={`inline-flex h-8 w-8 items-center justify-center rounded hover:bg-af-border disabled:opacity-40 ${action === "cancel" ? "text-red-600" : "text-af-accent"}`}
+      className="inline-flex h-8 w-8 items-center justify-center rounded hover:bg-af-border disabled:opacity-40"
       onClick={() => void control(action, id)}
     >
       {action === "cancel" ? (
@@ -111,77 +280,124 @@ export function BackgroundActivity() {
       )}
     </button>
   );
-  const current = live.find((j) => j.status === "running") ?? live[0];
-  const list = (
-    <>
-      <div className="flex gap-2">
-        {actionIcon("pause", "Pause all")}
-        {actionIcon("resume", "Resume all")}
-        {actionIcon("cancel", "Cancel all")}
-      </div>
-      <p className="my-2 text-xs text-af-text-3">
-        Pause/cancel applies between safe processing steps. A native inference
-        or database write may finish its current step first. YouTube downloads
-        resume from partial files.
-      </p>
-      <ul className="space-y-3">
-        {jobs
-          .slice()
-          .reverse()
-          .map((j) => (
-            <li
-              key={j.id}
-              className="min-w-0 rounded border border-af-border p-2"
-            >
-              <strong className="block break-words">{j.label}</strong>
-              <p className="break-words text-af-text-3">
-                {j.status} · {j.stage}
-              </p>
-              {active(j) && (
-                <>
-                  {progress(j)}
-                  <div className="flex gap-2">
-                    {actionIcon(
-                      ["paused", "pause_requested"].includes(j.status)
-                        ? "resume"
-                        : "pause",
-                      `${["paused", "pause_requested"].includes(j.status) ? "Resume" : "Pause"} ${j.label}`,
-                      j.id,
-                      j.status === "cancelling",
-                    )}
-                    {actionIcon(
-                      "cancel",
-                      `Cancel ${j.label}`,
-                      j.id,
-                      j.status === "cancelling",
-                    )}
-                  </div>
-                </>
-              )}
-            </li>
-          ))}
-      </ul>
-    </>
+  const stopImports = () =>
+    void invoke("cancel_import_queue")
+      .then(poll)
+      .catch((e) => toast.error(String(e)));
+  const controls = (
+    <div className="flex flex-wrap items-center gap-2">
+      {icon(
+        "pause",
+        "Pause all",
+        undefined,
+        !live.some((j) => j.canPause !== false),
+      )}
+      {icon(
+        "resume",
+        "Resume all",
+        undefined,
+        !live.some((j) => j.canPause !== false),
+      )}
+      {icon(
+        "cancel",
+        "Cancel all",
+        undefined,
+        !live.some((j) => j.canCancel !== false),
+      )}
+      <button className="ml-auto text-af-accent" onClick={() => void clear()}>
+        Clear finished
+      </button>
+      {isNative() &&
+        files.some((f) =>
+          ["running", "queued", "paused"].includes(f.status),
+        ) && (
+          <button className="text-af-accent" onClick={stopImports}>
+            Stop file imports after current file
+          </button>
+        )}
+    </div>
   );
-  const expandedPanel = (
+  const panel = (
     <>
       <button
         aria-label="Hide background processes"
         className="fixed inset-0 z-[79] cursor-default"
-        onClick={() => setPanel(false)}
+        onClick={() => setView("compact")}
       />
       <aside
         aria-label="Background processes"
         className="fixed bottom-0 right-0 top-0 z-[80] flex w-[min(440px,100vw)] flex-col border-l border-af-border bg-af-bg p-4 text-sm shadow-2xl"
       >
-        <header className="mb-4 flex items-center justify-between">
-          <h2 className="font-semibold">Background processes</h2>
+        <header className="mb-3 flex items-center justify-between">
+          <h2 className="font-semibold">Activity · {live.length} active</h2>
+          <button aria-label="Close activity" onClick={() => setView("closed")}>
+            ×
+          </button>
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto">{list}</div>
+        {controls}
+        <p className="my-2 text-xs text-af-text-3">
+          Closing or minimizing keeps work running. Pause/cancel applies between
+          safe processing steps.
+        </p>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {rows.length === 0 && <p>No background jobs</p>}
+          <ul className="space-y-3">
+            {rows.map((j) => (
+              <li
+                key={j.id}
+                className="min-w-0 rounded border border-af-border p-2"
+              >
+                <strong className="block break-words">{j.label}</strong>
+                <p className="break-words text-af-text-3">
+                  {j.status} · {j.stage}
+                </p>
+                {active(j) && (
+                  <>
+                    {progress(j)}
+                    <div className="flex gap-2">
+                      {icon(
+                        ["paused", "pause_requested"].includes(j.status)
+                          ? "resume"
+                          : "pause",
+                        `${["paused", "pause_requested"].includes(j.status) ? "Resume" : "Pause"} ${j.label}`,
+                        j.id,
+                        j.status === "cancelling" || j.canPause === false,
+                      )}
+                      {icon(
+                        "cancel",
+                        `Cancel ${j.label}`,
+                        j.id,
+                        j.status === "cancelling" || j.canCancel === false,
+                      )}
+                    </div>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+        {isNative() &&
+          files.some((f) =>
+            ["failed", "interrupted", "cancelled"].includes(f.status),
+          ) && (
+            <button
+              onClick={() =>
+                void invoke("start_import_queue", {
+                  paths: [],
+                  options: {},
+                  retry: true,
+                })
+                  .then(poll)
+                  .catch((e) => toast.error(String(e)))
+              }
+            >
+              Retry unfinished file imports
+            </button>
+          )}
         <footer className="flex justify-end border-t border-af-border pt-3">
           <button
             aria-label="Minimize background processes"
-            onClick={() => setPanel(false)}
+            onClick={() => setView("compact")}
           >
             Minimize
           </button>
@@ -191,52 +407,58 @@ export function BackgroundActivity() {
   );
   return (
     <>
-      {jobs.length > 0 && (
-        <section className="mx-2 my-1 min-w-0 rounded-lg border border-af-border p-2 text-xs">
-          <button
-            onClick={() => setExpanded(!expanded)}
-            className="flex w-full justify-between gap-2"
-          >
-            <span>Background activity · {live.length} active</span>
-            <span>{expanded ? "▴" : "▾"}</span>
-          </button>
+      {view === "closed" ? (
+        <button
+          className="mx-2 my-1 text-xs text-af-accent"
+          aria-label="Open activity"
+          onClick={() => setView("expanded")}
+        >
+          Activity · {live.length} active
+        </button>
+      ) : view === "compact" ? (
+        <section
+          aria-label="Activity"
+          className="mx-2 my-1 min-w-0 rounded-lg border border-af-border p-2 text-xs"
+        >
+          <header className="flex items-center justify-between gap-2">
+            <button onClick={() => setView("expanded")}>
+              Activity · {live.length} active
+            </button>
+            <button
+              aria-label="Close activity"
+              onClick={() => setView("closed")}
+            >
+              ×
+            </button>
+          </header>
           {current && (
             <>
               <p
                 className="mt-1 truncate text-af-text-3"
-                title={`${current.label} � ${current.stage}`}
+                title={`${current.label} · ${current.stage}`}
               >
-                {current.label} � {current.stage}
+                {current.label} · {current.stage}
               </p>
               {progress(current, true)}
             </>
           )}
-          {expanded && (
-            <div className="mt-1 flex gap-2">
-              {actionIcon("pause", "Pause all")}
-              {actionIcon("resume", "Resume all")}
-              {actionIcon("cancel", "Cancel all")}
-            </div>
-          )}
           <footer className="mt-2 flex items-center justify-between">
+            <button className="text-af-accent" onClick={() => void clear()}>
+              Clear finished
+            </button>
             <button
               className="text-af-accent"
-              onClick={() =>
-                void invoke("clear_background_activity").then(poll)
-              }
+              onClick={() => setView("expanded")}
             >
-              Clear
-            </button>
-            <button className="text-af-accent" onClick={() => setPanel(true)}>
               Expand
             </button>
           </footer>
         </section>
-      )}
-      {panel &&
+      ) : null}
+      {view === "expanded" &&
         (typeof document === "undefined"
-          ? expandedPanel
-          : createPortal(expandedPanel, document.body))}
+          ? panel
+          : createPortal(panel, document.body))}
     </>
   );
 }

@@ -4017,6 +4017,7 @@ dependencies = [
  "libc",
  "libloading 0.8.9",
  "log",
+ "meetily-server-client",
  "memory-stats",
  "ndarray",
  "nnnoiseless",
@@ -4073,6 +4074,20 @@ dependencies = [
  "winreg 0.55.0",
  "xz2",
  "zip 2.4.2",
+]
+
+[[package]]
+name = "meetily-server-client"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "reqwest 0.11.27",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "url",
+ "uuid",
 ]
 
 [[package]]

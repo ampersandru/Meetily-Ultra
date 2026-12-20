@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from '@/lib/desktop-api'
 import { save } from '@tauri-apps/plugin-dialog'
 
 export type CrashType = 'panic' | 'unexpected_exit'

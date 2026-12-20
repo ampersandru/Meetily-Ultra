@@ -139,6 +139,26 @@ async fn generate_assistant_answer(
     .await
 }
 
+/// Reusable completion helper that invokes the user's currently configured LLM
+/// provider without writing to summary tables.
+pub(crate) async fn complete_with_configured_model(
+    pool: &SqlitePool,
+    system_prompt: &str,
+    user_prompt: &str,
+    default_max_tokens: u32,
+    default_temperature: f32,
+) -> Result<String, String> {
+    let model = resolve_assistant_model(pool).await?;
+    generate_assistant_answer(
+        &model,
+        system_prompt,
+        user_prompt,
+        default_max_tokens,
+        default_temperature,
+    )
+    .await
+}
+
 /// Ask the live assistant a question, grounded in the recent meeting transcript.
 ///
 /// # Arguments

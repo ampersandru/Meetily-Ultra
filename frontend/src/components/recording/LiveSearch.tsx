@@ -1,6 +1,6 @@
  'use client';
 import {useEffect,useState} from 'react';
-import {invoke} from '@tauri-apps/api/core';
+import {invoke} from '@/lib/desktop-api';
 import type {LiveLine} from '@/lib/live-context';
 export function LiveSearch({lines,onJumpTo}:{lines:LiveLine[];onJumpTo:(id:string)=>void}){
  const [query,setQuery]=useState(''),[mode,setMode]=useState('keyword');useEffect(()=>{let active=true;void invoke<{defaultSearchMode:string}>('get_embedding_settings').then(s=>{if(active)setMode(s.defaultSearchMode)}).catch(()=>{});return()=>{active=false}},[]);

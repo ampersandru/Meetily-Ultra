@@ -11,7 +11,7 @@ import { MeetingDateRange } from '@/components/meetings/MeetingDateRange';
 import {DEFAULT_MEETINGS_VIEW,MEETINGS_VIEW_KEY,readMeetingsView,withinMeetingRange,compareMeetings,SORT_LABELS,type MeetingSort,type MeetingLimit} from '@/lib/meetings-view';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/lib/desktop-api';
 import {
   ArrowUpRight,
   Check,

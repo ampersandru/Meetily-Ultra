@@ -1,0 +1,37 @@
+[package]
+name = "meetily-server"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Headless builds must not resolve desktop WebView, audio or GPU dependencies.
+[workspace]
+
+[dependencies]
+anyhow = "1.0"
+base64 = "0.22"
+quick-xml = "=0.39.4"
+pdf-extract = "=0.12.1"
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
+meetily-server-client = { path = "../server-client" }
+argon2 = "0.5"
+axum = "0.8"
+hex = "0.4"
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "fs", "io-util", "time", "process"] }
+tokio-util = { version = "0.7", features = ["io"] }
+tower-http = { version = "0.6", features = ["fs"] }
+reqwest = { version = "0.11", default-features = false, features = ["json", "multipart", "stream", "rustls-tls"] }
+uuid = { version = "1", features = ["v4"] }
+
+ndarray = "0.16"
+realfft = "3.5"
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["ndarray", "load-dynamic"] }
+
+[dev-dependencies]
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }

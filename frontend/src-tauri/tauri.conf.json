@@ -7,7 +7,7 @@
         "frontendDist": "../out",
         "devUrl": "http://localhost:3118",
         "beforeDevCommand": "node scripts/dev-runner.js",
-        "beforeBuildCommand": "node node_modules/next/dist/bin/next build"
+        "beforeBuildCommand": "node scripts/build-server-web.mjs"
     },
     "app": {
         "windows": [
@@ -111,15 +111,18 @@
             "icons/icon.ico"
         ],
         "resources": [
+            "server-web/**/*",
             "cohere-helper/*",
             "templates/*.json",
             "resources/diarization/*",
             "resources/ocr/*",
+            "resources/youtube/*",
             "resources/document-indexing/*",
             "runtime-deps/*",
             "installer-variants/*"
         ],
         "externalBin": [
+            "binaries/meetily-server",
             "binaries/llama-helper",
             "binaries/ffmpeg"
         ],

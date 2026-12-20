@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/lib/desktop-api";
 import { Bookmark, Highlighter } from "lucide-react";
 import { ANNOTATIONS_CHANGED, TRANSCRIPT_CHANGED, highlightClass } from "@/lib/transcript-editor";
 import { onWorkspaceChange } from "@/lib/workspace-api";

@@ -1,4 +1,6 @@
 'use client';
+import { queueAccountPreference } from '@/lib/account-preference-events';
+
 
 import { useEffect, useState } from 'react';
 
@@ -132,5 +134,5 @@ export function useAppTheme(): [AppTheme, (theme: AppTheme) => void] {
     };
   }, []);
 
-  return [theme, (next: AppTheme) => applyAppTheme(next, true)];
+  return [theme, (next: AppTheme) => {applyAppTheme(next, true);queueAccountPreference({theme:next});}];
 }

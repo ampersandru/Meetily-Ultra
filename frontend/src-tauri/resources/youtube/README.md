@@ -1,0 +1,1 @@
+Windows packaging runs `frontend/scripts/prepare-youtube-runtime.ps1` to stage a checksum-pinned Node executable. Binaries are not committed. macOS/Linux can use Deno >=2.3 or Node >=22 on PATH. See https://github.com/yt-dlp/yt-dlp/wiki/EJS.

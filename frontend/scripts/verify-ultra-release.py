@@ -15,6 +15,7 @@ def require(condition, message):
     if not condition: raise RuntimeError(message)
 def smoke(sidecars):
     suffix = '.exe' if PLATFORM == 'windows' else ''
+    require(b'meetily-server' in run(str(sidecars/('meetily-server'+suffix)),'--version'), 'Server sidecar smoke failed')
     require(b'ffmpeg version' in run(str(sidecars/('ffmpeg'+suffix)),'-version'), 'FFmpeg smoke failed')
     # Reject cached pre-EmbeddingGemma-2 native libraries, even when ping works.
     require(b'gemma-embedding2' in (sidecars/('llama-helper'+suffix)).read_bytes(), 'Stale llama-helper: gemma-embedding2 architecture is missing')
@@ -38,11 +39,11 @@ if PLATFORM == 'windows':
     require(pathlib.Path(seven).is_file(), '7-Zip is required for installer verification')
     run(seven,'t',str(installer))
     with tempfile.TemporaryDirectory(prefix='ultra-payload-') as folder:
-        run(seven,'x',str(installer),'-o'+folder,'-y','meetily-ultra.exe','ffmpeg.exe','llama-helper.exe','runtime-deps/*','binaries/onnxruntime/*','cohere-helper/*')
+        run(seven,'x',str(installer),'-o'+folder,'-y','meetily-ultra.exe','ffmpeg.exe','llama-helper.exe','meetily-server.exe','server-web/*','runtime-deps/*','binaries/onnxruntime/*','cohere-helper/*','resources/youtube/*')
         stage = pathlib.Path(folder)
         packaged = (stage/'meetily-ultra.exe').read_bytes().replace(b'__TAURI_BUNDLE_TYPE_VAR_NSS',b'__TAURI_BUNDLE_TYPE_VAR_UNK')
         require(packaged == (PROFILE/'meetily-ultra.exe').read_bytes(), 'Wrong packaged application')
-        for name in ['ffmpeg','llama-helper']:
+        for name in ['ffmpeg','llama-helper','meetily-server']:
             require((stage/(name+'.exe')).read_bytes() == (ROOT/f'frontend/src-tauri/binaries/{name}-{TARGET}.exe').read_bytes(), 'Wrong sidecar '+name)
         for name in ['onnxruntime.dll','onnxruntime_providers_shared.dll','DirectML.dll']:
             source=(ROOT/'frontend/src-tauri/binaries/onnxruntime'/name).read_bytes()
@@ -60,6 +61,9 @@ if PLATFORM == 'windows':
             for name in ['cudart64_13.dll','cublas64_13.dll','cublasLt64_13.dll']:
                 require((stage/'runtime-deps'/name).read_bytes()==(ROOT/'frontend/src-tauri/runtime-deps'/name).read_bytes(), 'Wrong CUDA runtime '+name)
             os.environ['PATH']=str(stage/'runtime-deps')+os.pathsep+os.environ['PATH']
+        youtube_node=stage/'resources/youtube/node.exe'
+        require(hashlib.sha256(youtube_node.read_bytes()).hexdigest()=='48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e','Missing or incorrect YouTube JavaScript runtime')
+        require(run(str(youtube_node),'--version').strip()==b'v24.24.0','YouTube runtime smoke failed')
         smoke(stage)
         helper=stage/'cohere-helper/cohere-helper.exe'
         require(helper.read_bytes()==(ROOT/'frontend/src-tauri/cohere-helper/cohere-helper.exe').read_bytes(), 'Wrong Cohere helper')
@@ -78,7 +82,7 @@ else:
     require(info.get('NSMicrophoneUsageDescription') and info.get('NSAudioCaptureUsageDescription'),'Missing capture permissions')
     require(info.get('LSMinimumSystemVersion')=='14.2','Wrong macOS deployment target')
     architecture='arm64' if TARGET.startswith('aarch64') else 'x86_64'
-    for executable in ['meetily-ultra','ffmpeg','llama-helper']:
+    for executable in ['meetily-ultra','ffmpeg','llama-helper','meetily-server']:
         file=app/'Contents/MacOS'/executable
         require(architecture in run('lipo','-archs',str(file)).decode(),'Wrong architecture '+executable)
         build_info=run('xcrun','vtool','-arch',architecture,'-show-build',str(file)).decode()
@@ -92,7 +96,7 @@ else:
         parts=tuple(int(x) for x in minimum.group(1).split('.'))
         require((parts+(0,0))[:3] <= (14,2,0),'Binary requires newer macOS: '+executable)
 
-    for rel in ['templates/standard_meeting.json','resources/diarization/segmentation-3.0-fp16.onnx','resources/diarization/wespeaker-resnet34-LM.onnx','resources/diarization/xvec_transform.npz','icon.icns']:
+    for rel in ['templates/standard_meeting.json','resources/diarization/segmentation-3.0-fp16.onnx','resources/diarization/wespeaker-resnet34-LM.onnx','resources/diarization/xvec_transform.npz','icon.icns','server-web/server.html']:
         require((app/'Contents/Resources'/rel).exists(),'Missing bundled resource '+rel)
     run('codesign','--verify','--deep','--strict',str(app))
     helper=app/'Contents/Resources/cohere-helper/cohere-helper'

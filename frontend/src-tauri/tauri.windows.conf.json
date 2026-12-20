@@ -5,9 +5,12 @@
             "templates/*.json",
             "resources/diarization/*",
             "resources/ocr/*",
+            "resources/youtube/*",
             "runtime-deps/*",
             "installer-variants/*",
-            "binaries/onnxruntime/*"
+            "binaries/onnxruntime/*",
+            "server-web/**/*",
+            "resources/document-indexing/*"
         ]
     },
     "app": {

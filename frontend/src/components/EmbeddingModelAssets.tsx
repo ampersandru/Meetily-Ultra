@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/lib/desktop-api";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import type { EmbeddingSettingsData } from "./EmbeddingSettings";

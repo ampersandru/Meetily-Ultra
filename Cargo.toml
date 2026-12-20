@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "server-client",
     "frontend/src-tauri",
     "llama-helper",
     "vendor/tauri-runtime-wry"

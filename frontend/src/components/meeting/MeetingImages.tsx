@@ -2,7 +2,7 @@
 
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState, type ClipboardEvent, type ReactNode } from 'react';
-import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@/lib/desktop-api';
 import { Camera, ImagePlus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { screenImage } from '@/lib/screen-image';

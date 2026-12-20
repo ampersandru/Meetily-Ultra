@@ -6,7 +6,7 @@ use crate::database::repositories::meeting::delete_meeting_with_transaction;
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
 
-fn checked_folder(
+pub(crate) fn checked_folder(
     folder: &Path,
     roots: &[PathBuf],
     others: &[String],

@@ -3,7 +3,7 @@
 import { UltraUpdateSettings } from "./UltraUpdateSettings"
 import { useEffect, useState } from "react"
 import Image from "next/image"
-import { invoke } from "@tauri-apps/api/core"
+import { invoke } from "@/lib/desktop-api"
 import { Github, Shield, Cpu, Heart } from "lucide-react"
 
 /**

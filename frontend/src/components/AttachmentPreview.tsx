@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/lib/desktop-api";
 export function AttachmentPreview({ chunkId }: { chunkId: string }) {
   const [src, setSrc] = useState("");
   useEffect(() => {

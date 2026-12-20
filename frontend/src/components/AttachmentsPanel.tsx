@@ -1,7 +1,9 @@
 "use client";
 import { AttachmentPreview } from "./AttachmentPreview";
+import {librarySession} from "@/lib/library-session";
+import {serverApi} from "@/lib/server-api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+import { invoke, convertFileSrc } from "@/lib/desktop-api";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
@@ -24,6 +26,7 @@ export type Attachment = {
   aiEnabled: boolean;
   status: string;
   error?: string | null;
+  indexedAt?: number;
   meetingTitle?: string | null;
 };
 type Chunk = {
@@ -32,8 +35,9 @@ type Chunk = {
   text: string;
   time: number | null;
   preview: boolean;
+  filename_only?: boolean;
 };
-type Details = { attachment: Attachment; path: string; chunks: Chunk[] };
+type Details = { attachment: Attachment; path: string; chunks: Chunk[]; incompleteCoverage?:boolean; embeddedPassages?:number; totalPassages?:number };
 export function AttachmentsPanel({
   meetingId,
   groupId,
@@ -56,6 +60,7 @@ export function AttachmentsPanel({
     [busy, setBusy] = useState(false),
     [details, setDetails] = useState<Details | null>(null),
     [error, setError] = useState("");
+  const fileInput = useRef<HTMLInputElement>(null);
   const active = useRef(true);
   const version = useRef(0);
   const video = useRef<HTMLVideoElement>(null);
@@ -102,6 +107,17 @@ export function AttachmentsPanel({
       if (active.current) setError(String(e));
     }
   }, []);
+  // Refresh only metadata when a job changes; polling must not redownload the file.
+  const detailId=details?.attachment.id;
+  const detailReceipt=JSON.stringify(items.find(a=>a.id===detailId)??null);
+  useEffect(()=>{
+    if(!detailId)return;
+    let current=true;
+    void invoke<Details>('get_attachment_details',{id:detailId,indexOnly:true}).then(next=>{
+      if(current)setDetails(old=>old?.attachment.id===detailId?{...next,path:old.path}:old);
+    }).catch(e=>{if(current)setError(String(e));});
+    return()=>{current=false;};
+  },[detailId,detailReceipt]);
   const target = params.get("attachment"),
     chunkId = params.get("chunk");
   useEffect(() => {
@@ -155,6 +171,7 @@ export function AttachmentsPanel({
     <section className="min-w-0 space-y-3 p-4 text-sm">
       <ConfirmDialog open={deleteIds!==null} onOpenChange={open=>{if(!open)setDeleteIds(null);}} variant="danger" title={`Delete ${deleteIds?.length??0} attachments?`} description="This permanently removes the selected attachments, their saved files and indexed content. This cannot be undone." confirmLabel="Delete attachments" onConfirm={()=>action("delete",deleteIds??[])}/>
 
+      <input ref={fileInput} type="file" multiple className="hidden" aria-label="Upload server attachments" onChange={event=>{const files=Array.from(event.target.files??[]);const session=librarySession();if(!session)return;setBusy(true);void (async()=>{try{for(const file of files)await serverApi.attach(session,meetingId?'meetings':'groups',(meetingId??groupId)!,file,()=>{});await load();}catch(e){setError(String(e));}finally{setBusy(false);event.target.value='';}})();}}/>
       <header className="flex flex-wrap items-center gap-2">
         <h2 className="mr-auto flex items-center gap-2 font-medium">
           <Paperclip size={16} />
@@ -164,6 +181,7 @@ export function AttachmentsPanel({
           size="sm"
           disabled={busy}
           onClick={async () => {
+            if(librarySession()){fileInput.current?.click();return;}
             setBusy(true);
             try {
               await invoke("add_attachments", {
@@ -211,7 +229,7 @@ export function AttachmentsPanel({
             !selected.size ||
             items
               .filter((a) => selected.has(a.id))
-              .every((a) => ["queued", "indexing"].includes(a.status))
+              .every((a) => ["queued", "running", "indexing", "cancel_requested"].includes(a.status))
           }
           onClick={() => void action("index")}
         >
@@ -323,9 +341,17 @@ export function AttachmentsPanel({
               }}
             />
           )}
+          {details.chunks.some(c=>c.filename_only)&&<p role="status" className="text-xs text-amber-600">Only the filename is indexed. Document content is unavailable for semantic search; check the extraction message below and reindex after enabling the required converter.</p>}
+          {details.incompleteCoverage&&<p role="status" className="text-xs text-amber-600">Semantic coverage: {details.embeddedPassages} of {details.totalPassages} passages. Keyword search includes extracted text; semantic results cover only these embedded passages.</p>}
           {!details.chunks.length && (
             <p className="text-xs text-af-text-3">
-              Not indexed yet. Select the attachment and choose Index.
+              {["queued","running","indexing"].includes(items.find(a=>a.id===details.attachment.id)?.status??'')
+                ? 'Indexing is in progress. Results appear after the server saves them.'
+                : items.find(a=>a.id===details.attachment.id)?.status==='visual reindex needed'
+                  ? 'No visual vectors are saved. Update the server and reindex this picture/video; an OCR-only completion is not visual indexing.'
+                  : details.attachment.status==='indexed'||details.attachment.status==='no searchable content'
+                    ? 'Processing completed without searchable content. Reindex after checking the source settings and provider.'
+                    : 'Not indexed yet. Select the attachment and choose Index.'}
             </p>
           )}
           <div className="max-h-96 space-y-3 overflow-auto">
