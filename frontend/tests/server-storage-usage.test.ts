@@ -44,3 +44,5 @@ describe('ServerStorageUsage formatters', () => {
     expect(critical.clampedPercent).toBeLessThanOrEqual(100);
   });
 });
+
+test('lowering quota to zero keeps existing reserved data visible as over quota',()=>{expect(computeStorageMetrics({reserved_bytes:32,uploaded_bytes:0,pending_bytes:32,trashed_bytes:0,quota_bytes:0}).warning).toBe('critical');});

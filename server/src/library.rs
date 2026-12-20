@@ -17,7 +17,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use uuid::Uuid;
 
 const CHUNK: usize = 4 * 1024 * 1024;
-const USER_QUOTA: i64 = 50 * 1024 * 1024 * 1024;
+
 fn bad() -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, "invalid_library_request")
 }
@@ -201,7 +201,8 @@ async fn import(
     }
     let reserved:i64=sqlx::query_scalar("SELECT COALESCE(sum(a.size),0) FROM library_assets a LEFT JOIN library_meetings m ON m.id=a.meeting_id LEFT JOIN library_groups g ON g.id=a.group_id WHERE COALESCE(m.owner_id,g.owner_id)=?").bind(&user.id).fetch_one(&app.db).await.map_err(internal)?;
     let requested: u64 = input.assets.iter().map(|a| a.size).sum();
-    if requested > USER_QUOTA as u64 || reserved as u64 + requested > USER_QUOTA as u64 {
+    let quota=crate::storage_policy::quota(&app,&user.id).await?;
+    if requested > quota || reserved.max(0) as u64 + requested > quota {
         return Err(ApiError(
             StatusCode::PAYLOAD_TOO_LARGE,
             "user_storage_quota_exceeded",
@@ -868,7 +869,7 @@ async fn reserve_asset(
         return Ok(a);
     }
     let reserved:i64=sqlx::query_scalar("SELECT COALESCE(sum(a.size),0) FROM library_assets a LEFT JOIN library_meetings m ON m.id=a.meeting_id LEFT JOIN library_groups g ON g.id=a.group_id WHERE COALESCE(m.owner_id,g.owner_id)=?").bind(owner).fetch_one(&app.db).await.map_err(internal)?;
-    if reserved as u64 + plan.size > USER_QUOTA as u64 {
+    if reserved.max(0) as u64 + plan.size > crate::storage_policy::quota(app,owner).await? {
         return Err(ApiError(
             StatusCode::PAYLOAD_TOO_LARGE,
             "user_storage_quota_exceeded",
@@ -1094,7 +1095,7 @@ async fn storage_usage(
         uploaded_bytes: row.get::<i64, _>("uploaded_bytes").max(0) as u64,
         pending_bytes: row.get::<i64, _>("pending_bytes").max(0) as u64,
         trashed_bytes: row.get::<i64, _>("trashed_bytes").max(0) as u64,
-        quota_bytes: USER_QUOTA as u64,
+        quota_bytes: crate::storage_policy::quota(&app,&user.id).await?,
     }))
 }
 

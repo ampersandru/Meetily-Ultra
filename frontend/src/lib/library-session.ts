@@ -3,9 +3,14 @@ import type {ServerConnection} from './server-connection';
 
 let session:ServerConnection|null=null;
 let remote=false;
-const DISPLAY_KEYS=['meetily_user_name','meetily-transcript-left-aligned','meetily-transcript-hide-speaker-dots'];
+const DISPLAY_KEYS=['meetily_user_name','meetily-transcript-left-aligned','meetily-transcript-hide-speaker-dots','meetily_theme','meetily-labs-v1','meetily-hide-guest-live-v1','summaryLanguageDefault'];
 const LOCAL_DISPLAY='meetily-local-display-before-server';
-async function restoreDisplay(next:ServerConnection){try{const {syncServerDisplayPreferences}=await import('./server-display-preferences');await syncServerDisplayPreferences(next,()=>!!librarySession()&&connectionScope(librarySession()!)===connectionScope(next));}catch{/* An older/offline server may not expose preferences yet. Capture/library ownership is unaffected. */}}
+let stopSync:(()=>void)|undefined;let syncEpoch=0;let syncTask:Promise<void>=Promise.resolve();
+async function restoreDisplay(next:ServerConnection,epoch:number){
+ try{const {startServerPreferenceSync}=await import('./server-display-preferences');if(epoch!==syncEpoch)return;
+ const owner=startServerPreferenceSync(next,()=>epoch===syncEpoch&&!!librarySession()&&connectionScope(librarySession()!)===connectionScope(next));stopSync=owner.stop;await owner.ready;
+ }catch{/* Sync status remains separate from capture and library authentication. */}
+}
 
 const localCaptureIds=new Map<string,string>();
 export const LIBRARY_CHANGED='meetily-library-changed';
@@ -14,17 +19,20 @@ export function isRemoteLibrary(){return remote&&!!session;}
 export function localCapture(id:string){if(session)localCaptureIds.set(id,connectionScope(session));}
 export function isLocalCapture(id:unknown){return typeof id==='string'&&!!session&&localCaptureIds.get(id)===connectionScope(session);}
 export function setLibrarySession(next:ServerConnection|null,enabled:boolean){
- const changed=remote!==enabled||(session?connectionScope(session):'')!==(next?connectionScope(next):'');
+ const willRemote=enabled&&!!next;
+ const changed=remote!==willRemote||(session?connectionScope(session):'')!==(next?connectionScope(next):'');
+ if(changed){syncEpoch++;stopSync?.();stopSync=undefined;}
  if(typeof window!=='undefined'){
   try{
    if(!remote&&enabled&&next&&!localStorage.getItem(LOCAL_DISPLAY))localStorage.setItem(LOCAL_DISPLAY,JSON.stringify(Object.fromEntries(DISPLAY_KEYS.map(key=>[key,localStorage.getItem(key)]))));
-   if(remote&&!enabled){const saved=JSON.parse(localStorage.getItem(LOCAL_DISPLAY)||'null');if(saved){for(const key of DISPLAY_KEYS){if(saved[key]===null)localStorage.removeItem(key);else localStorage.setItem(key,saved[key]);}localStorage.removeItem(LOCAL_DISPLAY);window.dispatchEvent(new Event('meetily-transcript-layout-changed'));window.dispatchEvent(new Event('af-user-name'));}}
+   if(remote&&!willRemote){const saved=JSON.parse(localStorage.getItem(LOCAL_DISPLAY)||'null');if(saved){for(const key of DISPLAY_KEYS){if(Object.hasOwn(saved,key)){if(saved[key]===null)localStorage.removeItem(key);else localStorage.setItem(key,saved[key]);}}localStorage.removeItem(LOCAL_DISPLAY);window.dispatchEvent(new Event('meetily-transcript-layout-changed'));window.dispatchEvent(new Event('af-user-name'));for(const event of ['meetily-labs-changed','meetily-hide-guest-live-changed','meetily-summary-default-changed'])window.dispatchEvent(new Event(event));void import('./app-theme').then(m=>{if(!librarySession())m.applyAppTheme(m.getSavedAppTheme());});}}
   }catch{/* Device storage can be disabled. */}
  }
  session=next;remote=enabled&&!!next;
  if(typeof window!=='undefined'){
   localStorage.setItem('meetily-active-library',remote?'server':'local');
   if(changed&&remote){localStorage.setItem('meetily_user_name','');window.dispatchEvent(new Event('af-user-name'));}
+  if(changed&&remote&&next)syncTask=restoreDisplay(next,syncEpoch);
   if(changed)window.dispatchEvent(new Event(LIBRARY_CHANGED));
  }
 }
@@ -35,7 +43,7 @@ export async function activateServer(next:ServerConnection){
   await invoke('save_meetily_client_options',{options:{...options,...(!options.configured?{live:'off',post:'server',auto_upload:true}:{}),enabled:true}});
  }
  setLibrarySession(next,true);
- void restoreDisplay(next);
+ await syncTask;
 }
 export async function activateLocal(){
  if(isNative()){
@@ -47,6 +55,6 @@ export async function activateLocal(){
 }
 export async function restoreLibrary(){
  const enabled=!isNative()||localStorage.getItem('meetily-active-library')==='server';
- if(enabled){const next=await serverApi.status();setLibrarySession(next,!!next);if(next)await restoreDisplay(next);return next;}
+ if(enabled){const next=await serverApi.status();setLibrarySession(next,!!next);if(next)await syncTask;return next;}
  return null;
 }

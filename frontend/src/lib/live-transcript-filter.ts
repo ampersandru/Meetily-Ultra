@@ -1,3 +1,4 @@
+import { queueAccountPreference } from '@/lib/account-preference-events';
 /** Display-only: retain every original turn for saving, export and later review. */
 export const HIDE_GUEST_LIVE_KEY='meetily-hide-guest-live-v1';
 export const HIDE_GUEST_LIVE_EVENT='meetily-hide-guest-live-changed';
@@ -14,5 +15,5 @@ export function readAlwaysHideGuestLive(): boolean {
 }
 export function writeAlwaysHideGuestLive(enabled:boolean): void {
  if(typeof window==='undefined')return;
- try{localStorage.setItem(HIDE_GUEST_LIVE_KEY,enabled?'1':'0');window.dispatchEvent(new Event(HIDE_GUEST_LIVE_EVENT));}catch{}
+ try{localStorage.setItem(HIDE_GUEST_LIVE_KEY,enabled?'1':'0');window.dispatchEvent(new Event(HIDE_GUEST_LIVE_EVENT));queueAccountPreference({hideGuest:enabled});}catch{}
 }

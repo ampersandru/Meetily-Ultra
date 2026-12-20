@@ -279,7 +279,7 @@ async fn tick(app: &App) -> Result<(), ApiError> {
                 tx.commit().await.map_err(internal)?;
                 continue;
             }
-            sqlx::query("INSERT INTO processing_jobs(id,owner_id,meeting_id,kind,provider,revision,created_at) VALUES(?,?,?,?,?,?,?)").bind(&child).bind(&owner).bind(&target).bind(&kind).bind(provider.unwrap()).bind(revision.unwrap()).bind(now()).execute(&mut *tx).await.map_err(internal)?;
+            sqlx::query("INSERT INTO processing_jobs(id,owner_id,meeting_id,kind,provider,revision,created_at) VALUES(?,?,?,?,?,?,?)").bind(&child).bind(&owner).bind(&target).bind(&kind).bind(crate::account_preferences::snapshot_defaults(app,&owner,&kind,&target,provider.unwrap()).await?).bind(revision.unwrap()).bind(now()).execute(&mut *tx).await.map_err(internal)?;
         }
         sqlx::query("UPDATE batch_steps SET state='running',job_id=? WHERE ordinal=?")
             .bind(child)

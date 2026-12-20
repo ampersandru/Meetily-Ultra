@@ -56,7 +56,7 @@ New fixes below still need acceptance after rebuilding both components.
 - [ ] GPU WeSpeaker and server Nemotron clustering remain unimplemented; qualify
       current CPU/endpoint execution on Docker/Unraid and real speaker accuracy.
 - [ ] Deployed PDF/Office/scanned-PDF/image/video OCR qualification and incomplete
-      frame/page recall. Video-audio retrieval and multimodal embeddings remain open.
+      frame/page recall. Visual image/video embeddings are implemented; PDF page-image embeddings and video-audio retrieval remain open.
 - [ ] Finish settings/template/Labs matrix and managed-model lifecycle qualification.
 - [ ] External MCP interoperability, expiry/revocation and proxy/LAN qualification;
       broader authenticated tool coverage needs an explicit design.
@@ -67,7 +67,7 @@ New fixes below still need acceptance after rebuilding both components.
       consistent backup/restore, upgrades/migrations and disk-full recovery.
 - [ ] Concurrent multi-user/resource acceptance and fair scheduling. Implemented:
       private storage usage/quota visibility including pending and trashed assets.
-      Configurable per-user quotas, retention/purge and host free-space alerts open.
+      Configurable per-user quotas are implemented (await installed acceptance); retention/purge and host free-space alerts remain open.
 - [ ] Explicit server-to-local copies/cache eviction/logout/account removal and
       credential expiry with pending transfers; retain original destination ownership.
 - [ ] Realistic large-library pagination/contact aggregates/group attachments and
@@ -76,50 +76,30 @@ New fixes below still need acceptance after rebuilding both components.
       instead of library scans, transactional/deduplicated auto-index admission and
       bounded startup recovery (up to 500 eligible attachments).
 
-No GPU voice engine, cross-platform hardware qualification or backup system is
-claimed complete by the current changes.
+## Latest implemented slices and acceptance priorities
 
+- User reports the updated visual indexing/search behavior works much better.
+  Keep realistic retrieval acceptance open: reindex older receipts, verify images,
+  video frame times, unrelated distractors, scopes and model changes. Shared ranking
+  is verified identical to published v0.4.2, not a separately tuned server copy.
+- P1/P2 account preferences now live on the server: themes, your name, transcript
+  layout, playback display Labs, Hide Guest and summary-language default. Test two
+  clients/accounts, focus refresh, failed save/retry, restart, and Local restoration.
+  Capture devices/helper mode/local models remain device-owned. Summaries and batch
+  work snapshot the saved default language; per-meeting language takes precedence.
+- P3 configurable account quotas are implemented. Test administrator updates/reset,
+  pending + group + trashed bytes, concurrent admission, a lower-than-current limit,
+  zero allowance and resuming existing uploads. No automatic deletion occurs.
+- Re-test one unified Activity panel, server-owned file/YouTube import processing,
+  durable batches/full reindex, safe clearing, destination-pinned transfers and
+  optional local cleanup. Existing implementation tests do not replace installed
+  client/server interruption acceptance.
+- Visual picture/video vectors and authenticated previews are implemented for
+  qualified OpenAI-compatible endpoints separately from OCR. PDF page-image vectors,
+  exact decoded frame PTS, perceptual duplicates and managed vision runtimes remain.
 
-Latest implemented follow-up (await user acceptance): durable browser/connected
-Windows batch actions, full server meeting + eligible attachment reindex, canonical
-named commitment evidence for action owners, and explicit YouTube JS runtime with
-Windows payload checks. Retest real batch STT/name matching/summary/index sequences,
-restart during a stage, failed stage continuation, two accounts and full-reindex
-attachment coverage. Retest the original YouTube URL and owner-heavy meetings;
-synthetic tests do not close those P1/P2 qualification gates.
-
-
-Indexing/activity follow-up awaits user acceptance: account-synced indexing
-settings, connected YouTube transfer/post-processing, unified local/server activity,
-clear finished popup history, embedded batch details and Meeting Status naming.
-Retest enabling video/OCR in browser, opening Windows settings, importing YouTube,
-verified transfer/optional local cleanup and subsequent video OCR retrieval.
-Full visual image/PDF-page embeddings, perceptual duplicate frames, managed server
-OCR/model downloads remain open. New queued file imports now pin server ownership
-and defer indexing to the server; legacy unscoped entries require explicit upload.
-
-
-Retest the single Activity panel during file import and server batches: only one
-row per job, Close/Minimize/Expand never stop work, and Clear finished leaves active
-work. Test POST batch clearing with the rebuilt server. Import a new video with
-remote embedding selected: it must transfer and index on the server without
-requesting a local GGUF. Also test changing accounts during a queued import and
-retrying after upload failure; original destination ownership must remain fixed.
-
-
-Video-index repair: server setting inheritance, separate video size limits,
-startup/settings recovery and duration-aware sampling are implemented. Retest the
-reported existing video after server deployment, confirm a video job appears and
-video OCR passages/coverage are shown separately from transcript indexing. Verify
-larger videos, explicit AI opt-out, no-text frames and deployment FFprobe/OCR tools.
-This does not implement visual image embeddings or establish deployed OCR accuracy.
-
-
-Visual image/video embeddings are now implemented for qualified OpenAI-compatible
-endpoints, separately from optional OCR. Approved real cat/dog/AVIF fixtures and a
-short generated video passed worker + hybrid retrieval + preview tests. Rebuild
-the server/client and verify the existing 24-minute meeting upgrades from OCR-only
-receipts to visual vectors. PDF page-image embeddings, exact decoded PTS,
-perceptual duplicate filtering and managed server vision model lifecycle remain open.
-
-- Visual deployment acceptance: audit found the running server still emits the OCR-only protocol. Deploy current PR7 server, confirm visual receipt fields/capability, then reindex the affected images/video and verify nonzero visual vectors and dog/cat hybrid results. UI completion timestamps are no longer accepted as proof of visual coverage.
+Next implementation order: remaining P1 ownership/action/transfer acceptance;
+P2 PDF/visual depth and settings/model lifecycle gaps; then P3 fair scheduling,
+retention/purge, host free-space monitoring and backup/restore. GPU voice/Nemotron,
+macOS/Linux hardware qualification, offline local copies/cache management and large
+library performance remain open. Keep PR7 draft until those gates are qualified.

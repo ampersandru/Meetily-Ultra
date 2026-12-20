@@ -1,3 +1,4 @@
+import {queueAccountPreference} from './account-preference-events';
 export interface LabsPreferences {
   meetingAutomation: boolean;
   transcriptScrubbing: boolean;
@@ -44,7 +45,9 @@ export function loadLabsPreferences(): LabsPreferences {
 }
 
 export function saveLabsPreferences(value: LabsPreferences): void {
+  const old=loadLabsPreferences();
   localStorage.setItem(key, JSON.stringify(value));
+  for(const field of ['transcriptScrubbing','wordTimestamps','cleanTranscript'] as const)if(old[field]!==value[field])queueAccountPreference({[field]:value[field]});
   window.dispatchEvent(new Event(LABS_CHANGED_EVENT));
 }
 

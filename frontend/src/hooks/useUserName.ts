@@ -1,4 +1,6 @@
 'use client';
+import { queueAccountPreference } from '@/lib/account-preference-events';
+
 
 import { useEffect, useState } from 'react';
 
@@ -21,6 +23,7 @@ export function saveUserName(name: string) {
     // Storage unavailable; the name simply is not remembered.
   }
   window.dispatchEvent(new CustomEvent(EVENT));
+  queueAccountPreference({userName:name});
 }
 
 /** The user's display name (Settings → General), kept live across screens. */

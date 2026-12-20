@@ -139,7 +139,7 @@ async fn write(
     State(app): State<App>,
     headers: HeaderMap,
     Path((category, id)): Path<(String, String)>,
-    Json(doc): Json<Document>,
+    Json(mut doc): Json<Document>,
 ) -> Result<Json<Value>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
     kind(&category)?;
@@ -192,6 +192,12 @@ async fn write(
     .map_err(internal)?;
     if current.unwrap_or(0) != doc.revision {
         return Err(ApiError(StatusCode::CONFLICT, "workspace_record_changed"));
+    }
+    if category=="preferences"&&id=="profile"{
+        // Older clients submit only name/layout fields. Preserve newer account
+        // preferences instead of erasing them with an otherwise valid revision.
+        let old:Option<String>=sqlx::query_scalar("SELECT payload FROM workspace_documents WHERE owner_id=? AND kind='preferences' AND id='profile'").bind(&user.id).fetch_optional(&mut *tx).await.map_err(internal)?;
+        let mut merged=old.and_then(|s|serde_json::from_str::<Value>(&s).ok()).and_then(|v|v.as_object().cloned()).unwrap_or_default();merged.extend(doc.data.as_object().unwrap().clone());doc.data=Value::Object(merged);if doc.data.to_string().len()>max_bytes{return Err(invalid());}
     }
     sqlx::query("INSERT INTO workspace_documents(owner_id,kind,id,payload,revision) VALUES(?,?,?,?,1) ON CONFLICT(owner_id,kind,id) DO UPDATE SET payload=excluded.payload,revision=workspace_documents.revision+1").bind(&user.id).bind(&category).bind(&id).bind(doc.data.to_string()).execute(&mut *tx).await.map_err(internal)?;
     tx.commit().await.map_err(internal)?;

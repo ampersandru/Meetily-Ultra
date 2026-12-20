@@ -29,6 +29,7 @@ export function computeStorageMetrics(usage: StorageUsage): {
   clampedPercent: number;
   warning: StorageWarningLevel;
 } {
+  if(usage.quota_bytes===0&&usage.reserved_bytes>0)return {percent:100,clampedPercent:100,warning:'critical'};
   if (!Number.isFinite(usage.quota_bytes) || usage.quota_bytes <= 0) {
     return { percent: 0, clampedPercent: 0, warning: 'none' };
   }
@@ -90,6 +91,7 @@ export function ServerStorageUsage({
         </button>
       </div>
 
+      {usage?.quota_bytes===0&&<p role="status" className="text-sm text-af-text-3">New storage reservations are disabled for this account. Existing files are retained.</p>}
       {usage && metrics && (
         <div className="space-y-3">
           <div className="flex items-baseline justify-between gap-2 text-sm">

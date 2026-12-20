@@ -729,3 +729,9 @@ limits: [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md#actual-visual-imagevideo-emb
 Attachment visual protocol negotiation and receipt-state presentation are owned by
 `frontend/src/lib/server-attachment-index.ts`; see the OCR-only deployment follow-up
 in [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md). An old timestamp is not visual coverage.
+
+Server account preference patches/sync, summary default snapshots and administrator
+storage quotas are owned by `server/src/account_preferences.rs`,
+`server/src/storage_policy.rs` and `frontend/src/lib/account-preference-sync.ts`.
+See [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md) for authority, device exceptions,
+HTTP/native tests, release ranking verification and remaining limits.

@@ -814,3 +814,59 @@ empty output and failed reindex preserving old vectors. Server/default and web
 checks qualify source behavior, not deployment of the user's remote container.
 
 Validation: 83 default server tests passed, plus the final authenticated receipt regression; 110 isolated frontend test files, final transport/protocol tests, TypeScript and production web export passed. No native capture/inference code changed. The deployed remote server was audited read-only and was not rebuilt or restarted in this follow-up.
+
+
+### Server-owned preferences, release ranking verification and account quotas
+
+Published baseline was verified through GitHub releases: v0.4.2 targets 2a82d129.
+The released and PR7 `embeddings/ranking.rs` Git blobs are identical
+(0cbb668199797aa8a95d611ca49fedb5567c36e1); the server imports that exact file.
+Cosine validation, modality calibration, noisy OCR rejection and transcript anchors
+are shared rather than a second independently tuned ranker. Search/Ask AI still
+apply account/group/meeting/AI-selection scope before ranking. This does not claim
+identical candidate windows, an unlimited corpus or a newly qualified model.
+
+`account_preferences.rs` provides authenticated GET/PATCH /api/v1/account-preferences
+on the existing private preferences/profile document. Whitelisted field patches
+are serialized with workspace writes, preserve unrelated fields and increment the
+same revision. Legacy whole-profile PUT saves now preserve newer fields. Supported
+settings: theme, your name, speaker alignment/dots, Hide Guest default, playback
+scrubbing/word highlighting/clean display, and the pinned default summary language.
+Models/automation/indexing/templates/contacts/meetings retain their existing server
+owners. Audio devices, OS capture, helper mode, credentials and local model inventory
+remain device-owned; syncing a UI preference never starts a model download.
+
+`AccountPreferenceSync` owns a bounded serial queue, unsaved draft, explicit
+saving/error/retry state and stale-response checks. Refresh on focus/online and a
+ten-second interval observes server revisions; unchanged revisions do not repaint.
+Queued writes keep their original session and are not redirected after account
+changes. Failed drafts stay retryable in memory, not falsely reported saved.
+Account changes clear display mirrors; Local restores the pre-server preferences,
+including its theme/Labs/language. These local mirrors are read caches, not the
+saved authority. A closed process can lose an unsaved draft; completed server
+patches persist and refresh on other clients. Older servers need rebuilding.
+
+Manual summaries/action-only jobs use an explicit requested language or the server
+account default. Automatic post-call and batch jobs snapshot that default into the
+durable provider request at admission. Later preference changes do not retarget
+already admitted work. Templates/prompts and explicit meeting language survive.
+
+P3 quotas now use an additive user_storage_policy table. Administrators configure
+per-account bytes in Account -> Server users, or reset to the deployment default
+MEETILY_USER_QUOTA_BYTES (50 GiB if absent; maximum 100 TiB). Zero blocks positive
+new reservations. Pending uploads, group assets and Trash count; all admission
+paths and policy changes share the storage owner. Lowering a quota never deletes
+files or invalidates an existing reservation, so retries/resumes remain possible.
+Storage usage reports the effective policy. Quotas limit reserved media, not host
+free space, model caches, indexes or logs; disk-space alerts/retention/purge remain open.
+
+Coverage includes actual native Client HTTP PATCH (not only IPC mocks), authenticated
+concurrent patches/account isolation/legacy-save preservation/restart, summary
+request snapshot precedence, meeting+group quota reservations/concurrency/restart,
+failed preference retry, late response/account-switch rejection, browser focus
+refresh and restoration of Local/hardware choices. No recordings/models were used.
+Hardware capture, real LLM/ranking accuracy, Unraid restart/restore and installed
+client cross-platform behavior remain acceptance work. This slice does not claim
+all P1/P2/P3 work is finished; the current checklist remains the acceptance guide.
+
+Qualification for this slice: 87 default server tests passed, including real native HTTP PATCH and account/quota tests; the strengthened three-test account suite also passed actual partial-byte upload -> restart -> resume/finalize with quota zero. All 112 isolated frontend test files, final TypeScript and production server-web export passed. Optional real-model/media fixtures and full native capture/GPU inference tests were not rerun because those engines were unchanged. The isolated CUDA installer build is launched separately; source/test success is not installation, server deployment or a published release.

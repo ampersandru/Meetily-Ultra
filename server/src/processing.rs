@@ -337,7 +337,7 @@ async fn enqueue(
     }
     if task.kind == "action_items" {
         let mut snapshot: Provider = serde_json::from_str(&provider).map_err(internal)?;
-        snapshot.request = json!({"action":"action_items","language":task.summary_language});
+        snapshot.request = json!({"action":"action_items","language":crate::account_preferences::requested_language(&app,&user.id,&id,task.summary_language.clone()).await?});
         provider = serde_json::to_string(&snapshot).map_err(internal)?;
     }
     if task.kind == "summary" {
@@ -358,7 +358,7 @@ async fn enqueue(
             ));
         }
         let mut snapshot: Provider = serde_json::from_str(&provider).map_err(internal)?;
-        snapshot.request = json!({"prompt":task.custom_prompt,"template":template,"language":task.summary_language});
+        snapshot.request = json!({"prompt":task.custom_prompt,"template":template,"language":crate::account_preferences::requested_language(&app,&user.id,&id,task.summary_language.clone()).await?});
         provider = serde_json::to_string(&snapshot).map_err(internal)?;
     }
     let _admission = app.storage.lock().await;
@@ -556,6 +556,7 @@ pub(crate) async fn queue_automatic(
         return Ok(());
     }
     let provider:Option<String>=sqlx::query_scalar("SELECT config FROM model_providers WHERE kind=? ORDER BY (id=(SELECT provider_id FROM model_defaults WHERE kind=model_providers.kind)) DESC,id LIMIT 1").bind(kind).fetch_optional(&app.db).await.map_err(internal)?;
+    let provider=match provider{Some(raw)=>Some(crate::account_preferences::snapshot_defaults(app,owner,kind,id,raw).await?),None=>None};
     let (state, error) = if provider.is_some() {
         ("queued", None)
     } else {

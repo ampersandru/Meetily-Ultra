@@ -1,5 +1,6 @@
 'use client'
 
+import {AccountPreferenceStatus} from '@/components/server/AccountPreferenceStatus';
 import './globals.css'
 import './icon-motion.css'
 import '@fontsource-variable/inter/wght.css'
@@ -575,7 +576,7 @@ function DesktopRootLayout({
                                 ) : (
                                   <div className="flex min-h-0 min-w-0 h-screen overflow-hidden">
                                     <Sidebar />
-                                    <MainContent>{children}{librarySession()&&<Suspense fallback={null}><ServerMeetingStatus/></Suspense>}</MainContent>
+                                    <MainContent><AccountPreferenceStatus/>{children}{librarySession()&&<Suspense fallback={null}><ServerMeetingStatus/></Suspense>}</MainContent>
                                     <VoiceProfileNotifications />
 
 

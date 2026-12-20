@@ -1,3 +1,5 @@
+mod storage_policy;
+mod account_preferences;
 mod audio;
 use argon2::{password_hash::SaltString, Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use axum::{
@@ -289,6 +291,8 @@ pub fn router(app: App) -> Router {
         .merge(library::routes())
         .merge(processing::routes())
         .merge(visual::routes())
+        .merge(account_preferences::routes())
+        .merge(storage_policy::routes())
         .merge(batches::routes())
         .merge(workspace::routes()).merge(voices::routes()).merge(mcp_settings::routes())
         .layer(axum::middleware::from_fn_with_state(

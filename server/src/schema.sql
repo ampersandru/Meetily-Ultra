@@ -119,3 +119,8 @@ CREATE TABLE IF NOT EXISTS attachment_passages (
  passages TEXT NOT NULL, embedding TEXT
 );
 CREATE TABLE IF NOT EXISTS server_options (id TEXT PRIMARY KEY,payload TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS user_storage_policy (
+ owner_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ quota_bytes INTEGER NOT NULL CHECK (quota_bytes >= 0 AND quota_bytes <= 109951162777600)
+);

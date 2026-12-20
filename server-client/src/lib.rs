@@ -255,6 +255,7 @@ impl Client {
             reqwest::Method::GET,
             reqwest::Method::POST,
             reqwest::Method::PUT,
+            reqwest::Method::PATCH,
             reqwest::Method::DELETE,
         ]
         .contains(&method)
