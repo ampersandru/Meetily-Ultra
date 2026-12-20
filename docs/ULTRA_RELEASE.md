@@ -1,6 +1,6 @@
 # Meetily Ultra releases
 
-Ultra's default branch is `codex/meetily-ultra`. PR38's original `codex/combined-audio-speakers-labs` branch remains unchanged. Ultra has bundle ID `com.ampersandru.meetily-ultra`, binary `meetily-ultra`, version 0.4.2, and separate macOS/fallback data directory `Meetily Ultra`. Portable Windows data stays beside Ultra's executable. Copyrights and model download origins are retained.
+Ultra's default branch is `codex/meetily-ultra`. PR38's original `codex/combined-audio-speakers-labs` branch remains unchanged. Ultra has bundle ID `com.ampersandru.meetily-ultra`, binary `meetily-ultra`, version 0.4.3, and separate macOS/fallback data directory `Meetily Ultra`. Portable Windows data stays beside Ultra's executable. Copyrights and model download origins are retained.
 
 The editable vector logo is `frontend/public/ultra-mark.svg`; regenerate desktop icons with `cd frontend && pnpm exec tauri icon public/ultra-mark.svg --output src-tauri/icons`. Sidebar, About, app/window, tray, toast and installer branding use Ultra assets. The old upstream updater is not registered or queried. About and the tray direct users to Ultra's release downloads.
 
@@ -120,3 +120,17 @@ so no draft/tag/release or updater metadata is created or changed. Leave
 build-only is true; its existing release/draft behavior is unchanged otherwise.
 Artifact builds are not an installed app or published release. Confirm the Actions
 run head SHA matches the requested merged source before distributing its binaries.
+
+
+### v0.4.3 PR6-only release
+
+This release is based on merged PR6 plus the build-only workflow control and version
+metadata; PR7 remains draft and is not merged. The previously completed v0.4.2
+artifact build proves PR6 platform compilation, but new v0.4.3 packages must be
+rebuilt so embedded versions and release tags match. Dispatch the baseline workflow
+with build_only=false and publish_release=false; retain the draft until the full
+local CUDA build, native tests and all three engine architecture checks succeed.
+Verify baseline asset digests and a combined four-installer checksum manifest before
+publishing the draft. Publication is distinct from installing locally or qualifying
+physical audio/model accuracy. Local CUDA is SM75/80/86/89/120, never the isolated
+SM120 Test installer.

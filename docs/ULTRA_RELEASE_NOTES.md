@@ -1,11 +1,13 @@
-Meetily Ultra 0.4.2 turns meetings and groups into searchable multimodal notebooks.
+Meetily Ultra 0.4.3 improves live transcription recovery, speaker labeling and transcript navigation (merged PR6).
 
-- Search transcripts, notes, summaries, documents, screenshots and sampled video frames. Optional OCR and PDF page-image embeddings add text and visual matches; results link to pages and exact playback times.
-- Attach documents, images and videos to meetings or groups by picking or dropping files. Managed copies live in owner folders, with previews and batch indexing/deletion.
-- Use groups as RAG notebooks: ask about related meetings and reference files with scoped evidence and source citations. Customize dashboard sections and save defaults for new or all groups.
-- Bookmark and highlight transcript passages, annotate them, and search/filter saved moments within meetings, groups and global search.
-- Optional GitHub update checks, release notes/history, background processing controls and enriched import/YouTube post-processing options.
+- Recover live Cohere failures with one same-model reload/retry, an explicit Restart transcription control, a bounded 64-chunk queue and visible gap reporting. Stop interrupts recovery; tiny tails do not invalidate the model.
+- Stabilize voice decisions and reject overlapping/ambiguous automatic learning evidence. Automatic guesses do not train themselves. Explicitly confirmed names and microphone/source provenance remain distinct from model speaker numbers.
+- Restore duration-limited transcript grouping, full-row bookmarks, highlights across source fragments, word seeking and compact live panel tabs. Display changes preserve stored transcript text and timestamps.
+- Index printable Windows-1252 text/CSV and BOM-marked UTF-16 as well as UTF-8. Malformed Unicode and binary input remain rejected.
+- Hide Guest segments during a call without deleting saved/exported turns or audio.
 
-Windows CPU and Apple Silicon/Intel macOS installers are built on GitHub. The full Windows CUDA installer targets SM75/80/86/89/120 and is uploaded after local package verification. Assets become available as their builds complete.
+PR7's experimental multi-user server/client work is not included in this release.
 
-macOS 14.2+; Windows local AI requires AVX2. Installers retain the existing Ultra identity and data. Local processing stays on-device; configured remote providers receive the content needed for their work. AI output needs review. MIT project license; third-party notices retained.
+Downloads: Windows x64 CPU setup, Windows NVIDIA CUDA setup, macOS Apple Silicon DMG and macOS Intel DMG. The CUDA installer must pass full SM75/80/86/89/120 coverage and local package/native checks before publication. CPU/macOS packages are built and verified on GitHub. SHA256SUMS.txt covers all four installers.
+
+macOS 14.2+; Windows local AI requires AVX2. CUDA requires a CUDA 13-compatible NVIDIA driver. Installers retain the existing Ultra identity/data. No installer is applied automatically by publishing. Windows installers are not Authenticode signed and macOS builds use ad-hoc signing, not Developer ID notarization. Package/tests do not establish every physical capture device, speaker-recognition accuracy or GPU model inference. AI output needs review; configured remote providers receive the content needed for their work. MIT license; third-party notices retained.
