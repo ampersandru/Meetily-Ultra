@@ -108,3 +108,15 @@ its macOS/Linux call sites; Windows continues to use taskkill. macOS compilation
 is qualified by the hosted rebuild rather than a Windows-only native check.
 
 Local qualification: all 517 native tests passed with the staged FFmpeg copy (16 opt-in tests ignored), including the four previously failing media tests. Both macOS targets require the new hosted compile run for platform qualification.
+
+
+### Build-only Windows CPU and macOS candidates
+
+Dispatch `.github/workflows/ultra-release.yml` on the intended source branch with
+`build_only=true`. The matrix produces the verified Windows x64 CPU installer and
+macOS Apple Silicon/Intel DMGs as Actions artifacts. The publication job is skipped,
+so no draft/tag/release or updater metadata is created or changed. Leave
+`reuse_intel_run` empty for a fresh Intel build. `publish_release` is ignored while
+build-only is true; its existing release/draft behavior is unchanged otherwise.
+Artifact builds are not an installed app or published release. Confirm the Actions
+run head SHA matches the requested merged source before distributing its binaries.

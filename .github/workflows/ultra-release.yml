@@ -2,6 +2,10 @@ name: Release Meetily Ultra
 on:
   workflow_dispatch:
     inputs:
+      build_only:
+        description: 'Build Windows CPU and both macOS installers as artifacts without creating a release'
+        type: boolean
+        default: false
       publish_release:
         description: 'Publish immediately after baseline verification; false keeps a draft for CUDA attachment'
         type: boolean
@@ -116,6 +120,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   publish:
+    if: ${{ inputs.build_only != true }}
     needs: [validate, build]
     runs-on: ubuntu-24.04
     permissions:
