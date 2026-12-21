@@ -1,6 +1,8 @@
 param([switch]$Cuda, [switch]$HostedNoGpu, [string]$LlvmDir, [string]$VsInstall)
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'windows-portability.ps1')
+Set-UltraWindowsPortability
 . (Join-Path $PSScriptRoot 'windows-native-tests.ps1')
 if ($HostedNoGpu -and (-not $Cuda -or $env:GITHUB_ACTIONS -ne 'true')) { throw 'HostedNoGpu is restricted to GitHub CUDA builds' }
 $frontend = Split-Path $PSScriptRoot -Parent
@@ -32,6 +34,7 @@ $env:NEXT_TELEMETRY_DISABLED = '1'
 $env:ORT_LIB_LOCATION = Join-Path $tauri 'binaries/onnxruntime'
 $target = 'x86_64-pc-windows-msvc'
 $buildRoot = if ($env:CARGO_TARGET_DIR) { [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR) } else { Join-Path $repo 'target' }
+$env:CARGO_TARGET_DIR = $buildRoot
 $profile = Join-Path $buildRoot "$target/release"
 $features = 'custom-protocol'
 $helperFeatures = @()
@@ -104,6 +107,7 @@ try {
       throw "Visual C++ runtime $runtimeVersion is older than compiler $env:VCToolsVersion"
     }
 
+    Assert-UltraWindowsPortability $profile
     & node (Join-Path $frontend 'node_modules/@tauri-apps/cli/tauri.js') bundle --target $target --bundles nsis
     if ($LASTEXITCODE -ne 0) { throw 'Ultra installer packaging failed' }
   } finally { Pop-Location }

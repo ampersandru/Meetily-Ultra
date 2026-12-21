@@ -1,13 +1,14 @@
 {
     "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
     "productName": "Meetily Ultra",
-    "version": "0.4.3",
+    "version": "0.4.4",
     "identifier": "com.ampersandru.meetily-ultra",
     "build": {
         "frontendDist": "../out",
         "devUrl": "http://localhost:3118",
         "beforeDevCommand": "node scripts/dev-runner.js",
-        "beforeBuildCommand": "node node_modules/next/dist/bin/next build"
+        "beforeBuildCommand": "node node_modules/next/dist/bin/next build",
+        "beforeBundleCommand": "node ../.github/verify-portable-ggml.cjs"
     },
     "app": {
         "windows": [

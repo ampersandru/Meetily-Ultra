@@ -1,6 +1,8 @@
 param([switch]$Cuda)
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'windows-portability.ps1')
+Set-UltraWindowsPortability
 $frontend = Split-Path $PSScriptRoot -Parent
 $repo = Split-Path $frontend -Parent
 $tauri = Join-Path $frontend 'src-tauri'

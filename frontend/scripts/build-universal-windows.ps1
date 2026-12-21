@@ -10,6 +10,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "windows-portability.ps1")
+Set-UltraWindowsPortability
 $frontend = Split-Path $PSScriptRoot -Parent
 $repo = Split-Path $frontend -Parent
 $tauri = Join-Path $frontend "src-tauri"
@@ -71,6 +73,7 @@ function Build-VulkanProbe([string]$Sdk) {
 }
 
 if ($BootstrapperOnly) {
+  foreach($name in @('cpu','vulkan','cuda')){Assert-UltraWindowsPortability (Join-Path $repo "target/variants/$name/release")}
   $dist = Join-Path $repo "dist"
   $engineOutput = Join-Path $dist "Meetily-ActuallyFree-${appVersion}-x64-universal-updater.exe"
   $updaterSignatureOutput = "$engineOutput.sig"
@@ -185,6 +188,7 @@ function Build-Variant([string]$Name, [string]$TargetDir, [string[]]$Features) {
     & cargo build --release -p meetily --bin meetily --no-default-features --features $featureList
     if ($LASTEXITCODE -ne 0) { throw "$Name build failed" }
   } finally { Pop-Location }
+  Assert-UltraWindowsPortability (Join-Path $TargetDir "release")
   $binary = Join-Path $TargetDir "release\meetily.exe"
   if (-not (Test-Path $binary)) { throw "$Name binary missing: $binary" }
   # Tauri's packaging pass can relink the CPU placeholder with a different
@@ -259,6 +263,7 @@ $env:CARGO_TARGET_DIR = $cpuTarget
 if ($LASTEXITCODE -ne 0) { throw "NSIS overall-progress plugin build failed" }
 Push-Location $frontend
 try {
+  foreach($name in @('cpu','vulkan','cuda')){Assert-UltraWindowsPortability (Join-Path $repo "target/variants/$name/release")}
   & node "node_modules\@tauri-apps\cli\tauri.js" build --config "src-tauri\tauri.updater.conf.json" -- --no-default-features --features custom-protocol
   if ($LASTEXITCODE -ne 0) { throw "Universal Tauri bundle failed" }
 } finally {

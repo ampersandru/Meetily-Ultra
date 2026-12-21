@@ -7,6 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
+for(const variant of ['cpu','vulkan','cuda']){
+  const check=spawnSync(process.execPath,[join(repo,'.github/verify-portable-ggml.cjs'),join(repo,'target/variants',variant,'release')],{stdio:'inherit'});
+  if(check.error)throw check.error;assert.equal(check.status,0,`Nonportable ${variant} Whisper build`);
+}
 const dist = resolve(process.argv[2] || join(repo, 'dist'));
 const config = JSON.parse(await readFile(join(repo, 'frontend/src-tauri/tauri.conf.json'), 'utf8'));
 const latest = JSON.parse(await readFile(join(dist, 'latest.json'), 'utf8'));

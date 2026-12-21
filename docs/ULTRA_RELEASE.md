@@ -1,6 +1,6 @@
 # Meetily Ultra releases
 
-Ultra's default branch is `codex/meetily-ultra`. PR38's original `codex/combined-audio-speakers-labs` branch remains unchanged. Ultra has bundle ID `com.ampersandru.meetily-ultra`, binary `meetily-ultra`, version 0.4.3, and separate macOS/fallback data directory `Meetily Ultra`. Portable Windows data stays beside Ultra's executable. Copyrights and model download origins are retained.
+Ultra's default branch is `codex/meetily-ultra`. PR38's original `codex/combined-audio-speakers-labs` branch remains unchanged. Ultra has bundle ID `com.ampersandru.meetily-ultra`, binary `meetily-ultra`, version 0.4.4, and separate macOS/fallback data directory `Meetily Ultra`. Portable Windows data stays beside Ultra's executable. Copyrights and model download origins are retained.
 
 The editable vector logo is `frontend/public/ultra-mark.svg`; regenerate desktop icons with `cd frontend && pnpm exec tauri icon public/ultra-mark.svg --output src-tauri/icons`. Sidebar, About, app/window, tray, toast and installer branding use Ultra assets. The old upstream updater is not registered or queried. About and the tray direct users to Ultra's release downloads.
 
@@ -134,3 +134,45 @@ Verify baseline asset digests and a combined four-installer checksum manifest be
 publishing the draft. Publication is distinct from installing locally or qualifying
 physical audio/model accuracy. Local CUDA is SM75/80/86/89/120, never the isolated
 SM120 Test installer.
+
+
+### Windows Whisper portability (issue #8 / v0.4.4)
+
+The 9800X3D build host supports AVX2 and AVX-512F. whisper-rs-sys 0.11.1 forwards
+CMAKE_* / WHISPER_* environment variables, but not GGML_NATIVE. GGML_NATIVE=ON
+can select MSVC /arch:AVX512 even when cached GGML_AVX512 options still say OFF.
+That host specialization can cause 0xC000001D on an AVX2-only target at model load.
+
+The upstream 41daaa5 CMake hook approach is adapted in
+`.github/force-portable-ggml.cmake`. Windows x64 forces GGML_NATIVE and extended
+AVX-512/VNNI/AMX options OFF, retaining AVX/AVX2/FMA/F16C. CUDA/Vulkan options and
+GPU targets are unchanged; non-Windows CMake builds return without modification.
+`.cargo/config.toml` supplies a source-build default hook and a Windows Rust
+x86-64-v2 baseline. `windows-portability.ps1` explicitly sets those inputs for
+Ultra CPU/CUDA, Labs, universal and native-test entry points, overriding inherited
+host-native encoded Rust flags. Cohere's direct CMake invocation receives the hook.
+
+`verify-portable-ggml.cjs` checks every discovered Whisper cache for the policy
+receipt, GGML_NATIVE=OFF and disabled extended options, plus inherited/generated
+compiler metadata (Ninja/Make/Visual Studio) for unsafe ISA flags. Missing evidence
+fails closed. Gates run before bundling through Tauri and packaging scripts, and
+again in release verification. Universal repackage/bootstrapper paths must qualify
+all source variant caches. Use a fresh target directory rather than deleting
+unrelated caches or reusing a prebuilt unsafe executable. Windows CI cache keys
+are bumped; no versioned release binaries are overwritten.
+
+Eight Node tests exercise hostile/missing/stale caches, generated flags, CLI paths
+with spaces, host-only build-script directories, actual Windows/non-Windows CMake
+hook behavior and unchanged CUDA targets. Seven CUDA packaging guard tests pass;
+PowerShell AST/Python syntax checks pass. An explicit minimal CPU harness using
+the pinned whisper-rs/sys versions, the actual hook and existing public
+large-v3-turbo-q5_0 weights successfully loaded the model and created state. Its
+real CMake cache passes the gate; the previous v0.4.3 native cache is rejected.
+No meeting audio was read. Logs/build outputs/models remain ignored local artifacts.
+
+The application includes an ignored windows_portable_whisper_model_load regression;
+set MEETILY_WHISPER_SMOKE_MODEL to an existing public ggml model and run it explicitly.
+The release worker runs it after full native CUDA packaging. This establishes model
+initialization on this host, not AVX2-only hardware or transcription accuracy.
+Physical i5-14600KF/reporter acceptance remains requested. PR7 stays draft; this
+release contains only the build portability fix, tests/guards and version metadata.

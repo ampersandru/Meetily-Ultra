@@ -37,6 +37,7 @@ command = ['cmake', '-S', str(repo / 'frontend/cohere-helper'), '-B', str(build)
            '-DTRANSCRIBE_X86_CONSERVATIVE=ON']
 if sys.platform == 'win32':
     command += ['-G', 'Ninja']
+    command += ['-DCMAKE_PROJECT_INCLUDE=' + (repo / '.github/force-portable-ggml.cmake').as_posix()]
 if args.cuda:
     command += ['-DCMAKE_CUDA_ARCHITECTURES=' + os.environ.get('CMAKE_CUDA_ARCHITECTURES', '75;80;86;89;120')]
 if args.target:

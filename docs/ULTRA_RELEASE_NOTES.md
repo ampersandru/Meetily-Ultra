@@ -1,13 +1,12 @@
-Meetily Ultra 0.4.3 improves live transcription recovery, speaker labeling and transcript navigation (merged PR6).
+Meetily Ultra 0.4.4 fixes Windows Whisper build portability for issue #8.
 
-- Recover live Cohere failures with one same-model reload/retry, an explicit Restart transcription control, a bounded 64-chunk queue and visible gap reporting. Stop interrupts recovery; tiny tails do not invalidate the model.
-- Stabilize voice decisions and reject overlapping/ambiguous automatic learning evidence. Automatic guesses do not train themselves. Explicitly confirmed names and microphone/source provenance remain distinct from model speaker numbers.
-- Restore duration-limited transcript grouping, full-row bookmarks, highlights across source fragments, word seeking and compact live panel tabs. Display changes preserve stored transcript text and timestamps.
-- Index printable Windows-1252 text/CSV and BOM-marked UTF-16 as well as UTF-8. Malformed Unicode and binary input remain rejected.
-- Hide Guest segments during a call without deleting saved/exported turns or audio.
+- Prevent host-native AVX-512 specialization from entering Windows Whisper CPU/CUDA builds. Keep the supported AVX2 baseline and all existing NVIDIA GPU architecture targets.
+- Apply the CMake portability hook through the variables actually forwarded by whisper-rs-sys 0.11.1. Plain GGML_NATIVE environment settings alone were insufficient.
+- Verify native caches and generated compiler flags before Windows bundling and release verification. Reject stale host-native caches rather than repackaging unsafe executables. Windows compiled caches use a new namespace.
+- Retain the v0.4.3 live Cohere recovery, speaker/transcript and legacy text improvements. No new runtime features or PR7 server/client changes are included.
 
-PR7's experimental multi-user server/client work is not included in this release.
+Validation: portability policy/cache/flag regressions and CUDA packaging guards pass. A fresh portable Windows CPU build loaded large-v3-turbo-q5_0 and created its Whisper state on a Ryzen 7 9800X3D without private meeting audio. That CPU supports both AVX2 and AVX-512; this does not replace a retest on an AVX2-only machine such as the reported i5-14600KF.
 
-Downloads: Windows x64 CPU setup, Windows NVIDIA CUDA setup, macOS Apple Silicon DMG and macOS Intel DMG. The CUDA installer must pass full SM75/80/86/89/120 coverage and local package/native checks before publication. CPU/macOS packages are built and verified on GitHub. SHA256SUMS.txt covers all four installers.
+Downloads: Windows x64 CPU setup, Windows NVIDIA CUDA setup, macOS Apple Silicon DMG and macOS Intel DMG. Full CUDA requires SM75/80/86/89/120 package verification before publication. CPU/macOS packages are built and verified on GitHub; SHA256SUMS.txt covers all four installers.
 
-macOS 14.2+; Windows local AI requires AVX2. CUDA requires a CUDA 13-compatible NVIDIA driver. Installers retain the existing Ultra identity/data. No installer is applied automatically by publishing. Windows installers are not Authenticode signed and macOS builds use ad-hoc signing, not Developer ID notarization. Package/tests do not establish every physical capture device, speaker-recognition accuracy or GPU model inference. AI output needs review; configured remote providers receive the content needed for their work. MIT license; third-party notices retained.
+Windows local AI requires AVX2; CUDA requires a CUDA 13-compatible NVIDIA driver. macOS 14.2+. Installers retain the existing Ultra identity/data and are not automatically installed by publication. Windows installers are not Authenticode signed; macOS builds use ad-hoc signing, not Developer ID notarization. Optional model/audio tests do not establish recognition accuracy or physical capture quality on every computer. AI output needs review. MIT license; third-party notices retained.

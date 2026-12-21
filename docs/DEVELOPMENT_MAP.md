@@ -636,3 +636,9 @@ aware translation invalidation and the persistent serial file-import queue.
 
 Legacy text decoding and the non-destructive live Guest display toggle are owned by
 [LEGACY_TEXT_AND_LIVE_FILTER.md](LEGACY_TEXT_AND_LIVE_FILTER.md).
+
+
+Windows Whisper ISA portability (issue #8), CMake/Rust baseline configuration,
+pre-bundle/cache/compiler-flag gates and opt-in model initialization qualification
+are owned by [ULTRA_RELEASE.md](ULTRA_RELEASE.md). The policy is shared by CPU,
+CUDA, Labs/universal packaging and the native test harness; GPU targets are separate.

@@ -32,7 +32,7 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
-          key: ultra-x86_64-pc-windows-msvc-v1
+          key: ultra-x86_64-pc-windows-msvc-portable-avx2-v2
           cache-on-failure: true
       - run: pnpm install --frozen-lockfile
         working-directory: frontend
