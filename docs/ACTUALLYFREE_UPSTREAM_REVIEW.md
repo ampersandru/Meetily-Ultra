@@ -24,13 +24,19 @@ Upstream credit: TylerBuza/Meetily-ActuallyFree (MIT); original commit authors a
 licenses retained in cherry-picked files. The navigation/roster/theme adaptations
 apply to both shared browser UI and connected desktop, not an embedded separate UI.
 
+The ranking blob is `0cbb668199797aa8a95d611ca49fedb5567c36e1`, identical to
+Ultra v0.4.4 (`27431684`). Stable SQL tie ordering is additional retrieval hygiene,
+not a replacement semantic ranker.
+
 ## Reviewed and deferred: explicit follow-up work
 
 | Priority | Upstream work | Why it needs a separate integration |
 | --- | --- | --- |
 | P1 | v0.2.24/25/26 recorder Stop, drained-text/checkpoint recovery, device-switch rollback/mute, Windows timestamp fix (`75662c91`) and source-aware labels (#69) | Port as one ownership-reviewed capture/recovery slice with native platform tests. PR7 additionally pins transfers to an account and must never discard unsent files. Do not overwrite near-live/Cohere paths or infer identity from speaker numbers. Physical Windows/macOS acceptance remains open. |
+| P1 | Content-free live-worker crash diagnostics in v0.2.23+ | Map lifecycle markers to PR7's live/server/helper ownership without retaining transcript content or reporting a remote model as a local crash. |
 | P1 | Microphone-activity meeting detection (#76) | Preserve per-device capture selection and one-prompt state; test Windows microphone attribution rather than replacing selection with process-only heuristics. |
 | P2 | New pagination/virtualizer/live-scroll/resize work (`40ae4242`, `23bdb5d0`) and paged speaker review (#83) | Shared UI is more evolved than the initial fork. Integrate paging request ownership with API latency, speaker edits, translated turns, images and live word timing. Existing 40-page focus search bound remains. |
+| P2 | Pre-recording Whisper language selection (#84) | Integrate with existing independent live/post-call Cohere/Whisper/remote selections; do not overwrite another provider's language or an active recording snapshot. |
 | P2 | Per-request summary deadlines/cancellation (#78), template defaults/editor protection (#20) | Snapshot server-account defaults at admission; keep explicit meeting overrides, action-owner fixes and durable cancellation. Native-only provider/template storage must not become the connected client's authority. |
 | P2 | Opt-in automatic exports (#72) | Needs explicit per-user server destinations/permissions, worker ownership and revision snapshots. Keep device export paths local; never treat server paths as client paths. Existing manual exports remain. |
 | P2 | Retranscription queue (#80) | Reconcile with PR7's persisted server batches, live-capture priority, remote jobs and unified Activity panel; avoid introducing a second queue UI. |
@@ -43,3 +49,25 @@ A review entry is not an implemented feature. These items supplement
 items remain open. No private recordings, contacts, databases or credentials are
 used in these source-level fixtures. An installer, deployment and publication are
 separate from source/test results.
+
+## Qualification for this PR7 source update
+
+- 113/113 isolated frontend test files, standalone TypeScript and production web
+  export passed. Theme tests and export are repeated after the final editor palette
+  adjustment; qualification does not include installed UI/hardware acceptance.
+- 88 default headless server tests passed; seven optional tests remained ignored.
+- Eight targeted native Windows CPU regressions passed: two model-switch
+  cancellation/failure cases, three deterministic SQL search/person cases, one
+  meeting-wide roster/relabel case, and two saved import preference cases.
+- Eight actual CMake/cache/compiler policy regressions and seven Python CUDA
+  packaging guard tests passed; PowerShell parsing passed. The native cache gate
+  passed both discovered Whisper caches. CPU native tests compile the real app
+  with packaging resources excluded via test-only TAURI_CONFIG; no installer is
+  generated or qualified by that test configuration.
+- No optional speech-model/audio test, microphone/system capture, AVX2-only CPU,
+  GPU inference, macOS/Linux hardware test or deployed server test ran in this
+  update. Model-switch fixtures intentionally have no inference context or weights.
+
+Logs, generated outputs, runtime DLLs and downloaded FFmpeg remain ignored local
+artifacts. Existing public release artifacts and the running app/server are not
+modified by this PR7 source update.
