@@ -891,6 +891,7 @@ async fn run_import<R: Runtime>(
         }
     }
 
+    if let Some(state)=app.try_state::<AppState>(){if let Err(error)=crate::audio_compression::admit(state.db_manager.pool(),&meeting_id,false).await{log::warn!("Imported audio compression admission failed: {error}");}}
     emit_progress(&app, "complete", 100, "Import complete");
 
     Ok(ImportResult {

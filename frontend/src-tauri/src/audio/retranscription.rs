@@ -197,8 +197,8 @@ struct RetranscriptionSource {
 }
 
 fn find_retranscription_sources(folder: &Path, fallback: &Path) -> Vec<RetranscriptionSource> {
-    let mic_path = folder.join("mic.mp4");
-    let system_path = folder.join("system.mp4");
+    let mic_path = crate::audio::recording_preferences::saved_track(folder,"mic");
+    let system_path = crate::audio::recording_preferences::saved_track(folder,"system");
     let mut sources = Vec::new();
 
     if mic_path.is_file() && system_path.is_file() {

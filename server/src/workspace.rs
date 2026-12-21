@@ -715,7 +715,7 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
                     let visual=matches!(part["source_type"].as_str(),Some("image"|"video"));
                     let visual_kind=part["source_type"].as_str().unwrap_or("attachment");
                     let source_video=crate::documents::is_video(&name,asset_row.get::<String,_>("kind").as_str());
-                    let frame_index=part["frame_index"].as_u64().unwrap_or_else(||part["time"].as_f64().and_then(|time|saved_embedding.as_ref().and_then(|m|m["video_coverage"]["interval_seconds"].as_f64()).filter(|i|*i>0.).map(|interval|(time/interval).round()as u64+1)).unwrap_or(part_index as u64));
+                    let frame_index=crate::visual::frame_index(&part,part_index,saved_embedding.as_ref());
                     let is_ocr = !visual && (snippet.starts_with("OCR (may contain recognition errors)")
                         || location
                             .as_deref()
@@ -778,18 +778,17 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
     let terms: Vec<String> = query
         .split_whitespace()
         .map(str::to_lowercase)
-        .filter(|v| v.len() > 2 || v.chars().any(|c| c.is_ascii_digit()))
+        .filter(|v| !v.is_empty())
         .take(40)
         .collect();
     let keyword = |e: &Evidence| {
-        let text = format!(
-            "{} {} {} {}",
-            e.meeting_title,
-            e.filename.as_deref().unwrap_or(""),
-            e.location.as_deref().unwrap_or(""),
-            e.snippet
-        )
-        .to_lowercase();
+        // A meeting title is a meeting hit, not a match in every transcript turn.
+        // In-meeting keyword cards must match their displayed evidence text.
+        let metadata=scope.meeting_id.is_none() && matches!(e.source_type.as_str(),"attachment"|"image"|"video");
+        let text = format!("{} {} {} {}",
+            if e.source_type=="meeting" {e.meeting_title.as_str()} else {""},
+            if metadata {e.filename.as_deref().unwrap_or("")} else {""},
+            if metadata {e.location.as_deref().unwrap_or("")} else {""},e.snippet).to_lowercase();
         terms.iter().filter(|t| text.contains(t.as_str())).count() as f64
     };
     let score = |c: &Candidate| {
@@ -1329,7 +1328,9 @@ async fn index_detail(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
-    crate::library::own_asset(&app, &user.id, &id).await?;
+    let asset=crate::library::own_asset(&app, &user.id, &id).await?;
+    let video=crate::documents::is_video(&asset.name,&asset.kind);
+    let image=asset.kind=="image"||["png","jpg","jpeg","webp","gif","avif","bmp"].contains(&asset.name.rsplit('.').next().unwrap_or("").to_lowercase().as_str());
     let row = sqlx::query(
         "SELECT text,enabled,indexed_at FROM attachment_indexes WHERE owner_id=? AND asset_id=?",
     )
@@ -1368,7 +1369,7 @@ async fn index_detail(
             let text: String = row.get("text");
             if let Some(parts) = parts {
                 return Ok(Json(
-                    json!({"aiEnabled":row.get::<i64,_>("enabled")!=0,"status":if parts.is_empty(){"no searchable content"}else{"indexed"},"videoCoverage":embedding_meta.as_ref().and_then(|m|m.get("video_coverage")),"visualVersion":embedding_meta.as_ref().and_then(|m|m.get("visual_version")),"visualEmbedded":embedding_meta.as_ref().and_then(|m|m.get("visual_embedded")),"visualTotal":embedding_meta.as_ref().and_then(|m|m.get("visual_total")),"incompleteCoverage":incomplete_coverage,"embeddedPassages":embedded_passages,"totalPassages":total_passages,"chunks":parts.iter().enumerate().map(|(i,p)|json!({"id":if p["source_type"]=="video"||p["source_type"]=="video_ocr"{format!("{id}:frame:{}",p["frame_index"].as_u64().unwrap_or(i as u64))}else{format!("{id}:{i}")},"sourceType":p["source_type"],"location":p["location"],"text":p["text"],"filename_only":p["filename_only"].as_bool().unwrap_or(false),"time":p["location"].as_str().and_then(|s|s.strip_prefix("Video ")).and_then(|s|s.strip_suffix('s')).and_then(|s|s.parse::<f64>().ok()),"preview":false})).collect::<Vec<_>>()}),
+                    json!({"aiEnabled":row.get::<i64,_>("enabled")!=0,"status":if parts.is_empty(){"no searchable content"}else{"indexed"},"videoCoverage":embedding_meta.as_ref().and_then(|m|m.get("video_coverage")),"visualVersion":embedding_meta.as_ref().and_then(|m|m.get("visual_version")),"visualEmbedded":embedding_meta.as_ref().and_then(|m|m.get("visual_embedded")),"visualTotal":embedding_meta.as_ref().and_then(|m|m.get("visual_total")),"incompleteCoverage":incomplete_coverage,"embeddedPassages":embedded_passages,"totalPassages":total_passages,"chunks":parts.iter().enumerate().map(|(i,p)|json!({"id":if video&&crate::visual::frame_time(p).is_some(){format!("{id}:frame:{}",crate::visual::frame_index(p,i,embedding_meta.as_ref()))}else{format!("{id}:{i}")},"sourceType":p["source_type"],"location":p["location"],"text":p["text"],"filename_only":p["filename_only"].as_bool().unwrap_or(false),"time":crate::visual::frame_time(p),"preview":image||(video&&crate::visual::frame_time(p).is_some())})).collect::<Vec<_>>()}),
                 ));
             }
             json!({"aiEnabled":row.get::<i64,_>("enabled")!=0,"status":if row.get::<i64,_>("indexed_at")>0{"indexed"}else{"stored"},"chunks":text.chars().collect::<Vec<_>>().chunks(1800).enumerate().map(|(index,part)|json!({"id":format!("{id}:{index}"),"location":format!("Text chunk {}",index+1),"text":part.iter().collect::<String>(),"time":null,"preview":false})).collect::<Vec<_>>()})

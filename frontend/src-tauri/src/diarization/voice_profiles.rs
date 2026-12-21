@@ -683,7 +683,7 @@ pub async fn get_possible_voice_match(state: tauri::State<'_, crate::state::AppS
     let folder: Option<String> = sqlx::query_scalar("SELECT folder_path FROM meetings WHERE id = ?")
         .bind(&meeting_id).fetch_optional(pool).await.map_err(|error| error.to_string())?.flatten();
     let Some(folder) = folder else { return Ok(None); };
-    let track = PathBuf::from(folder).join("system.mp4");
+    let track = crate::audio::recording_preferences::saved_track(&PathBuf::from(folder),"system");
     if !track.is_file() { return Ok(None); }
     let rows: Vec<(String, Option<f64>, Option<f64>)> = sqlx::query_as("SELECT COALESCE(speaker, ''), audio_start_time, audio_end_time FROM transcripts WHERE meeting_id = ? ORDER BY audio_start_time")
         .bind(&meeting_id).fetch_all(pool).await.map_err(|error| error.to_string())?;
@@ -862,7 +862,7 @@ async fn meeting_share_limit(
     let folder: Option<String> = sqlx::query_scalar("SELECT folder_path FROM meetings WHERE id = ?")
         .bind(meeting_id).fetch_optional(pool).await.map_err(failed)?.flatten();
     let folder = folder.ok_or_else(|| Meeting("This meeting has no saved audio.".into()))?;
-    let track = PathBuf::from(folder).join("system.mp4");
+    let track = crate::audio::recording_preferences::saved_track(&PathBuf::from(folder),"system");
     if !track.is_file() {
         return Err(Meeting(
             "This meeting has no separate call audio to learn from. Recordings made with Save audio on keep it; imported files do not.".into(),

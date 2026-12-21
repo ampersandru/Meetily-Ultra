@@ -148,3 +148,11 @@ post-call summary ownership fixes and connected native Local AI inventory. Nativ
 Nemotron naming still reads local WeSpeaker profiles; server profile synchronization
 and remote voice inference are not implemented. Its verification/remaining limits
 supersede the earlier missing-feature and memory-only-session statements above.
+
+## Saved-library migration and audio maintenance
+
+See [MEETING_MIGRATION_AND_COMPRESSION.md](MEETING_MIGRATION_AND_COMPRESSION.md)
+for the native migration queue, revision-checked server replacement, verified
+cleanup, per-account/device Opus settings, durable encoding/recovery, compressed
+transfer receipts and the new search/preview contracts. These source changes need
+both components rebuilt; PR7 remains draft pending the acceptance checks there.

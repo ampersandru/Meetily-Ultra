@@ -30,6 +30,7 @@ fn conflict() -> ApiError {
 
 pub fn routes() -> Router<App> {
     Router::new()
+        .merge(crate::migration::routes())
         .route("/api/v1/storage-usage", get(storage_usage))
         .route("/api/v1/group-layout/default", post(save_default_layout))
         .route("/api/v1/assets", get(list_assets))
@@ -199,6 +200,7 @@ async fn import(
         if row.get::<String,_>("manifest_hash")!=hash {return Err(conflict());}
         return Ok(Json(owned(&app,&user.id,row.get("id")).await?));
     }
+    crate::migration::validate(&app,&user.id,&input).await?;
     let reserved:i64=sqlx::query_scalar("SELECT COALESCE(sum(a.size),0) FROM library_assets a LEFT JOIN library_meetings m ON m.id=a.meeting_id LEFT JOIN library_groups g ON g.id=a.group_id WHERE COALESCE(m.owner_id,g.owner_id)=?").bind(&user.id).fetch_one(&app.db).await.map_err(internal)?;
     let requested: u64 = input.assets.iter().map(|a| a.size).sum();
     let quota=crate::storage_policy::quota(&app,&user.id).await?;
@@ -597,14 +599,9 @@ async fn finalize_meeting(
     {
         crate::meeting_repair::repair(&app, &user.id, &id).await?;
     }
-    crate::post_call::admit(&app, &user.id, &id).await?;
+    if meeting.content.metadata["migration_import"] != true { crate::post_call::admit(&app, &user.id, &id).await?; }
     let meeting = owned(&app, &user.id, &id).await?;
-    sqlx::query("UPDATE library_meetings SET status='ready' WHERE id=? AND owner_id=?")
-        .bind(&id)
-        .bind(&user.id)
-        .execute(&app.db)
-        .await
-        .map_err(internal)?;
+    crate::migration::finish(&app,&user.id,&id,&meeting.content.metadata).await?;
     if meeting
         .content
         .metadata
@@ -634,7 +631,8 @@ async fn finalize_meeting(
             sqlx::query("INSERT INTO processing_jobs (id,owner_id,meeting_id,kind,provider,revision,state,error,created_at) VALUES (?,?,?,'stt',?,?,?,?,?)").bind(Uuid::new_v4().to_string()).bind(&user.id).bind(&id).bind(provider.unwrap_or_else(||"{}".into())).bind(meeting.revision).bind(state).bind(error).bind(crate::now()).execute(&app.db).await.map_err(internal)?;
         }
     }
-    crate::post_call::schedule(&app, &user.id, &id, None).await?;
+    if meeting.content.metadata["migration_import"] != true { crate::post_call::schedule(&app, &user.id, &id, None).await?; }
+    if let Err(error)=crate::audio_compression::admit(&app,&user.id,&id,false).await{eprintln!("Optional audio compression admission failed: {error:?}");}
     Ok(Json(owned(&app, &user.id, &id).await?))
 }
 pub(crate) fn content_disposition(kind: &str, name: &str) -> String {
@@ -751,6 +749,7 @@ async fn content(
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
+    let _media_read = app.storage.lock().await;
     let a = own_asset(&app, &user.id, &id).await?;
     if !a.complete {
         return Err(conflict());

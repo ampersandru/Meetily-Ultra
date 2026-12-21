@@ -29,6 +29,7 @@ export function setLibrarySession(next:ServerConnection|null,enabled:boolean){
   }catch{/* Device storage can be disabled. */}
  }
  session=next;remote=enabled&&!!next;
+ if(typeof document!=='undefined')document.title=remote&&next?`Meetily Ultra - ${next.user.username}`:'Meetily Ultra';
  if(typeof window!=='undefined'){
   localStorage.setItem('meetily-active-library',remote?'server':'local');
   if(changed&&remote){localStorage.setItem('meetily_user_name','');window.dispatchEvent(new Event('af-user-name'));}

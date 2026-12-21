@@ -832,7 +832,7 @@ fn is_audio_file(path: &Path) -> bool {
 fn newest_audio_in(dir: &Path) -> Option<PathBuf> {
     // Always use the mixed playback file as the meeting anchor. Dedicated
     // mic/system siblings are discovered from its parent by diarize_meeting.
-    for name in ["audio.mp4", "audio.m4a", "audio.wav", "audio.mp3", "audio.webm", "video.mp4", "video.webm"] {
+    for name in ["audio.ogg", "audio.mp4", "audio.m4a", "audio.wav", "audio.mp3", "audio.webm", "audio.flac", "video.mp4", "video.webm"] {
         let preferred = dir.join(name);
         if preferred.is_file() {
             return Some(preferred);
@@ -1045,8 +1045,8 @@ pub async fn diarize_meeting<R: tauri::Runtime>(
     let engine_for_blocking = selected_engine.clone();
     let (result, used_source_tracks, profile_names) = tokio::task::spawn_blocking(move || -> Result<(DiarizationResult, bool, std::collections::HashMap<usize, String>)> {
         let parent = source.parent().map(Path::to_path_buf);
-        let mic_source = parent.as_ref().map(|p| p.join("mic.mp4"));
-        let system_source = parent.as_ref().map(|p| p.join("system.mp4"));
+        let mic_source = parent.as_ref().map(|p| crate::audio::recording_preferences::saved_track(p,"mic"));
+        let system_source = parent.as_ref().map(|p| crate::audio::recording_preferences::saved_track(p,"system"));
 
         if let (Some(mic), Some(system)) = (mic_source, system_source) {
             if mic.exists() && system.exists() {
@@ -1769,6 +1769,12 @@ fn apply_source_track_hint(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn compressed_mixed_audio_remains_the_anchor_beside_source_tracks() {
+        let dir=tempfile::tempdir().unwrap();
+        for name in ["audio.ogg","system.ogg","mic.ogg"] { std::fs::write(dir.path().join(name),b"path fixture").unwrap(); }
+        assert_eq!(super::newest_audio_in(dir.path()).unwrap(),dir.path().join("audio.ogg"));
+    }
     use super::*;
 
     #[test]

@@ -25,6 +25,8 @@ use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 mod library;
+mod migration;
+pub mod audio_compression;
 mod migrations;
 pub mod processing;
 pub mod batches;
@@ -290,6 +292,7 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/me/password", post(change_password))
         .merge(library::routes())
         .merge(processing::routes())
+        .merge(audio_compression::routes())
         .merge(visual::routes())
         .merge(account_preferences::routes())
         .merge(storage_policy::routes())

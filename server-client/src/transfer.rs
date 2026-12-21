@@ -139,6 +139,7 @@ impl Queue {
         self.save(&package).await?;
         Ok(())
     }
+    pub async fn manifest(&self,id:&str)->Result<ImportMeeting,String>{Ok(self.load(id).await?.manifest)}
     pub fn new(root: PathBuf) -> Self {
         Self { root }
     }
@@ -322,6 +323,7 @@ impl Queue {
         .await?;
         package.transfer.meeting_id = Some(meeting.id.clone());
         package.transfer.sent = 0;
+        let compression=meeting.content.metadata.clone();
         for a in meeting.assets {
             let index = package
                 .manifest
@@ -336,6 +338,7 @@ impl Queue {
             if a.size != package.manifest.assets[index].size
                 || a.sha256 != package.manifest.assets[index].sha256
             {
+                if crate::audio_compression::verified_copy(&a,package.manifest.assets[index].size,&package.manifest.assets[index].sha256,&compression){package.transfer.sent+=package.manifest.assets[index].size;continue;}
                 return Err("Server asset manifest differs from the immutable package.".into());
             }
             let mut offset = a.offset;

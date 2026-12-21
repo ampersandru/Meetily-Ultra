@@ -174,7 +174,7 @@ async fn attempt(transfer: &Transfer) -> Result<(), String> {
     }
     for file in &receipt.files {
         if !remote.assets.iter().any(|a| {
-            a.key == file.key && a.complete && a.size == file.size && a.sha256 == file.hash
+            a.key == file.key && meetily_server_client::audio_compression::verified_copy(a,file.size,&file.hash,&remote.content.metadata)
         }) {
             return Err("Server file verification changed".into());
         }

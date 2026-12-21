@@ -8,7 +8,7 @@ import {
   isRemoteLibrary,
   LIBRARY_CHANGED,
 } from "@/lib/library-session";
-import { connectionScope, isNative } from "@/lib/server-api";
+import { connectionScope, isNative, serverApi } from "@/lib/server-api";
 import { toast } from "sonner";
 import { announceChange } from "@/lib/workspace-api";
 import { Pause, Play, X } from "lucide-react";
@@ -125,6 +125,7 @@ export function BackgroundActivity() {
   const busy = useRef(false);
   const mounted = useRef(true);
   const lastFiles = useRef("");
+  const lastMigration=useRef("");
   async function poll() {
     if (busy.current) return;
     busy.current = true;
@@ -136,11 +137,18 @@ export function BackgroundActivity() {
           ? invoke<FileEntry[]>("get_import_queue")
           : Promise.resolve([]),
         invoke<Batch>("get_meeting_batch_status"),
+        isNative()?invoke<any>('get_meetily_migration'):Promise.resolve(null),
+        isNative()?invoke<any[]>('get_audio_compression_jobs'):Promise.resolve([]),
+        librarySession()?serverApi.request<any[]>(librarySession()!,'api/v1/audio-compression/jobs'):Promise.resolve([]),
       ]);
       if (!mounted.current || owner !== scope()) return;
-      const [activity, imports, plan] = results;
-      if (activity.status === "fulfilled")
-        setJobs(Array.isArray(activity.value) ? activity.value : []);
+      const [activity, imports, plan, migration, localCompression, serverCompression] = results;
+      const base=activity.status==='fulfilled'&&Array.isArray(activity.value)?activity.value:[];
+      const extras:Job[]=[];
+      if(migration.status==='fulfilled')for(const e of migration.value?.entries??[])extras.push({id:`migration:${e.id}`,label:`Migration: ${e.title}`,meetingId:e.local_id,status:['working','verified'].includes(e.state)?'running':e.state==='done'||e.state==='skipped'?'completed':e.state==='awaiting_conflict'?'paused':e.state,stage:e.error??(e.state==='awaiting_conflict'?'Waiting for overwrite/skip in General → Meeting Migration':e.state),canPause:false,canCancel:false});
+      for(const [kind,result]of [['local',localCompression],['server',serverCompression]] as const)if(result.status==='fulfilled'&&Array.isArray(result.value))for(const j of result.value)extras.push({id:`${kind}:compression:${j.id}`,label:`${kind==='server'?'Server':'This device'} Opus: ${j.title}`,status:j.state==='done'?'completed':j.state,stage:j.error??(j.bytes_saved||j.bytesSaved?`${j.bytes_saved??j.bytesSaved} bytes saved`:j.state),canPause:false,canCancel:false});
+      setJobs([...base,...extras]);
+      if(migration.status==='fulfilled'){const rows=migration.value?.entries??[];const key=JSON.stringify(rows.map((e:any)=>[e.id,e.state]));if(key!==lastMigration.current&&rows.some((e:any)=>e.state==='done')){announceChange('meetings');announceChange('people');announceChange('groups');}lastMigration.current=key;}
       if (imports.status === "fulfilled") {
         const files = Array.isArray(imports.value) ? imports.value : [];
         setFiles(files);
@@ -217,15 +225,16 @@ export function BackgroundActivity() {
       ...(isNative() ? ["clear_completed_imports"] : []),
     ];
     const results = await Promise.allSettled(
-      commands.map((command) =>
+      [...commands,...(isNative()?['clear_audio_compression_jobs','control_meetily_migration']:[])].map((command) =>
         invoke(
           command,
-          command === "clear_completed_imports"
+          command === "control_meetily_migration"?{action:"clear",id:null,conflictId:null}:command === "clear_completed_imports"
             ? { includeFailed: true }
             : undefined,
         ),
       ),
     );
+    if(librarySession())await serverApi.request(librarySession()!,'api/v1/audio-compression/clear','POST').catch(()=>{});
     void poll();
     const failures = results.filter(
       (r): r is PromiseRejectedResult => r.status === "rejected",

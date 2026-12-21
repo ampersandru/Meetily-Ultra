@@ -147,7 +147,7 @@ pub async fn schedule(
     _completed: Option<&str>,
 ) -> Result<(), ApiError> {
     let m = crate::library::owned(app, owner, id).await?;
-    if m.status != "ready" || m.content.transcripts.is_empty() {
+    if m.status != "ready" || m.content.transcripts.is_empty() || m.content.metadata["migration_import"] == true {
         return Ok(());
     }
     // Automation is admitted by a recording manifest, never retroactively for arbitrary imports.

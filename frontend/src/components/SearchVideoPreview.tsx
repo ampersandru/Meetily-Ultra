@@ -1,4 +1,7 @@
 "use client";
+import {mediaPreview} from '@/lib/media-preview-queue';
+import {librarySession} from '@/lib/library-session';
+import {connectionScope} from '@/lib/server-api';
 import { useEffect, useState } from "react";
 import { invoke } from "@/lib/desktop-api";
 import { Film } from "lucide-react";
@@ -13,9 +16,13 @@ export function SearchVideoPreview({
   useEffect(() => {
     let active = true;
     setSrc(null);
-    void invoke<string>("get_video_frame_preview", { meetingId, frameId })
+    const scope=librarySession()?connectionScope(librarySession()!):'local';
+    void mediaPreview(`${scope}:${meetingId}:${frameId}`,()=>{
+      if((librarySession()?connectionScope(librarySession()!):'local')!==scope)throw new Error('Library changed');
+      return invoke<string>("get_video_frame_preview", { meetingId, frameId });
+    })
       .then((value) => {
-        if (active) setSrc(value);
+        if (active&&(librarySession()?connectionScope(librarySession()!):'local')===scope) setSrc(value);
       })
       .catch(() => {});
     return () => {

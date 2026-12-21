@@ -1,4 +1,4 @@
-import {attachmentIndexStatus,requireVisualIndex} from './server-attachment-index';
+import {serverAttachmentKind,attachmentIndexStatus,requireVisualIndex} from './server-attachment-index';
 import {remoteDocument,mutateRemoteTranscript} from './remote-transcript-editor';
 import {isInternalMeetingAsset} from './server-assets';
 import {REMOTE_WORKSPACE_COMMANDS,remoteWorkspaceCommand} from './remote-workspace';
@@ -112,11 +112,11 @@ export async function serverCommand(command:string,args:Record<string,any>={}){
  case 'api_generate_action_items':{const job=await queue('action_items');return {...job,process_id:job.id};}
  case 'api_cancel_summary':{const jobs=await request<any[]>('api/v1/jobs');for(const job of jobs.filter(j=>j.meeting_id===args.meetingId&&j.kind==='summary'&&['queued','running'].includes(j.state)))await request(`api/v1/jobs/${job.id}/cancel`,'POST');return;}
  case 'get_group_annotations':return [];
- case 'get_attachment_details':{const asset=await request<ServerAsset>(`api/v1/assets/${args.id}`);const index=await request<any>(`api/v1/assets/${args.id}/index`);return {attachment:{id:asset.id,filename:asset.name,kind:asset.name.split('.').pop(),sizeBytes:asset.size,aiEnabled:index.aiEnabled,status:index.status},path:args.indexOnly?'':await serverApi.asset(session,asset),chunks:index.chunks,incompleteCoverage:index.incompleteCoverage,embeddedPassages:index.embeddedPassages,totalPassages:index.totalPassages};}
+ case 'get_attachment_details':{const asset=await request<ServerAsset>(`api/v1/assets/${args.id}`);const index=await request<any>(`api/v1/assets/${args.id}/index`);return {attachment:{id:asset.id,filename:asset.name,kind:serverAttachmentKind(asset.name,asset.kind),sizeBytes:asset.size,aiEnabled:index.aiEnabled,status:index.status},path:args.indexOnly?'':await serverApi.asset(session,asset),chunks:index.chunks,incompleteCoverage:index.incompleteCoverage,embeddedPassages:index.embeddedPassages,totalPassages:index.totalPassages};}
 
  case 'get_transcript_document':return remoteDocument(await meeting());
  case 'edit_transcript':return remoteDocument(await edit(m=>mutateRemoteTranscript(m,args.revision,args.expected,args.edit)));
- case 'list_attachments':{const scope=args.scope??{};const filters=scope.meetingId?[`meeting=${encodeURIComponent(scope.meetingId)}`]:scope.groupIds?.length?scope.groupIds.map((id:string)=>`group=${encodeURIComponent(id)}`):[''];const indexRows=await request<any[]>('api/v1/attachment-indexes');const indexes=new Map(indexRows.map(i=>[i.id,i]));const rows:any[]=[];for(const filter of filters)rows.push(...await request<any[]>(`api/v1/assets${filter?'?'+filter:''}`));return [...new Map(rows.map(a=>[a.id,a])).values()].filter(a=>['attachment','image','video'].includes(a.kind)&&!isInternalMeetingAsset(a)).map(a=>({id:a.id,meetingId:a.meeting_id,groupId:a.group_id,meetingTitle:a.meeting_title,filename:a.name,kind:a.name.split('.').pop()??'file',sizeBytes:a.size,aiEnabled:!!indexes.get(a.id)?.aiEnabled,error:indexes.get(a.id)?.error,indexedAt:indexes.get(a.id)?.indexedAt,status:attachmentIndexStatus(a,indexes.get(a.id))}));}
+ case 'list_attachments':{const scope=args.scope??{};const filters=scope.meetingId?[`meeting=${encodeURIComponent(scope.meetingId)}`]:scope.groupIds?.length?scope.groupIds.map((id:string)=>`group=${encodeURIComponent(id)}`):[''];const indexRows=await request<any[]>('api/v1/attachment-indexes');const indexes=new Map(indexRows.map(i=>[i.id,i]));const rows:any[]=[];for(const filter of filters)rows.push(...await request<any[]>(`api/v1/assets${filter?'?'+filter:''}`));return [...new Map(rows.map(a=>[a.id,a])).values()].filter(a=>['attachment','image','video'].includes(a.kind)&&!isInternalMeetingAsset(a)).map(a=>({id:a.id,meetingId:a.meeting_id,groupId:a.group_id,meetingTitle:a.meeting_title,filename:a.name,kind:serverAttachmentKind(a.name,a.kind),sizeBytes:a.size,aiEnabled:!!indexes.get(a.id)?.aiEnabled,error:indexes.get(a.id)?.error,indexedAt:indexes.get(a.id)?.indexedAt,status:attachmentIndexStatus(a,indexes.get(a.id))}));}
 
  default:
    // No remote meeting ID may be interpreted as a local database identifier.
@@ -124,6 +124,7 @@ export async function serverCommand(command:string,args:Record<string,any>={}){
  }
 }
 export async function invoke<T=unknown>(command:string,args?:Record<string,any>,options?:any):Promise<T>{
+ if(isNative()&&['get_meetily_migration','start_meetily_migration','control_meetily_migration','get_audio_compression_settings','save_audio_compression_settings','queue_audio_compression','get_audio_compression_jobs','clear_audio_compression_jobs'].includes(command))return nativeCore.invoke<T>(command,args,options);
  if(isNative()&&args?.localCapture===true&&['list_attachments','get_attachment_details','attachment_batch','set_attachment_selection','add_attachments'].includes(command))return nativeCore.invoke<T>(command,args,options);
  if(isNative()&&args?.live===true&&['list_meeting_images','save_meeting_image','delete_meeting_image'].includes(command))return nativeCore.invoke<T>(command,args,options);
  if(isNative()&&command==='get_waveform_peaks')return nativeCore.invoke<T>(command,args,options);

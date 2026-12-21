@@ -69,6 +69,7 @@ pub async fn complete_meetily_post_call(
     meeting_id: String,
 ) -> Result<bool, String> {
     let pool = state.db_manager.pool().clone();
+    if let Err(error)=crate::audio_compression::admit(&pool,&meeting_id,false).await{log::warn!("Audio compression admission failed: {error}");}
     let Some(target) = target(&pool, &meeting_id).await else {
         return Ok(false);
     };
@@ -161,7 +162,7 @@ pub fn resume() {
     });
 }
 static RETRY_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static PREPARE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static PREPARE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 #[tauri::command]
 pub async fn list_meetily_transfers(
     state: tauri::State<'_, AppState>,
@@ -205,7 +206,7 @@ pub async fn retry_meetily_transfers() -> Result<(), String> {
     Ok(())
 }
 
-fn row_json(row: sqlx::sqlite::SqliteRow) -> Value {
+pub(crate) fn row_json(row: sqlx::sqlite::SqliteRow) -> Value {
     let mut object = serde_json::Map::new();
     for column in row.columns() {
         let name = column.name();
@@ -219,9 +220,12 @@ fn row_json(row: sqlx::sqlite::SqliteRow) -> Value {
     }
     Value::Object(object)
 }
-async fn snapshot(
+pub(crate) async fn snapshot(pool:&sqlx::SqlitePool,id:&str)->Result<(ImportMeeting,Vec<LocalAsset>),String>{snapshot_inner(pool,id,false).await}
+pub(crate) async fn migration_snapshot(pool:&sqlx::SqlitePool,id:&str)->Result<(ImportMeeting,Vec<LocalAsset>),String>{snapshot_inner(pool,id,true).await}
+async fn snapshot_inner(
     pool: &sqlx::SqlitePool,
     id: &str,
+    migration:bool,
 ) -> Result<(ImportMeeting, Vec<LocalAsset>), String> {
     let mut tx = pool
         .begin()
@@ -230,7 +234,7 @@ async fn snapshot(
     let meeting=sqlx::query("SELECT m.*,g.name AS group_name FROM meetings m LEFT JOIN groups g ON g.id=m.group_id WHERE m.id=?").bind(id).fetch_optional(&mut *tx).await.map_err(|_|"Cannot read meeting.")?.ok_or("Meeting not found.")?;
     let folder: Option<String> = meeting.try_get("folder_path").ok().flatten();
     let transcripts = sqlx::query(
-        "SELECT * FROM transcripts WHERE meeting_id=? ORDER BY audio_start_time,timestamp,id",
+        "SELECT * FROM transcripts WHERE meeting_id=? ORDER BY audio_start_time,timestamp,rowid",
     )
     .bind(id)
     .fetch_all(&mut *tx)
@@ -247,7 +251,7 @@ async fn snapshot(
         .map(row_json)
         .unwrap_or(Value::Null);
     let summary = sqlx::query_scalar::<_, Option<String>>(
-        "SELECT result FROM summary_processes WHERE meeting_id=?",
+        "SELECT result FROM summary_processes WHERE meeting_id=? AND result IS NOT NULL ORDER BY rowid DESC LIMIT 1",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
@@ -292,6 +296,7 @@ async fn snapshot(
         },
         assets: vec![],
     };
+    if migration {manifest.content.metadata["migration_local_signature"]=json!(crate::meeting_migration::signature(&mut tx,id).await?);}
     tx.commit()
         .await
         .map_err(|_| "Cannot finish meeting snapshot.")?;
@@ -323,7 +328,9 @@ async fn snapshot(
             "audio.mp3",
             "audio.webm",
             "audio.m4a",
+            "mic.ogg",
             "mic.mp4",
+            "system.ogg",
             "system.mp4",
             "video.mp4",
             "video.webm",
@@ -355,6 +362,18 @@ async fn snapshot(
                     sha256: String::new(),
                     audio_time: None,
                 });
+            }
+        }
+        if let Ok(mut translations)=tokio::fs::read_dir(root.join("translations")).await{
+            let mut count=0;
+            while let Some(entry)=translations.next_entry().await.map_err(|e|e.to_string())?{
+                if !entry.file_type().await.map_err(|e|e.to_string())?.is_file()||entry.path().extension().and_then(|s|s.to_str())!=Some("json"){continue;}
+                count+=1;if count>64{return Err("Too many translation files for one migration package".into());}
+                let name=entry.file_name().to_string_lossy().into_owned();let key=format!("translation:{name}");
+                let size=entry.metadata().await.map_err(|e|e.to_string())?.len();if size>2*1024*1024{return Err("A saved translation exceeds the 2 MiB metadata limit".into());}
+                let value:Value=serde_json::from_slice(&tokio::fs::read(entry.path()).await.map_err(|e|e.to_string())?).map_err(|_|"A saved translation cannot be read; repair it before migrating")?;
+                if let Some(language)=value["targetLanguage"].as_str().filter(|s|!s.is_empty()&&s.len()<=100){let language=language.to_string();if !manifest.content.metadata["translations"].is_object(){manifest.content.metadata["translations"]=json!({});}manifest.content.metadata["translations"][language]=value;}
+                files.push(LocalAsset{key:key.clone(),path:entry.path()});manifest.assets.push(AssetPlan{key,name,kind:"recording_metadata".into(),size:0,sha256:String::new(),audio_time:None});
             }
         }
         for image in images {

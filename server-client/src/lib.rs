@@ -1,3 +1,4 @@
+pub mod audio_compression;
 use reqwest::{redirect::Policy, StatusCode};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::time::Duration;

@@ -542,8 +542,8 @@ pub async fn api_get_meeting_audio<R: Runtime>(
     let audio = MeetingAudio {
         path: playback,
         video_path,
-        mic_path: existing("mic.mp4"),
-        system_path: existing("system.mp4"),
+        mic_path: existing("mic.ogg").or_else(||existing("mic.mp4")),
+        system_path: existing("system.ogg").or_else(||existing("system.mp4")),
     };
     if audio.path.is_some() || audio.video_path.is_some() || audio.mic_path.is_some() || audio.system_path.is_some() {
         app.asset_protocol_scope()

@@ -1,4 +1,5 @@
 'use client';
+import {AttachmentPreview} from './AttachmentPreview';
 import {isRemoteLibrary} from '@/lib/library-session';
 
 /**
@@ -339,7 +340,7 @@ export default function GlobalSearchDialog() {
         </CommandItem>
       );
     }
-    if(result.kind==='video' && result.meetingId) return <CommandItem key={`video-${result.id}`} value={`video-${result.id}`} onSelect={()=>select(result)} className="items-start py-2"><SearchVideoPreview meetingId={result.meetingId} frameId={result.id}/><span className="min-w-0 flex-1"><span className="text-sm">{result.title}</span><span className="block text-xs text-af-text-3">Video · {stamp(result.audioStartTime??0)}</span><span className="block text-xs text-af-text-3">{result.snippet}</span></span></CommandItem>;
+    if(result.kind==='video' && (result.meetingId||result.groupId&&isRemoteLibrary())) return <CommandItem key={`video-${result.id}`} value={`video-${result.id}`} onSelect={()=>select(result)} className="items-start py-2"><SearchVideoPreview meetingId={result.meetingId??''} frameId={result.id}/><span className="min-w-0 flex-1"><span className="text-sm">{result.title}</span><span className="block text-xs text-af-text-3">Video · {stamp(result.audioStartTime??0)}</span><span className="block text-xs text-af-text-3">{result.snippet}</span></span></CommandItem>;
     if(result.kind==='image' && result.meetingId) return <CommandItem key={`image-${result.id}`} value={`image-${result.id}`} onSelect={()=>select(result)} className="items-start py-2"><SearchImagePreview meetingId={result.meetingId} imageId={result.id}/><span className="min-w-0 flex-1"><span className="text-sm">{result.title}</span><span className="block text-xs text-af-text-3">Screenshot{result.audioStartTime==null?'':` · ${stamp(result.audioStartTime)}`}</span></span></CommandItem>;
     const icon =
       result.kind === 'bookmark' ? <Bookmark /> : result.kind === 'highlight' ? <Highlighter /> : result.kind === 'transcript' ? <MessageSquareText /> : (result.kind === 'summary' || result.kind === 'notes' || result.kind === 'attachment') ? <FileText /> : result.kind === 'action' ? <CircleCheck /> : <CalendarDays />;
@@ -358,6 +359,7 @@ export default function GlobalSearchDialog() {
         className="items-start py-2"
       >
         <span className="mt-0.5 text-af-text-3">{icon}</span>
+        {(result.kind==='attachment'||result.kind==='image'&&result.groupId)&&<AttachmentPreview chunkId={result.id} compact/>}
         <span className="min-w-0 flex-1">
           <span className="line-clamp-2 text-[13px] leading-snug text-af-text">{primary}</span>
           <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-af-text-4">

@@ -44,6 +44,8 @@ mod server_credentials;
 mod server_voice;
 mod server_files;
 mod server_transfer;
+mod meeting_migration;
+mod audio_compression;
 mod server_transfer_cleanup;
 mod server_options;
 mod server_host;
@@ -629,6 +631,8 @@ pub fn run() {
                     // There are no saved MCP settings to auto-start in that case.
                     let Some(state) = handle.try_state::<state::AppState>() else { return; };
                     let pool = state.db_manager.pool().clone();
+                    crate::meeting_migration::resume(handle.clone(),pool.clone());
+                    crate::audio_compression::resume(handle.clone(),pool.clone());
                     if let Ok(settings) = mcp::config::load_settings(&pool).await {
                         if settings.enabled {
                             if let Err(e) = mcp::server::apply_settings(pool, settings).await {
@@ -695,6 +699,14 @@ pub fn run() {
             server_connection::cache_meetily_server_asset,
             server_files::upload_meetily_attachments,
             server_files::open_meetily_server_asset,
+            audio_compression::get_audio_compression_settings,
+            audio_compression::save_audio_compression_settings,
+            audio_compression::queue_audio_compression,
+            audio_compression::get_audio_compression_jobs,
+            audio_compression::clear_audio_compression_jobs,
+            meeting_migration::get_meetily_migration,
+            meeting_migration::start_meetily_migration,
+            meeting_migration::control_meetily_migration,
             server_transfer::list_meetily_transfers,
             server_transfer::sync_meetily_server_marks,
             server_transfer::retry_meetily_transfers,

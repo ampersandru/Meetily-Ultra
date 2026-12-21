@@ -32,6 +32,11 @@ compatibility paths are owned by [SERVER_SHARED_UI.md](SERVER_SHARED_UI.md). [SE
 records the larger product scope; [SERVER_AUTH_FOUNDATION.md](SERVER_AUTH_FOUNDATION.md)
 records the original authentication slice and bootstrap procedure.
 
+Local-to-server migration, conflict-safe replacement, verified local cleanup,
+Opus maintenance and media preview/search contracts are owned by
+[MEETING_MIGRATION_AND_COMPRESSION.md](MEETING_MIGRATION_AND_COMPRESSION.md).
+Read it before changing their queues, file swaps or account-scoped routes.
+
 ## 1. Keep these three responsibilities separate
 
 | Responsibility | Owner | Meaning |

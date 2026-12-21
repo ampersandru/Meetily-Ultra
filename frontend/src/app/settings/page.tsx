@@ -1,4 +1,6 @@
 'use client';
+import {AudioCompressionSettings} from '@/components/server/AudioCompressionSettings';
+import {MeetingMigration} from '@/components/server/MeetingMigration';
 
 /**
  * Settings, laid out like the rest of the app: sections down the left, the
@@ -170,7 +172,7 @@ function SettingsInner() {
             <p className="mt-1 text-sm text-af-text-3">{section.description}</p>
           </header>
           <div className="af-settings space-y-5">
-            {active === 'general' && <><ServerConnectionSettings />{helper && <ServerStorageUsage request={serverRequest} />}<ClientModeSettings /><HostServerSettings />{helper?<ServerDisplaySettings/>:<PreferenceSettings />}</>}
+            {active === 'general' && <><ServerConnectionSettings /><MeetingMigration /><AudioCompressionSettings />{helper && <ServerStorageUsage request={serverRequest} />}<ClientModeSettings /><HostServerSettings />{helper?<ServerDisplaySettings/>:<PreferenceSettings />}</>}
             {active === 'recording' && (
               <>
                 <RecordingSettings />{helper&&<TransferCleanupSettings/>}

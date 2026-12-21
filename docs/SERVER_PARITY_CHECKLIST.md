@@ -112,3 +112,17 @@ beyond page 1, transcript links across summary refresh, Deep Night on two connec
 clients plus Local restoration, and imports into a custom device recordings folder.
 Native capture/recovery, paged review, templates, exports and i18n are not marked
 complete by this review. AVX2-only hardware still needs its own installed check.
+
+## Latest migration, search and compression acceptance
+
+Implementation/ownership and fixture coverage: [feature note](MEETING_MIGRATION_AND_COMPRESSION.md).
+
+- [ ] P1 migrate an upgraded local library: default retain, opt-in verified cleanup,
+      overwrite/skip/decide-later, queue continuation/restart and account isolation.
+- [ ] P1 confirm browser username title, image/video attachment previews and thumbnails.
+- [ ] P2 keyword-only results contain the displayed query evidence; include ungrouped
+      meetings. Retest existing calibrated hybrid/semantic ranking on real media.
+- [ ] P2 opt-in automatic and bulk Opus on desktop/server: mono/stereo/bitrates,
+      already-Opus skips, smaller-output policy and subsequent playback/voice/STT.
+- [ ] P3 long migration/disk-full interruption and Opus swap recovery on Unraid,
+      macOS/Linux and real heterogeneous media; abandoned upload generation cleanup.

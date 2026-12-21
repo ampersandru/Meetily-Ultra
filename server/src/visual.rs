@@ -152,6 +152,12 @@ pub(crate) async fn normalize(
     .await?;
     Ok(target)
 }
+pub(crate) fn frame_time(part:&Value)->Option<f64>{
+ part["time"].as_f64().or_else(||part["location"].as_str().and_then(|s|s.strip_prefix("Video ")).and_then(|s|s.strip_suffix('s')).and_then(|s|s.parse().ok())).filter(|v|v.is_finite()&&*v>=0.)
+}
+pub(crate) fn frame_index(part:&Value,index:usize,embedding:Option<&Value>)->u64{
+ part["frame_index"].as_u64().unwrap_or_else(||frame_time(part).and_then(|time|embedding.and_then(|m|m["video_coverage"]["interval_seconds"].as_f64()).filter(|i|*i>0.).map(|interval|(time/interval).round()as u64+1)).unwrap_or(index as u64))
+}
 pub fn routes() -> Router<App> {
     Router::new().route("/api/v1/assets/{id}/frames/{frame}", get(preview))
 }
@@ -163,25 +169,18 @@ async fn preview(
     static PREVIEWS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let (user, _) = app.authenticate(&headers).await?;
     let asset = crate::library::own_asset(&app, &user.id, &id).await?;
-    let raw: String =
-        sqlx::query_scalar("SELECT passages FROM attachment_passages WHERE asset_id=?")
+    let saved =
+        sqlx::query("SELECT passages,embedding FROM attachment_passages WHERE asset_id=?")
             .bind(&id)
             .fetch_optional(&app.db)
             .await
             .map_err(internal)?
             .ok_or(ApiError(StatusCode::NOT_FOUND, "frame_not_indexed"))?;
+    let raw:String=saved.get("passages");
+    let embedding=saved.get::<Option<String>,_>("embedding").and_then(|s|serde_json::from_str::<Value>(&s).ok());
     let parts: Vec<Value> = serde_json::from_str(&raw).map_err(internal)?;
-    let part = parts
-        .iter()
-        .find(|p| {
-            (p["source_type"] == "video" || p["source_type"] == "video_ocr")
-                && p["frame_index"].as_u64() == Some(frame as u64)
-        })
-        .ok_or(ApiError(StatusCode::NOT_FOUND, "frame_not_indexed"))?;
-    let time = part["time"]
-        .as_f64()
-        .filter(|t| t.is_finite() && *t >= 0.)
-        .ok_or(ApiError(StatusCode::NOT_FOUND, "frame_not_indexed"))?;
+    let part = parts.iter().enumerate().find(|(index,p)|frame_time(p).is_some()&&frame_index(p,*index,embedding.as_ref())==frame as u64).map(|(_,p)|p).ok_or(ApiError(StatusCode::NOT_FOUND,"frame_not_indexed"))?;
+    let time=frame_time(part).ok_or(ApiError(StatusCode::NOT_FOUND,"frame_not_indexed"))?;
     if !crate::documents::is_video(&asset.name, &asset.kind) {
         return Err(ApiError(StatusCode::NOT_FOUND, "frame_not_indexed"));
     }
@@ -369,5 +368,23 @@ mod live_retrieval_tests {
             }
         }
         app.close().await;
+    }
+}
+
+#[cfg(test)]
+mod frame_identity_tests {
+    use super::*;
+    #[test]
+    fn search_and_preview_share_explicit_and_legacy_frame_identity() {
+        let meta=serde_json::json!({"video_coverage":{"interval_seconds":5.0}});
+        let explicit=serde_json::json!({"frame_index":7,"time":30.0});
+        assert_eq!(frame_index(&explicit,99,Some(&meta)),7);
+        let legacy=serde_json::json!({"location":"Video 15s"});
+        assert_eq!(frame_time(&legacy),Some(15.0));
+        // Multiple OCR passages for the same sampled image seek the same frame.
+        assert_eq!(frame_index(&legacy,99,Some(&meta)),4);
+        assert_eq!(frame_index(&legacy,100,Some(&meta)),4);
+        assert_eq!(frame_time(&serde_json::json!({"time":-1})),None);
+        assert_eq!(frame_time(&serde_json::json!({"location":"Page 2"})),None);
     }
 }

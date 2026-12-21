@@ -14,3 +14,10 @@ export async function requireVisualIndex(request:<T>(path:string)=>Promise<T>,as
  if(assetId){const receipt=await request<any>(`api/v1/assets/${encodeURIComponent(assetId)}/index`);if(Object.hasOwn(receipt,'visualVersion'))return;}
  throw new Error('This server is running the older OCR-only indexer. Rebuild and restart the Meetily server from the current PR7 source, then reindex these pictures/videos. Updating the Windows client alone does not update the server.');
 }
+
+/** Match the native attachment DTO's media categories, rather than file extensions. */
+export function serverAttachmentKind(name:string,kind?:string){
+ if(kind==='image'||/\.(png|jpe?g|gif|webp|avif|bmp|tiff?|heic|heif)$/i.test(name))return 'image';
+ if(kind==='video'||/\.(mp4|webm|mov|mkv|avi)$/i.test(name))return 'video';
+ return name.split('.').pop()?.toLowerCase()??'file';
+}

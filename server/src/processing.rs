@@ -1289,6 +1289,7 @@ pub async fn run_one(app: &App) -> Result<bool, ApiError> {
         Some(job.get::<String, _>("kind").as_str()),
     )
     .await?;
+    if let Err(error)=crate::audio_compression::admit(app,&owner,&meeting_id,false).await{eprintln!("Optional audio compression admission failed: {error:?}");}
     Ok(true)
 }
 

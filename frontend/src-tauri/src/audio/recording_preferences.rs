@@ -293,7 +293,7 @@ pub fn generate_recording_filename(format: &str) -> String {
 
 // Imports use the device-owned recording folder even when live auto-save is off.
 // Do not call load_recording_preferences: loading also applies capture settings.
-pub(super) fn recordings_folder_for_import<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf> {
+pub(crate) fn recordings_folder_for_import<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf> {
     let store = app.store("recording_preferences.json")
         .context("Could not read recording preferences for import")?;
     import_destination(store.get("preferences"))
@@ -893,4 +893,10 @@ mod import_destination_tests {
         prefs.save_folder = PathBuf::from("  ");
         assert!(import_destination(Some(serde_json::to_value(prefs).unwrap())).is_err());
     }
+}
+
+/// Compressed saved tracks retain their source identity; new captures still write MP4.
+pub(crate) fn saved_track(folder:&Path,source:&str)->PathBuf{
+ let compressed=folder.join(format!("{source}.ogg"));
+ if compressed.is_file(){compressed}else{folder.join(format!("{source}.mp4"))}
 }

@@ -54,6 +54,8 @@ async fn async_main(data: PathBuf) -> Result<(), String> {
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .map_err(|_| "Cannot bind listener")?;
+    meetily_server::audio_compression::recover(&app).await.map_err(|e|format!("Compression recovery failed: {e:?}"))?;
+    let compression=tokio::spawn(meetily_server::audio_compression::worker(app.clone()));
     let batches=tokio::spawn(meetily_server::batches::worker(app.clone()));
     let worker = processing_worker(app.clone());
     let documents=tokio::spawn(meetily_server::documents::worker(app.clone()));
@@ -111,6 +113,7 @@ async fn async_main(data: PathBuf) -> Result<(), String> {
         .map_err(|_| "Listener failed")?;
     documents.abort();let _=documents.await;
     batches.abort();
+    compression.abort();
     worker.abort();
     let _ = worker.await;
     reaper.abort();
