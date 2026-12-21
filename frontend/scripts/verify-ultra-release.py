@@ -26,6 +26,7 @@ def smoke(sidecars):
     messages = [json.loads(line) for line in result.splitlines() if line.startswith('{')]
     require(any(x.get('type')=='pong' for x in messages), 'llama-helper did not respond')
 if PLATFORM == 'windows':
+    run('node', str(ROOT/'.github/verify-portable-ggml.cjs'), str(PROFILE))
     installers = list((PROFILE/'bundle/nsis').glob(f'*_{VERSION}_x64-setup.exe'))
     require(len(installers) == 1, 'Expected exactly one installer for this version')
     installer = installers[0]

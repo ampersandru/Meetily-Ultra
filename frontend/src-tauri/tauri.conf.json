@@ -7,7 +7,8 @@
         "frontendDist": "../out",
         "devUrl": "http://localhost:3118",
         "beforeDevCommand": "node scripts/dev-runner.js",
-        "beforeBuildCommand": "node scripts/build-server-web.mjs"
+        "beforeBuildCommand": "node scripts/build-server-web.mjs",
+        "beforeBundleCommand": "node ../.github/verify-portable-ggml.cjs"
     },
     "app": {
         "windows": [

@@ -1,0 +1,7 @@
+# Safe defaults for direct Cargo/Tauri source builds. Release scripts also set
+# these explicitly, and bundling refuses an unqualified/stale Whisper cache.
+[env]
+CMAKE_PROJECT_INCLUDE = { value = ".github/force-portable-ggml.cmake", relative = true }
+
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-cpu=x86-64-v2"]

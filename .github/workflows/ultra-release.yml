@@ -30,6 +30,8 @@ jobs:
           node-version: '24'
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Test portable Windows Whisper policy
+        run: node --test .github/tests/portable-ggml.test.cjs
       - run: pnpm install --frozen-lockfile
         working-directory: frontend
       - run: pnpm dlx bun@1.3.10 scripts/test-isolated.mjs
@@ -86,7 +88,7 @@ jobs:
         if: matrix.platform != 'macos-x64' || inputs.reuse_intel_run == ''
         with:
           workspaces: '. -> target'
-          prefix-key: ${{ runner.os == 'macOS' && 'ultra-macos-sdkclean-v2' || 'v0-rust' }}
+          prefix-key: ${{ runner.os == 'macOS' && 'ultra-macos-sdkclean-v2' || 'ultra-windows-portable-avx2-v1' }}
           key: ultra-${{ matrix.target }}-v1
           cache-targets: ${{ runner.os != 'macOS' }}
           cache-directories: ${{ runner.os == 'macOS' && '~/Library/Caches/ort.pyke.io' || '' }}

@@ -735,3 +735,8 @@ storage quotas are owned by `server/src/account_preferences.rs`,
 `server/src/storage_policy.rs` and `frontend/src/lib/account-preference-sync.ts`.
 See [SERVER_NEXT_PHASE.md](SERVER_NEXT_PHASE.md) for authority, device exceptions,
 HTTP/native tests, release ranking verification and remaining limits.
+
+Windows Whisper ISA portability (issue #8), CMake/Rust baseline configuration,
+pre-bundle/cache/compiler-flag gates and opt-in model initialization qualification
+are owned by [ULTRA_RELEASE.md](ULTRA_RELEASE.md). The policy is shared by CPU,
+CUDA, Labs/universal packaging and the native test harness; GPU targets are separate.

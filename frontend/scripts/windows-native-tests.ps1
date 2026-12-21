@@ -1,3 +1,4 @@
+. (Join-Path $PSScriptRoot 'windows-portability.ps1')
 # Tauri embeds the application manifest only into its application binary, not
 # Cargo's library test harness. rfd can retain TaskDialogIndirect in that harness,
 # requiring Common Controls v6 before Windows can enter Rust's test runner.
@@ -50,6 +51,7 @@ function Set-UltraNativeTestManifest([string]$Executable) {
 function Invoke-UltraNativeTests {
   param([string]$Target='x86_64-pc-windows-msvc',[string]$Features='custom-protocol',
     [string]$CargoConfig,[switch]$CompileOnly,[string[]]$TestArgs=@())
+  Set-UltraWindowsPortability
   $cargoArgs=@()
   if($CargoConfig){$cargoArgs+=@('--config',$CargoConfig)}
   $cargoArgs+=@('test','--locked','--release','-p','meetily','--lib','--target',$Target,'--no-default-features','--features',$Features,'--no-run','--message-format=json-render-diagnostics')

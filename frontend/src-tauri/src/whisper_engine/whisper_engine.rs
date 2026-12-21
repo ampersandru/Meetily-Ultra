@@ -1320,3 +1320,20 @@ impl WhisperEngine {
         Ok(())
     }
 }
+
+
+#[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+mod windows_portability_model_tests {
+    use whisper_rs::{WhisperContext, WhisperContextParameters};
+    #[test]
+    #[ignore = "requires MEETILY_WHISPER_SMOKE_MODEL; model initialization only, no private audio"]
+    fn windows_portable_whisper_model_load() {
+        assert!(std::is_x86_feature_detected!("avx2"), "The distributed Whisper baseline requires AVX2");
+        let model = std::env::var("MEETILY_WHISPER_SMOKE_MODEL").expect("Set an existing public ggml model path");
+        let params = WhisperContextParameters { use_gpu: false, ..Default::default() };
+        let context = WhisperContext::new_with_params(&model, params).expect("Portable CPU Whisper model initialization");
+        let _state = context.create_state().expect("Portable CPU Whisper state initialization");
+        assert!(context.n_vocab() > 0);
+        println!("Whisper model/state initialized on CPU; AVX2={}, AVX512F={} (this is not an AVX2-only hardware qualification)", std::is_x86_feature_detected!("avx2"), std::is_x86_feature_detected!("avx512f"));
+    }
+}

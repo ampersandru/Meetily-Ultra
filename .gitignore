@@ -92,7 +92,8 @@ frontend/MeetilyProgress.obj
 
 CLAUDE.md
 dist-labs-cuda-test/
-.cargo/
+.cargo/*
+!.cargo/config.toml
 
 # Meetily Ultra build outputs
 dist-ultra/
