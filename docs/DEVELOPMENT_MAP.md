@@ -757,3 +757,9 @@ CUDA, Labs/universal packaging and the native test harness; GPU targets are sepa
 Transcript search and person excerpts use rowid as the final tie-breaker before
 limits and snippet selection. Native search_ties_ tests cover equal/missing times
 with meeting indexes and ANALYZE; this preserves saved order, not speaker identity.
+
+Upstream release audit, AVX2 build policy ports, full-meeting speaker rosters,
+consumed transcript navigation, account-synced Deep Night and device-owned import
+folder selection: [ACTUALLYFREE_UPSTREAM_REVIEW.md](ACTUALLYFREE_UPSTREAM_REVIEW.md).
+`use-transcript-jump.ts` owns navigation consumption across page refresh; counts
+come from native metadata or the complete server response in `desktop-api.ts`.

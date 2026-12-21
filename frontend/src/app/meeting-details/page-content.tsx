@@ -421,6 +421,13 @@ export default function PageContent({
   const colorIndexOf = useCallback((label: string) => colorIndices.get(speakerKey(label)), [colorIndices]);
 
 
+  // A summary refresh replaces the pages without changing the navigation.
+  // Keep its identity even while the target is temporarily unavailable.
+  const focusRequestKey = useMemo(() => {
+    if (!focusTranscriptId && focusTime == null) return null;
+    return JSON.stringify([meeting.id, focusTranscriptId, focusTime]);
+  }, [meeting.id, focusTranscriptId, focusTime]);
+
   // Deep link from search or an action item: the line itself, or the line
   // spoken at the linked time. Load pages until it is present, then show it.
   const focusLineId = useMemo(() => {
@@ -696,6 +703,7 @@ export default function PageContent({
               followPlayback={follow && audio.playing}
               onSeek={audio.status === 'ready' ? (seconds) => audio.seek(seconds, true) : undefined}
               highlightSegmentId={focusLineId}
+              highlightRequestKey={focusRequestKey}
               onSpeakerClick={(speaker, segmentId, anchor) => setCardTarget({ speaker, segmentId, rect: anchor.getBoundingClientRect() })}
               emptyState={<p className="mt-16 text-center text-sm text-af-text-3">This meeting has no transcript.</p>}
               textMode={labs.cleanTranscript ? textMode : 'tidy'}

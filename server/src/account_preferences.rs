@@ -30,7 +30,7 @@ fn valid(data: &Value) -> bool {
             "userName" => v.as_str().is_some_and(|s| s.chars().count() <= 200),
             "theme" => v
                 .as_str()
-                .is_some_and(|s| ["midnight", "vanilla", "charcoal"].contains(&s)),
+                .is_some_and(|s| ["midnight", "vanilla", "charcoal", "deep-night"].contains(&s)),
             "summaryLanguage" => {
                 v.is_null()
                     || v.as_str().is_some_and(|s| {
@@ -127,6 +127,14 @@ pub(crate) async fn snapshot_defaults(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_theme_palette_round_trips_without_arbitrary_values() {
+        for theme in ["midnight", "vanilla", "charcoal", "deep-night"] {
+            assert!(valid(&json!({"theme": theme})));
+        }
+        assert!(!valid(&json!({"theme":"unknown"})));
+    }
+
     #[tokio::test]
     async fn job_defaults_pin_language_without_replacing_explicit_language_or_prompt() {
         let tmp = tempfile::tempdir().unwrap();

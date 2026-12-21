@@ -11,7 +11,7 @@ import { useEffect, useState } from 'react';
  * The choice is stored in localStorage, which the main window and the minibar
  * share, so a change in Settings repaints both.
  */
-export type AppTheme = 'midnight' | 'vanilla' | 'charcoal';
+export type AppTheme = 'midnight' | 'vanilla' | 'charcoal' | 'deep-night';
 
 export interface ThemeInfo {
   id: AppTheme;
@@ -44,6 +44,14 @@ export const THEMES: ThemeInfo[] = [
     dark: true,
     swatch: ['#141211', '#1b1917', '#262321', '#f0ede9', '#de8462'],
   },
+  {
+    id: 'deep-night',
+    label: 'Deep Night',
+    description: 'Near-black navy with brighter text and accents.',
+    dark: true,
+    swatch: ['#0a0c10', '#0f1218', '#181d27', '#e6edf5', '#79abf8'],
+  },
+
 ];
 
 export const DEFAULT_THEME: AppTheme = 'midnight';
@@ -51,7 +59,7 @@ const THEME_STORAGE_KEY = 'meetily_theme';
 const THEME_EVENT = 'af-theme-change';
 
 function normalizeTheme(value: string | null): AppTheme {
-  if (value === 'midnight' || value === 'vanilla' || value === 'charcoal') return value;
+  if (value === 'midnight' || value === 'vanilla' || value === 'charcoal' || value === 'deep-night') return value;
   // Stored by the old light/dark toggle.
   if (value === 'light') return 'vanilla';
   return DEFAULT_THEME;
@@ -102,7 +110,7 @@ export const THEME_BOOT_SCRIPT = `
 (function () {
   try {
     var saved = localStorage.getItem('${THEME_STORAGE_KEY}');
-    var theme = saved === 'vanilla' || saved === 'charcoal' || saved === 'midnight'
+    var theme = saved === 'vanilla' || saved === 'charcoal' || saved === 'midnight' || saved === 'deep-night'
       ? saved
       : (saved === 'light' ? 'vanilla' : 'midnight');
     var root = document.documentElement;

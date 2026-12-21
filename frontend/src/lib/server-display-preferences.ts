@@ -7,7 +7,7 @@ export const SERVER_PREFERENCE_KEYS=['meetily_user_name','meetily-transcript-lef
 export function applyServerPreferences(data:Record<string,unknown>){
  localStorage.setItem('meetily_user_name',typeof data.userName==='string'?data.userName:'');
  for(const [field,key]of [['leftAligned','meetily-transcript-left-aligned'],['hideSpeakerDots','meetily-transcript-hide-speaker-dots']])localStorage.setItem(key,String(data[field]===true));
- const theme=['midnight','vanilla','charcoal'].includes(String(data.theme))?data.theme as 'midnight'|'vanilla'|'charcoal':'midnight';applyAppTheme(theme,true);
+ const theme=['midnight','vanilla','charcoal','deep-night'].includes(String(data.theme))?data.theme as 'midnight'|'vanilla'|'charcoal'|'deep-night':'midnight';applyAppTheme(theme,true);
  localStorage.setItem('meetily-hide-guest-live-v1',data.hideGuest===true?'1':'0');
  if(typeof data.summaryLanguage==='string')localStorage.setItem('summaryLanguageDefault',data.summaryLanguage);else localStorage.removeItem('summaryLanguageDefault');
  let labs:Record<string,unknown>={};try{const parsed=JSON.parse(localStorage.getItem('meetily-labs-v1')||'{}');if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed))labs=parsed;}catch{}

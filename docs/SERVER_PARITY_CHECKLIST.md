@@ -103,3 +103,12 @@ P2 PDF/visual depth and settings/model lifecycle gaps; then P3 fair scheduling,
 retention/purge, host free-space monitoring and backup/restore. GPU voice/Nemotron,
 macOS/Linux hardware qualification, offline local copies/cache management and large
 library performance remain open. Keep PR7 draft until those gates are qualified.
+
+## ActuallyFree v0.2.26 follow-up
+
+See [the upstream review](ACTUALLYFREE_UPSTREAM_REVIEW.md) for applied commits and
+prioritized deferred items. Retest participant counts with overlap-only speakers
+beyond page 1, transcript links across summary refresh, Deep Night on two connected
+clients plus Local restoration, and imports into a custom device recordings folder.
+Native capture/recovery, paged review, templates, exports and i18n are not marked
+complete by this review. AVX2-only hardware still needs its own installed check.

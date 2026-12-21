@@ -91,3 +91,13 @@ test('old OCR receipts cannot masquerade as successful visual indexing or queue 
  visualVersion=1;await invoke('attachment_batch',{ids:['photo','clip'],action:'index'});expect(requests.filter(r=>r[2]==='POST')).toHaveLength(2);expect(nativeCalls).toHaveLength(0);
  attachmentIndexes[0]={...attachmentIndexes[0],visualVersion:1,visualEmbedded:1,chunkCount:1};attachmentIndexes[1].jobState='running';const updated:any[]=await invoke('list_attachments',{scope:{meetingId:'remote-1'}});expect(updated.map(a=>a.status)).toEqual(['indexed','running']);
 });
+
+test('server participant counts include unloaded pages and overlap components without native calls',async()=>{
+ setLibrarySession(session,true);const old=fixture.content.transcripts;
+ fixture.content.transcripts=Array.from({length:105},(_,i)=>({id:`roster-${i}`,speaker:i===104?'Alex + Sam':'Alex',transcript:'Fixture',audio_start_time:i}));
+ try{const metadata:any=await invoke('api_get_meeting_metadata',{meetingId:fixture.id});
+  expect(metadata.speaker_label_counts).toEqual([{label:'Alex',count:104},{label:'Alex + Sam',count:1}]);
+  const page:any=await invoke('api_get_meeting_transcripts',{meetingId:fixture.id,offset:0,limit:100});
+  expect(page.transcripts).toHaveLength(100);expect(nativeCalls).toHaveLength(0);
+ }finally{fixture.content.transcripts=old;}
+});

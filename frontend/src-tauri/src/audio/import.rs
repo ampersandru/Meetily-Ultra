@@ -8,7 +8,7 @@ use crate::database::repositories::vocabulary::VocabularyRepository;
 use crate::parakeet_engine::ParakeetEngine;
 use crate::state::AppState;
 use crate::whisper_engine::WhisperEngine;
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Utc};
 use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
@@ -22,7 +22,7 @@ use uuid::Uuid;
 use super::audio_processing::create_meeting_folder;
 use super::common::{create_transcript_segments_with_words, split_segment_at_silence, write_transcripts_json};
 use super::constants::AUDIO_EXTENSIONS;
-use super::recording_preferences::get_default_recordings_folder;
+use super::recording_preferences::recordings_folder_for_import;
 
 /// Global flag to track if import is in progress
 static IMPORT_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
@@ -460,9 +460,15 @@ async fn run_import<R: Runtime>(
         return Err(anyhow!("Import cancelled"));
     }
 
-    // Create meeting folder
-    let base_folder = get_default_recordings_folder();
-    let meeting_folder = create_meeting_folder(&base_folder, &title, false)?;
+    // Folder access can block on a network drive. Keep it on the copy worker,
+    // snapshot the device preference once, and never substitute another location.
+    let copy_app = app.clone();
+    let copy_title = title.clone();
+    let meeting_folder = tokio::task::spawn_blocking(move || -> Result<PathBuf> {
+        let base_folder = recordings_folder_for_import(&copy_app)?;
+        create_meeting_folder(&base_folder, &copy_title, false).map_err(|error|
+            anyhow!("Could not create import folder in '{}': {error}. Check write access or choose another recordings folder.", base_folder.display()))
+    }).await.context("Import folder worker failed")??;
 
     // Copy media file to meeting folder
     emit_progress(&app, "copying", 10, "Copying media file...");
@@ -489,7 +495,7 @@ async fn run_import<R: Runtime>(
     tokio::task::spawn_blocking(move || std::fs::copy(&src, &dst))
         .await
         .map_err(|e| anyhow!("Copy task join error: {}", e))?
-        .map_err(|e| anyhow!("Failed to copy media file: {}", e))?;
+        .map_err(|e| anyhow!("Could not copy media file to '{}': {}. Check file access and available disk space.", dest_path.display(), e))?;
 
     info!("Saved imported media to: {}", dest_path.display());
 

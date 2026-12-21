@@ -1,4 +1,5 @@
 'use client';
+import { useTranscriptJump } from '@/lib/use-transcript-jump';
 import { type Annotation } from '@/lib/transcript-editor';
 import { TranscriptTurnText } from '@/components/meeting/TranscriptTurnText';
 import { mergeTranscriptTurns as mergeTurns, type TranscriptTurn as Turn } from '@/lib/transcript-turns';
@@ -88,6 +89,8 @@ export interface VirtualizedTranscriptViewProps {
   onSeek?: (seconds: number) => void;
   /** Scroll to and briefly flash the turn containing this line. */
   highlightSegmentId?: string | null;
+  /** Identity of a navigation even while its paginated target is absent. */
+  highlightRequestKey?: string | null;
   /** Empty state for the idle recorder (it shows its own home content). */
   emptyState?: React.ReactNode;
   /** Space kept clear under the last line, e.g. for a floating control bar (px). */
@@ -307,6 +310,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
   followPlayback = false,
   onSeek,
   highlightSegmentId,
+  highlightRequestKey = highlightSegmentId,
   emptyState,
   bottomInset = 0,
   textMode = 'tidy',
@@ -397,14 +401,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [followPlayback, activeIndex]);
 
-  // Deep link: bring the matching turn into view once it is loaded.
-  const flashedFor = useRef<string | null>(null);
-  useEffect(() => {
-    if (!highlightSegmentId || flashIndex < 0 || flashedFor.current === highlightSegmentId) return;
-    flashedFor.current = highlightSegmentId;
-    requestAnimationFrame(() => scrollToTurn(flashIndex));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [highlightSegmentId, flashIndex]);
+  useTranscriptJump(highlightRequestKey, flashIndex, scrollToTurn);
 
   // Infinite scroll.
   useEffect(() => {

@@ -291,6 +291,27 @@ pub fn generate_recording_filename(format: &str) -> String {
     format!("recording_{}.{}", timestamp, format)
 }
 
+// Imports use the device-owned recording folder even when live auto-save is off.
+// Do not call load_recording_preferences: loading also applies capture settings.
+pub(super) fn recordings_folder_for_import<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf> {
+    let store = app.store("recording_preferences.json")
+        .context("Could not read recording preferences for import")?;
+    import_destination(store.get("preferences"))
+}
+
+fn import_destination(saved: Option<serde_json::Value>) -> Result<PathBuf> {
+    let prefs = match saved {
+        None => RecordingPreferences::default(),
+        Some(value) => serde_json::from_value::<RecordingPreferences>(value)
+            .context("Could not decode recording preferences for import")?,
+    };
+    anyhow::ensure!(!prefs.save_folder.to_string_lossy().trim().is_empty(),
+        "The saved recordings folder is blank. Choose a folder in Settings > General > Meeting Recordings.");
+    #[cfg(target_os = "macos")]
+    reject_current_app_bundle_path(&prefs.save_folder)?;
+    Ok(prefs.save_folder)
+}
+
 /// Load recording preferences from store
 pub async fn load_recording_preferences<R: Runtime>(
     app: &AppHandle<R>,
@@ -850,5 +871,26 @@ mod tests {
         assert!(reject_path_inside_bundle(&traversal, &bundle).is_err());
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod import_destination_tests {
+    use super::*;
+    #[test]
+    fn import_uses_saved_folder_without_changing_capture_or_requiring_auto_save() {
+        let folder = std::env::temp_dir().join("Meetily résumé & 会議");
+        let mut prefs = RecordingPreferences::default();
+        prefs.save_folder = folder.clone();
+        prefs.auto_save = false;
+        assert_eq!(import_destination(Some(serde_json::to_value(prefs).unwrap())).unwrap(), folder);
+        assert_eq!(import_destination(None).unwrap(), get_default_recordings_folder());
+    }
+    #[test]
+    fn invalid_import_preferences_do_not_fall_back_to_a_different_folder() {
+        assert!(import_destination(Some(serde_json::Value::Null)).is_err());
+        let mut prefs = RecordingPreferences::default();
+        prefs.save_folder = PathBuf::from("  ");
+        assert!(import_destination(Some(serde_json::to_value(prefs).unwrap())).is_err());
     }
 }

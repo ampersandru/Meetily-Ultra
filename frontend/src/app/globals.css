@@ -929,3 +929,57 @@ html.minibar-window body {
 
 /* Use the range calendar button instead of a second native picker affordance. */
 .meeting-range-datetime::-webkit-calendar-picker-indicator { display: none; }
+
+/* Deep Night palette from ActuallyFree v0.2.26; existing themes remain unchanged. */
+:root[data-theme='deep-night'],
+[data-af-preview='deep-night'] {
+  color-scheme: dark;
+  --af-bg-rgb: 10 12 16;
+  --af-panel-rgb: 15 18 24;
+  --af-panel-2-rgb: 21 25 34;
+  --af-elevated-rgb: 24 29 39;
+  --af-hover-rgb: 29 35 46;
+  --af-active-rgb: 39 49 65;
+  --af-raised-rgb: 47 57 74;
+  --af-border-rgb: 48 56 70;
+  --af-border-strong-rgb: 94 108 129;
+  --af-text-rgb: 230 237 245;
+  --af-text-2-rgb: 183 195 213;
+  --af-text-3-rgb: 158 174 197;
+  --af-text-4-rgb: 147 162 185;
+  --af-accent-rgb: 121 171 248;
+  --af-accent-hover-rgb: 153 193 255;
+  --af-on-accent-rgb: 13 28 51;
+  --af-record-rgb: 255 122 132;
+  --af-danger-rgb: 255 138 133;
+  --af-on-danger-rgb: 52 18 20;
+  --af-success-rgb: 106 211 156;
+  --af-warning-rgb: 246 192 98;
+  --af-shadow-rgb: 0 0 0;
+  --af-soft: 0.15;
+  --af-scrim: 0.68;
+  --background: 220 23% 8%;
+  --foreground: 212 43% 93%;
+  --popover: 220 24% 12%;
+  --primary: 216 90% 72%;
+  --primary-foreground: 216 59% 13%;
+  --secondary: 222 24% 11%;
+  --muted-foreground: 215 25% 70%;
+  --accent: 217 25% 20%;
+  --destructive: 2 100% 76%;
+  --destructive-foreground: 356 49% 14%;
+  --border: 218 19% 23%;
+  --input: 216 16% 44%;
+
+  --af-c-slate: #94a3b8;
+  --af-c-red: #ff8885;
+  --af-c-orange: #fb923c;
+  --af-c-amber: #fbbf24;
+  --af-c-green: #4ade80;
+  --af-c-teal: #2dd4bf;
+  --af-c-sky: #38bdf8;
+  --af-c-blue: #60a5fa;
+  --af-c-violet: #bda4ff;
+  --af-c-pink: #f472b6;
+}
+:root[data-theme='deep-night'] .bn-shadcn { color-scheme: dark; }
