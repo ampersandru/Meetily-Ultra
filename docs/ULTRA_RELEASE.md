@@ -157,3 +157,11 @@ The release worker runs it after full native CUDA packaging. This establishes mo
 initialization on this host, not AVX2-only hardware or transcription accuracy.
 Physical i5-14600KF/reporter acceptance remains requested. PR7 carries the same
 portability policy without changing its draft version or server packaging.
+
+### Native-test cleanup ownership
+The Windows launcher drains the FFmpeg version probe before displaying its first
+line, so truncating output cannot terminate the native pipeline early. Cleanup
+retries transient executable locks for at most 4.75 seconds inside the verified
+invocation-owned directory, then fails the build. Native tests and package gates
+remain mandatory. The v0.4.4 CUDA run passed 528 tests (18 opt-in tests ignored)
+before exposing the cleanup lock; the corrected launcher requires a rerun.
