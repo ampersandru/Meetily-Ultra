@@ -80,8 +80,11 @@ function Invoke-UltraNativeTests {
     $sidecar=Join-Path $PSScriptRoot "../src-tauri/binaries/ffmpeg-$Target.exe"
     if(-not(Test-Path -LiteralPath $sidecar)){throw "Bundled test FFmpeg is missing: $sidecar"}
     Copy-Item -LiteralPath $sidecar -Destination (Join-Path $stage 'ffmpeg.exe')
-    & (Join-Path $stage 'ffmpeg.exe') -version | Select-Object -First 1 | Write-Host
+    # Drain stdout before selecting the banner: Select-Object -First can stop the
+    # native pipeline early, leaving Windows holding the executable during cleanup.
+    $versionOutput=@(& (Join-Path $stage 'ffmpeg.exe') -version)
     if($LASTEXITCODE -ne 0){throw 'Staged test FFmpeg cannot execute'}
+    $versionOutput | Select-Object -First 1 | Write-Host
     & $prepared @TestArgs
     if($LASTEXITCODE -ne 0){throw "Native regression executable failed with exit code $LASTEXITCODE"}
   } finally {
@@ -89,6 +92,15 @@ function Invoke-UltraNativeTests {
     if((Split-Path $resolved -Parent) -ne $parent -or (Split-Path $resolved -Leaf) -ne $name -or ((Get-Item -LiteralPath $stage).Attributes -band [IO.FileAttributes]::ReparsePoint)){
       throw 'Refusing cleanup outside the owned native-test staging directory'
     }
-    Remove-Item -LiteralPath $resolved -Recurse -Force
+    # Executable scanners may briefly retain a handle after the child exits.
+    # Retry only this verified invocation-owned directory; cleanup still fails
+    # closed after a bounded wait instead of hiding a failed test run.
+    for($attempt=0; $attempt -lt 20; $attempt++){
+      try {Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction Stop; break}
+      catch {
+        if($attempt -eq 19){throw}
+        Start-Sleep -Milliseconds 250
+      }
+    }
   }
 }
