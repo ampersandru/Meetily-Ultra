@@ -12,7 +12,7 @@ import { motion } from 'framer-motion';
 import { convertFileSrc, invoke } from '@/lib/desktop-api';
 import { toast } from 'sonner';
 import { Check, ChevronDown, Languages, Video } from 'lucide-react';
-import type { Summary, Transcript, TranscriptSegmentData } from '@/types';
+import type { MeetingMetadata, Summary, Transcript, TranscriptSegmentData } from '@/types';
 import Analytics from '@/lib/analytics';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { useConfig } from '@/contexts/ConfigContext';
@@ -59,7 +59,7 @@ import { displayTitle } from '@/lib/meeting-titles';
 import { MEETING_IMAGES_CHANGED, type MeetingImage } from '@/lib/meeting-images';
 import { summarySpeakerNames, useSummarySpeakerNames } from '@/lib/summary-speaker-names';
 import { cn } from '@/lib/utils';
-import { displaySpeaker, speakerColorIndexMap, speakerKey } from '@/utils/speakerUtils';
+import { displaySpeaker, meetingSpeakerRoster, speakerColorIndexMap, speakerKey } from '@/utils/speakerUtils';
 
 const TRANSLATION_LANGUAGES = [
   'English',
@@ -110,7 +110,7 @@ export default function PageContent({
   focusTime,
   autoPlayFocus,
 }: {
-  meeting: any;
+  meeting: MeetingMetadata & { transcripts: Transcript[] };
   summaryData: Summary | null;
   summaryUserEdited?: boolean;
   isPostCallRecording?: boolean;
@@ -407,23 +407,7 @@ export default function PageContent({
     [segments, meetingData.transcripts],
   );
 
-  const speakers = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const segment of transcriptSegments) {
-      const label = segment.speaker?.trim();
-      if (label) counts.set(label, (counts.get(label) ?? 0) + 1);
-    }
-    // Also include all distinct meeting speakers from metadata even before scrolling through paginated transcripts
-    if (meetingData.speakers) {
-      for (const spk of meetingData.speakers) {
-        const label = spk.trim();
-        if (label && !counts.has(label)) {
-          counts.set(label, 0);
-        }
-      }
-    }
-    return [...counts.entries()].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count);
-  }, [transcriptSegments, meetingData.speakers]);
+  const speakers = useMemo(() => meetingSpeakerRoster(meeting.speaker_label_counts ?? transcriptSegments.map(row => ({label: row.speaker ?? "", count: 1}))), [meeting.speaker_label_counts, transcriptSegments]);
 
   // One colour per speaker, in the order they first spoke, shared by the
   // transcript, the person card and the identify dialog.
@@ -796,7 +780,8 @@ export default function PageContent({
       <PersonCard
         target={cardTarget}
         onClose={() => setCardTarget(null)}
-        lineCount={cardTarget ? speakers.find((speaker) => speaker.label === cardTarget.speaker)?.count : undefined}
+        lineCount={cardTarget ? speakers.find(({ label }) => speakerKey(label) === speakerKey(cardTarget.speaker))?.count
+          ?? meeting.speaker_label_counts?.find(({ label }) => label === cardTarget.speaker)?.count : undefined}
         onIdentify={(speaker, segmentId) => setIdentity({ speaker, transcriptId: segmentId || null })}
         onMerge={(speaker) => setIdentity({ speaker, transcriptId: null })}
         onMarkMe={markMe}

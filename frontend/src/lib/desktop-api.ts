@@ -49,7 +49,13 @@ export async function serverCommand(command:string,args:Record<string,any>={}){
  if(REMOTE_WORKSPACE_COMMANDS.has(command))return remoteWorkspaceCommand(command,args,session,allMeetings,edit);
  switch(command){
  case 'api_get_meetings':return (await allMeetings()).map(m=>({...m,summary_data:JSON.stringify(object(m.content.metadata).summary_preview??parseSummaryData(m.content.summary)??{}),named_participants:[...new Set((m.overview?.participants??transcripts(m)).map(t=>t.speaker).filter(s=>s&&!/^(Guest|Speaker)\s*\d*$/i.test(s)))]}));
- case 'api_get_meeting':case 'api_get_meeting_metadata':{const m=await meeting();return {...m,updated_at:m.created_at,speakers:[...new Set(transcripts(m).map(t=>t.speaker).filter(Boolean))],transcripts:transcripts(m)};}
+ case 'api_get_meeting':case 'api_get_meeting_metadata':{
+  const m=await meeting();const rows=transcripts(m);const counts=new Map<string,number>();
+  // This API response contains the entire server transcript, independent of the
+  // UI's loaded page. Keep overlap labels intact for the shared roster reducer.
+  for(const row of rows){const label=row.speaker?.trim();if(label)counts.set(label,(counts.get(label)??0)+1);}
+  return {...m,updated_at:m.created_at,speakers:[...counts.keys()],speaker_label_counts:Array.from(counts,([label,count])=>({label,count})),transcripts:rows};
+ }
  case 'api_get_meeting_transcripts':{const rows=transcripts(await meeting());const offset=args.offset??0;return {transcripts:rows.slice(offset,offset+(args.limit??100)),total_count:rows.length,has_more:offset+(args.limit??100)<rows.length};}
  case 'api_get_summary':{const m=await meeting();const result=summary(m);const jobs=await request<any[]>('api/v1/jobs');const job=jobs.filter(j=>j.meeting_id===m.id&&j.kind==='summary').sort((a,b)=>b.created_at-a.created_at)[0];return {...result,status:job&&['queued','running'].includes(job.state)?'processing':job?.state==='failed'?'failed':result.status,error:job?.error,process_id:job?.id};}
  case 'api_get_meeting_summary_language':case 'api_get_meeting_detected_summary_language':{const m=await meeting();return {language:object(m.content.metadata)[command.includes('detected')?'detected_summary_language':'summary_language']??null,storage:'metadata'};}

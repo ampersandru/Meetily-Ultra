@@ -7,7 +7,7 @@ use tauri_plugin_store::StoreExt;
 
 use crate::{
     database::{
-        models::MeetingModel,
+        models::{MeetingModel, SpeakerLabelCount},
         repositories::{
             meeting::MeetingsRepository, setting::SettingsRepository,
             transcript::TranscriptsRepository, vocabulary::VocabularyRepository,
@@ -187,6 +187,7 @@ pub struct MeetingMetadata {
     pub folder_path: Option<String>,
     #[serde(default)]
     pub speakers: Vec<String>,
+    pub speaker_label_counts: Vec<SpeakerLabelCount>,
 }
 
 /// Paginated transcripts response with total count
@@ -1159,6 +1160,8 @@ pub async fn api_get_meeting_metadata<R: Runtime>(
 
             log_info!("Successfully retrieved meeting metadata {} with {} speakers", meeting_id, speakers.len());
             Ok(MeetingMetadata {
+                speaker_label_counts: MeetingsRepository::speaker_label_counts(pool, &meeting_id)
+                    .await.map_err(|e| format!("Failed to read meeting speakers: {}", e))?,
                 id: meeting.id,
                 title: meeting.title,
                 created_at: created_at.to_rfc3339(),
