@@ -20,3 +20,15 @@ test('discovered models populate selection and manual model entry remains usable
  await act(async()=>root.findByType('form').props.onSubmit({preventDefault(){}}));expect(calls.findLast(c=>c[1]==='PUT')[2].model).toBe('custom-model');
  await act(async()=>view.unmount());
 });
+
+test('editing stays beneath the selected endpoint and submits its previous ID',async()=>{
+ const calls:any[]=[];const p={id:'old',kind:'summary',protocol:'openai',base_url:'https://provider/v1',model:'alpha',idle_seconds:300};
+ const request:any=async(path:string,method='GET',body?:any)=>{calls.push([path,method,body]);return path==='api/v1/providers'?[p]:[];};
+ let view:any;try{await act(async()=>{view=create(<ServerModels request={request}/>);});
+ await act(async()=>view.root.findAllByType('button').find((b:any)=>Array.isArray(b.props.children)&&b.props.children[0]==='old').props.onClick());
+ expect(view.root.findByType('form').parent.type).toBe('li');
+ await act(async()=>view.root.findByProps({'aria-label':'Provider ID'}).props.onChange({target:{value:'renamed'}}));
+ await act(async()=>view.root.findByType('form').props.onSubmit({preventDefault(){}}));
+ expect(calls.findLast(c=>c[1]==='PUT')[2]).toMatchObject({id:'renamed',previous_id:'old',api_key:null});
+ }finally{if(view)await act(async()=>view.unmount());}
+});

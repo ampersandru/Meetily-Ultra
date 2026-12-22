@@ -503,7 +503,7 @@ async fn list_users(
 ) -> Result<Json<Vec<User>>, ApiError> {
     app.admin(&headers).await?;
     let rows =
-        sqlx::query("SELECT id, username, role, disabled FROM users ORDER BY username LIMIT 1000")
+        sqlx::query("SELECT id, username, role, disabled FROM users WHERE id NOT IN (SELECT user_id FROM deleted_users) ORDER BY username LIMIT 1000")
             .fetch_all(&app.db)
             .await
             .map_err(internal)?;
@@ -673,7 +673,7 @@ async fn enable_user(
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     app.admin(&headers).await?;
-    let result = sqlx::query("UPDATE users SET disabled=0 WHERE id=?")
+    let result = sqlx::query("UPDATE users SET disabled=0 WHERE id=? AND id NOT IN (SELECT user_id FROM deleted_users)")
         .bind(id)
         .execute(&app.db)
         .await

@@ -124,3 +124,9 @@ CREATE TABLE IF NOT EXISTS user_storage_policy (
  owner_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
  quota_bytes INTEGER NOT NULL CHECK (quota_bytes >= 0 AND quota_bytes <= 109951162777600)
 );
+
+-- Account deletion revokes access but retains library ownership for recovery.
+CREATE TABLE IF NOT EXISTS deleted_users (
+    user_id TEXT PRIMARY KEY REFERENCES users(id),
+    deleted_at INTEGER NOT NULL
+);

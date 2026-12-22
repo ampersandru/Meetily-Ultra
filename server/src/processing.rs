@@ -176,13 +176,33 @@ async fn test_provider(State(app):State<App>,headers:HeaderMap,Json(mut p):Json<
  Ok(Json(json!({"connected":true,"models":models,"inferenceTested":visual.is_some(),"imageEmbeddingsSupported":visual.as_ref().map(|r|r.is_ok()),"imageEmbeddingError":visual.and_then(|r|r.err())})))
 }
 
+#[derive(Deserialize)]
+struct ProviderEdit {
+    #[serde(flatten)]
+    provider: Provider,
+    #[serde(default)]
+    previous_id: Option<String>,
+}
 async fn save_provider(
     State(app): State<App>,
     headers: HeaderMap,
-    Json(mut p): Json<Provider>,
+    Json(edit): Json<ProviderEdit>,
 ) -> Result<Json<Provider>, ApiError> {
     app.admin(&headers).await?;
     let _catalog = app.storage.lock().await;
+    let mut p = edit.provider;
+    let previous_id = edit.previous_id.as_deref().unwrap_or(&p.id).to_owned();
+    if edit.previous_id.is_some() {
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM model_providers WHERE id=?)")
+            .bind(&previous_id).fetch_one(&app.db).await.map_err(internal)?;
+        if !exists { return Err(ApiError(StatusCode::NOT_FOUND,"provider_not_found")); }
+    }
+    if previous_id != p.id {
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM model_providers WHERE id=?)")
+            .bind(&p.id).fetch_one(&app.db).await.map_err(internal)?;
+        if exists { return Err(ApiError(StatusCode::CONFLICT,"provider_id_already_exists")); }
+    }
+
     validate_options(&p)?;
     if !p.request.is_null() {
         return Err(invalid());
@@ -230,7 +250,7 @@ async fn save_provider(
     if p.api_key.as_deref().unwrap_or("").is_empty() {
         if let Some(old) =
             sqlx::query_scalar::<_, String>("SELECT config FROM model_providers WHERE id=?")
-                .bind(&p.id)
+                .bind(&previous_id)
                 .fetch_optional(&app.db)
                 .await
                 .map_err(internal)?
@@ -246,6 +266,11 @@ async fn save_provider(
         .bind(&p.id).bind(&p.kind).bind(serde_json::to_string(&p).map_err(internal)?).execute(&mut *tx).await.map_err(internal)?;
     sqlx::query("DELETE FROM model_defaults WHERE provider_id=? AND kind<>?").bind(&p.id).bind(&p.kind).execute(&mut *tx).await.map_err(internal)?;
     sqlx::query("INSERT INTO model_defaults (kind,provider_id) VALUES (?,?) ON CONFLICT(kind) DO UPDATE SET provider_id=excluded.provider_id").bind(&p.kind).bind(&p.id).execute(&mut *tx).await.map_err(internal)?;
+    if previous_id != p.id {
+        sqlx::query("UPDATE model_defaults SET provider_id=? WHERE provider_id=?").bind(&p.id).bind(&previous_id).execute(&mut *tx).await.map_err(internal)?;
+        sqlx::query("DELETE FROM model_defaults WHERE provider_id=? AND kind<>?").bind(&p.id).bind(&p.kind).execute(&mut *tx).await.map_err(internal)?;
+        sqlx::query("DELETE FROM model_providers WHERE id=?").bind(&previous_id).execute(&mut *tx).await.map_err(internal)?;
+    }
     tx.commit().await.map_err(internal)?;
     p.api_key = None;
     Ok(Json(p))

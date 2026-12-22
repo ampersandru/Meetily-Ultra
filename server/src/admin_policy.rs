@@ -24,7 +24,9 @@ use axum::{
 };
 use serde::Deserialize;
 pub fn routes() -> Router<App> {
-    Router::new().route("/api/v1/users/{id}/role", axum::routing::put(role))
+    Router::new()
+        .route("/api/v1/users/{id}/role", axum::routing::put(role))
+        .route("/api/v1/users/{id}", axum::routing::delete(delete_user))
 }
 #[derive(Deserialize)]
 struct Role {
@@ -58,6 +60,42 @@ async fn role(
     sqlx::query("DELETE FROM sessions WHERE user_id=? AND user_id!=?")
         .bind(id)
         .bind(admin.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn delete_user(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let admin = app.admin(&headers).await?;
+    if admin.id == id {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "cannot_delete_self"));
+    }
+    let _guard = app.storage.lock().await;
+    let mut tx = app.db.begin().await.map_err(internal)?;
+    if sqlx::query("UPDATE users SET disabled=1 WHERE id=?")
+        .bind(&id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?
+        .rows_affected()
+        == 0
+    {
+        return Err(ApiError(StatusCode::NOT_FOUND, "user_not_found"));
+    }
+    sqlx::query("INSERT OR IGNORE INTO deleted_users(user_id,deleted_at) VALUES(?,?)")
+        .bind(&id)
+        .bind(crate::now())
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    sqlx::query("DELETE FROM sessions WHERE user_id=?")
+        .bind(&id)
         .execute(&mut *tx)
         .await
         .map_err(internal)?;

@@ -166,3 +166,35 @@ large mixed files, quota/disk-full recovery and two-client/account switching. Mo
 accuracy, physical capture and macOS/Linux migration cleanup remain unqualified by
 these synthetic Windows checks. Per-account private endpoint catalogs and a unified
 standalone Local endpoint catalog are not introduced by this shared server catalog.
+
+## Endpoint and user editor follow-up
+
+Task dropdowns use separate spaced labels and rounded bordered controls. Browser
+settings navigation writes the active category to the URL, so returning to Remote
+AI works after changing categories instead of retaining a stale remote query.
+Endpoint/user edit forms render directly beneath the selected row; user policy,
+role and optional password changes share bottom Save/Cancel controls.
+
+Provider edits accept optional `previous_id`. Renaming checks for collisions under
+the catalog lock, preserves credentials only for an unchanged address/protocol,
+and atomically updates provider JSON and defaults. Queued job snapshots are not
+rewritten. Endpoint discovery uses the original identity to access its saved key.
+
+DELETE `/api/v1/users/{id}` is administrator-only and prevents self-deletion. It
+revokes sessions, disables access and records a durable tombstone, excluding the
+account from the list and preventing re-enable. Owned files and the reserved
+username remain for recovery; the UI confirmation states this retention. This is
+account removal, not a filesystem purge. Existing enable/disable routes remain
+compatible for accounts without tombstones. Policy/role/password saves use their
+existing separate API transactions, so a later failure may leave earlier fields
+saved and is displayed for retry.
+
+Targeted editor tests cover inline placement, rename payload, combined policy
+save and removal. Server tests cover rename/default/key preservation, collisions,
+changed-address key isolation, deletion authorization, session revocation and
+re-enable rejection. The local CUDA package now uses the original production
+identity and production `paths.rs` (`data` beside the executable, otherwise the
+OS Meetily Ultra directory), without Test identity/data overrides. No existing
+library is copied or deleted while building.
+
+Qualification for this follow-up: 97 default server tests passed (9 opt-in tests remained ignored); 12 targeted frontend tests in five isolated files, TypeScript, and the production shared web export passed. A navigation regression covers leaving Remote AI and returning through the task management links. No live account deletion or private media was used.
