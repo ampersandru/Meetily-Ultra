@@ -22,22 +22,29 @@ pub fn routes() -> Router<App> {
         .route("/api/v1/audio-compression/jobs", get(jobs).post(bulk))
         .route("/api/v1/audio-compression/clear", post(clear))
 }
-async fn schema(app: &App) -> Result<(), ApiError> {
+pub(crate) async fn schema(app: &App) -> Result<(), ApiError> {
     sqlx::query("CREATE TABLE IF NOT EXISTS audio_compression_jobs(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,meeting_id TEXT NOT NULL,state TEXT NOT NULL,payload TEXT NOT NULL,error TEXT,created_at INTEGER NOT NULL)").execute(&app.db).await.map_err(internal)?;
     sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS compression_active_meeting ON audio_compression_jobs(owner_id,meeting_id) WHERE state IN ('queued','running')").execute(&app.db).await.map_err(internal)?;
     Ok(())
 }
 async fn settings(app: &App, owner: &str) -> Result<Settings, ApiError> {
     let raw:Option<String>=sqlx::query_scalar("SELECT payload FROM workspace_documents WHERE owner_id=? AND kind='preferences' AND id='audio-compression'").bind(owner).fetch_optional(&app.db).await.map_err(internal)?;
-    raw.map(|s| serde_json::from_str(&s).map_err(internal))
-        .unwrap_or(Ok(Settings::default()))
+    let mut options: Settings = raw
+        .map(|s| serde_json::from_str(&s).map_err(internal))
+        .unwrap_or(Ok(Settings::default()))?;
+    if crate::admin_policy::compression_required(app, owner).await? {
+        options.enabled = true;
+    }
+    Ok(options)
 }
 async fn read_settings(
     State(app): State<App>,
     headers: HeaderMap,
-) -> Result<Json<Settings>, ApiError> {
+) -> Result<Json<Value>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
-    Ok(Json(settings(&app, &user.id).await?))
+    let mut value = serde_json::to_value(settings(&app, &user.id).await?).map_err(internal)?;
+    value["required"] = json!(crate::admin_policy::compression_required(&app, &user.id).await?);
+    Ok(Json(value))
 }
 async fn save_settings(
     State(app): State<App>,
@@ -45,6 +52,12 @@ async fn save_settings(
     Json(input): Json<Settings>,
 ) -> Result<Json<Settings>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
+    if !input.enabled && crate::admin_policy::compression_required(&app, &user.id).await? {
+        return Err(ApiError(
+            axum::http::StatusCode::FORBIDDEN,
+            "compression_required_by_administrator",
+        ));
+    }
     input.validate().map_err(|_| {
         ApiError(
             axum::http::StatusCode::BAD_REQUEST,
@@ -278,6 +291,104 @@ pub async fn worker(app: App) {
 #[cfg(test)]
 mod fixture_tests {
     use super::*;
+    #[tokio::test]
+    #[ignore = "requires MEETILY_FFMPEG_BIN; generated streaming and short audio only"]
+    async fn unknown_duration_and_short_audio_use_decoded_timestamps() {
+        let ffmpeg = PathBuf::from(std::env::var_os("MEETILY_FFMPEG_BIN").expect("fixture FFmpeg"));
+        let temp = tempfile::tempdir().unwrap();
+        let streaming = temp.path().join("stream.webm");
+        let generated = tokio::process::Command::new(&ffmpeg)
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=3",
+                "-c:a",
+                "libopus",
+                "-b:a",
+                "128k",
+                "-live",
+                "1",
+            ])
+            .arg(&streaming)
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            generated.status.success(),
+            "{}",
+            String::from_utf8_lossy(&generated.stderr)
+        );
+        let probe = tokio::process::Command::new(&ffmpeg)
+            .args(["-hide_banner", "-i"])
+            .arg(&streaming)
+            .args(["-t", "0", "-f", "null", "-"])
+            .output()
+            .await
+            .unwrap();
+        assert!(String::from_utf8_lossy(&probe.stderr).contains("Duration: N/A"));
+        let settings = Settings {
+            enabled: true,
+            bitrate_kbps: 32,
+            channels: 1,
+        };
+        let result = transcode(
+            &ffmpeg,
+            &streaming,
+            &temp.path().join("stream.ogg"),
+            &settings,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(result.duration > 2.9);
+        assert!(result.duration < 3.2);
+        let short = temp.path().join("short.wav");
+        assert!(tokio::process::Command::new(&ffmpeg)
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=0.02",
+                "-c:a",
+                "pcm_s16le"
+            ])
+            .arg(&short)
+            .output()
+            .await
+            .unwrap()
+            .status
+            .success());
+        let before = digest(&short).unwrap();
+        let result = transcode(&ffmpeg, &short, &temp.path().join("short.ogg"), &settings)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(result.duration > 0.);
+        assert_eq!(digest(&short).unwrap(), before);
+        let invalid = temp.path().join("invalid.wav");
+        tokio::fs::write(&invalid, b"invalid audio fixture")
+            .await
+            .unwrap();
+        assert!(transcode(
+            &ffmpeg,
+            &invalid,
+            &temp.path().join("invalid.ogg"),
+            &settings
+        )
+        .await
+        .unwrap_err()
+        .contains("No verifiable audio samples"));
+        assert_eq!(
+            tokio::fs::read(invalid).await.unwrap(),
+            b"invalid audio fixture"
+        );
+    }
+
     #[tokio::test]
     #[ignore = "requires MEETILY_FFMPEG_BIN; generated sine audio only"]
     async fn opus_fixture_roundtrip_preserves_originals_receipts_and_recovers_swaps() {

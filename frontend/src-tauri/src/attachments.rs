@@ -227,6 +227,10 @@ pub(crate) async fn transfer_sources(pool:&SqlitePool,meeting_id:&str)->std::res
         files.push((format!("attachment:{id}"),attachment.filename,path));
     }Ok(files)
 }
+pub(crate) async fn transfer_group_sources(pool:&SqlitePool,group_id:&str)->std::result::Result<Vec<(PathBuf,bool)>,String>{
+ let ids=sqlx::query_scalar::<_,String>("SELECT id FROM attachments WHERE group_id=? ORDER BY id").bind(group_id).fetch_all(pool).await.map_err(|e|e.to_string())?;
+ let mut files=vec![];for id in ids{let a=get(pool,&id).await.map_err(|e|e.to_string())?;let p=source(&a).map_err(|e|e.to_string())?;files.push((p,a.ai_enabled));}Ok(files)
+}
 async fn exists(pool: &SqlitePool) -> Result<bool> {
     Ok(
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='attachments')")

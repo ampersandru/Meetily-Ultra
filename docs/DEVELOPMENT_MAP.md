@@ -36,6 +36,9 @@ Local-to-server migration, conflict-safe replacement, verified local cleanup,
 Opus maintenance and media preview/search contracts are owned by
 [MEETING_MIGRATION_AND_COMPRESSION.md](MEETING_MIGRATION_AND_COMPRESSION.md).
 Read it before changing their queues, file swaps or account-scoped routes.
+Per-meeting maintenance/status, Activity presentation, migration inclusion choices,
+Remote AI task defaults and Admin policy are owned by
+[SERVER_MAINTENANCE_AND_SETTINGS.md](SERVER_MAINTENANCE_AND_SETTINGS.md).
 
 ## 1. Keep these three responsibilities separate
 

@@ -13,7 +13,7 @@ import { ThemePicker } from "@/components/settings/ThemePicker"
 
 import { useTranscriptLeftAligned, useTranscriptHideSpeakerDots } from "@/lib/transcript-layout"
 
-export function PreferenceSettings() {
+export function PreferenceSettings({afterIdentity}:{afterIdentity?:React.ReactNode}={}) {
   const [leftAligned, setLeftAligned] = useTranscriptLeftAligned();
   const [hideSpeakerDots, setHideSpeakerDots] = useTranscriptHideSpeakerDots();
   const {
@@ -198,7 +198,7 @@ export function PreferenceSettings() {
 
   return (
     <div className="space-y-6">
-      <FeatureSettingsSwitch feature="transcriptScrubbing" title="Waveform scrubbing" description="Show the waveform in the meeting player and seek to where people speak. Enabled by default." />
+
       {/* Appearance / Theme Section */}
       <div className="rounded-2xl border border-af-border bg-af-panel-2/40 p-5">
         <h3 className="text-[15px] font-semibold text-af-text mb-1">Theme</h3>
@@ -231,6 +231,8 @@ export function PreferenceSettings() {
         />
       </div>
 
+      {afterIdentity}
+      <FeatureSettingsSwitch feature="transcriptScrubbing" title="Waveform scrubbing" description="Show the waveform in the meeting player and seek to where people speak. Enabled by default." />
       {/* Notifications Section */}
       <div className="rounded-2xl border border-af-border bg-af-panel-2/40 p-5">
         <div className="flex items-center justify-between">

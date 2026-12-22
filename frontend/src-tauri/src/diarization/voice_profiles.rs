@@ -1483,9 +1483,12 @@ mod tests {
 }
 
 /// Explicit publication reads local storage even if recognition is disabled.
-pub fn export_profile(person_id:&str)->Result<VoiceProfile,String>{
+pub fn export_profiles()->Result<Vec<VoiceProfile>,String>{
  let _guard=PROFILE_WRITE.lock().map_err(|_|"Voice profile lock poisoned")?;
- load().map_err(|e|e.to_string())?.into_iter().find(|p|p.person_id==person_id).ok_or("Local voice profile not found".into())
+ load().map_err(|e|e.to_string())
+}
+pub fn export_profile(person_id:&str)->Result<VoiceProfile,String>{
+ export_profiles()?.into_iter().find(|p|p.person_id==person_id).ok_or("Local voice profile not found".into())
 }
 
 /// Manual connected-client learning uses the same local WeSpeaker worker, but

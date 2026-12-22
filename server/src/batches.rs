@@ -21,6 +21,8 @@ struct Options {
     summary: bool,
     #[serde(default)]
     reindex: bool,
+    #[serde(default)]
+    compress: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -79,7 +81,7 @@ async fn status(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value
         }
     }
     let has = |kind: &str| rows.iter().any(|r| r.get::<String, _>("kind") == kind);
-    let options = json!({"transcribe":has("stt"),"speakers":has("voice"),"summary":has("summary"),"reindex":has("embed")||has("attachment")});
+    let options = json!({"transcribe":has("stt"),"speakers":has("voice"),"summary":has("summary"),"reindex":has("embed")||has("attachment"),"compress":has("compress")});
     Ok(Json(
         json!({"running":running,"entries":entries,"options":options}),
     ))
@@ -110,6 +112,7 @@ async fn start(
         ("voice", plan.options.speakers),
         ("summary", plan.options.summary),
         ("embed", plan.options.reindex),
+        ("compress", plan.options.compress),
     ]
     .into_iter()
     .filter_map(|(k, v)| v.then_some(k))
@@ -188,7 +191,8 @@ async fn tick(app: &App) -> Result<(), ApiError> {
         let target: String = step.get("target");
         let kind: String = step.get("kind");
         let child: Option<String> = step.get("job_id");
-        let table = if kind == "attachment" {
+        if kind=="compress" {crate::audio_compression::schema(app).await?;}
+        let table = if kind=="compress" {"audio_compression_jobs"} else if kind == "attachment" {
             "attachment_jobs"
         } else {
             "processing_jobs"
@@ -230,6 +234,11 @@ async fn tick(app: &App) -> Result<(), ApiError> {
         }
         let pending:bool=sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE {}=? AND state IN ('queued','running','cancel_requested'))",if kind=="attachment"{"asset_id"}else{"meeting_id"})).bind(&target).fetch_one(&app.db).await.map_err(internal)?;
         if pending {
+            continue;
+        }
+        if kind=="compress" {
+            let child=crate::meeting_status::queue_compression(app,&owner,&target).await?;
+            sqlx::query("UPDATE batch_steps SET state='running',job_id=? WHERE ordinal=?").bind(child).bind(ordinal).execute(&app.db).await.map_err(internal)?;
             continue;
         }
         let eligible_asset = if kind == "attachment" {

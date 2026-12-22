@@ -32,6 +32,7 @@ export function BatchActionsDialog({
     speakers: false,
     summary: false,
     reindex: false,
+    compress: false,
   });
   const [status, setStatus] = useState<Status | null>(null);
   const [starting, setStarting] = useState(false);
@@ -81,6 +82,7 @@ export function BatchActionsDialog({
               ['speakers', isRemoteLibrary()?'Match names using server voice profiles':'Re-identify speakers'],
               ['summary', 'Rerun AI summary + recreate action items'],
               ['reindex', 'Reindex selected meetings'],
+              ['compress', 'Compress Audio using saved Opus settings'],
             ] as const
           ).map(([key, label]) => (
             <label key={key} className="flex items-center gap-3 text-sm">
@@ -97,7 +99,7 @@ export function BatchActionsDialog({
           ))}
         </div>
         <p className="text-xs text-af-text-3">
-          Runs transcription, speakers, summary, then search indexing. Edited or completed action
+          Runs transcription, speakers, summary, search indexing, then audio compression. Edited or completed action
           items are kept. Closing this dialog does not stop the batch.
         </p>
         {status && status.entries.length > 0 && (

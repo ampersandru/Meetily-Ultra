@@ -44,7 +44,7 @@ async fn policy(app: &App, id: &str) -> Result<Value, ApiError> {
             .fetch_optional(&app.db)
             .await
             .map_err(internal)?;
-    Ok(json!({"quota_bytes":quota(app,id).await?,"custom_quota_bytes":custom}))
+    Ok(json!({"quota_bytes":quota(app,id).await?,"custom_quota_bytes":custom,"require_compression":crate::admin_policy::compression_required(app,id).await?}))
 }
 async fn read(
     State(app): State<App>,
@@ -58,6 +58,7 @@ async fn read(
 #[serde(deny_unknown_fields)]
 struct Update {
     quota_bytes: Option<u64>,
+    #[serde(default)] require_compression: Option<bool>,
 }
 async fn write(
     State(app): State<App>,
@@ -72,14 +73,17 @@ async fn write(
     // Same owner as reservation checks: a quota change and an admission cannot race.
     let _guard = app.storage.lock().await;
     policy(&app, &id).await?;
+    let mut tx=app.db.begin().await.map_err(internal)?;
     if let Some(bytes) = input.quota_bytes {
-        sqlx::query("INSERT INTO user_storage_policy(owner_id,quota_bytes) VALUES(?,?) ON CONFLICT(owner_id) DO UPDATE SET quota_bytes=excluded.quota_bytes").bind(&id).bind(bytes as i64).execute(&app.db).await.map_err(internal)?;
+        sqlx::query("INSERT INTO user_storage_policy(owner_id,quota_bytes) VALUES(?,?) ON CONFLICT(owner_id) DO UPDATE SET quota_bytes=excluded.quota_bytes").bind(&id).bind(bytes as i64).execute(&mut *tx).await.map_err(internal)?;
     } else {
         sqlx::query("DELETE FROM user_storage_policy WHERE owner_id=?")
             .bind(&id)
-            .execute(&app.db)
+            .execute(&mut *tx)
             .await
             .map_err(internal)?;
     }
+    if let Some(required)=input.require_compression{sqlx::query("INSERT INTO user_compression_policy(owner_id,required) VALUES(?,?) ON CONFLICT(owner_id) DO UPDATE SET required=excluded.required").bind(&id).bind(required).execute(&mut *tx).await.map_err(internal)?;}
+    tx.commit().await.map_err(internal)?;
     Ok(Json(policy(&app, &id).await?))
 }

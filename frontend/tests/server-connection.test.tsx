@@ -34,11 +34,9 @@ test('address and login use native IPC, secrets clear, only public profile is sa
   expect([...stored.values()]).toEqual([JSON.stringify({address:admin.address,username:'admin'})]);
   expect(JSON.stringify(root.toJSON())).not.toContain('test-private-password');
   expect(JSON.stringify(root.toJSON())).toContain('Native audio capture stays on this computer.');
-  await fill('server-new-username','alice');await fill('server-new-password','test-alice-password');
-  await submit();
-  expect(calls).toContainEqual(['create_meetily_server_user',{username:'alice',password:'test-alice-password',role:'member'}]);
-  expect(field('server-new-password').props.value).toBe('');
-  expect(JSON.stringify(root.toJSON())).toContain('Created alice.');
+  expect(root.root.findAllByType('form')).toHaveLength(0);
+  expect(root.root.findAllByType('button').some(b=>b.props.children==='Manage users in Admin')).toBe(true);
+  expect(calls.some(([name])=>name==='create_meetily_server_user'||name==='list_meetily_server_users')).toBe(false);
   fail=true;
   await act(async()=>root.root.findAllByType('button').find(b=>b.props.children==='Sign out')!.props.onClick());
   expect(field('meetily-server-password').props.value).toBe('');

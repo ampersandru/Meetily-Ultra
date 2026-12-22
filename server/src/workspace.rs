@@ -147,6 +147,11 @@ async fn write(
         let settings:crate::index_settings::Settings=serde_json::from_value(doc.data.clone()).map_err(|_|invalid())?;
         if !settings.valid(){return Err(invalid());}
     }
+    if category=="preferences"&&id=="audio-compression"{
+        let options:meetily_server_client::audio_compression::Settings=serde_json::from_value(doc.data.clone()).map_err(|_|invalid())?;
+        options.validate().map_err(|_|invalid())?;
+        if !options.enabled&&crate::admin_policy::compression_required(&app,&user.id).await?{return Err(ApiError(StatusCode::FORBIDDEN,"compression_required_by_administrator"));}
+    }
     let max_bytes = if category == "voice_profiles" {
         48_000
     } else {

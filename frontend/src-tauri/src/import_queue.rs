@@ -366,6 +366,7 @@ pub async fn start_import_queue<R: Runtime>(
                             speakers: false,
                             summary: options.summary,
                             reindex: options.reindex || options.index_video_frames,
+                            compress: false,
                         },
                     )
                     .await?;

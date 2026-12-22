@@ -381,7 +381,7 @@ pub async fn transcribe_youtube_url_command<R: Runtime>(
     crate::activity::checkpoint().await.map_err(|e|e.to_string())?;
     if options.summary || options.reindex || options.index_video_frames {
       activity.stage("Summary / indexing");
-      Box::pin(crate::meeting_batch::run_meeting(&app_clone,&result.meeting_id,&crate::meeting_batch::BatchOptions{transcribe:false,speakers:false,summary:options.summary,reindex:options.reindex||options.index_video_frames})).await?;
+      Box::pin(crate::meeting_batch::run_meeting(&app_clone,&result.meeting_id,&crate::meeting_batch::BatchOptions{transcribe:false,speakers:false,summary:options.summary,reindex:options.reindex||options.index_video_frames,compress:false})).await?;
     }
     Ok(result)
 

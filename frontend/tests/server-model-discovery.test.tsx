@@ -7,13 +7,15 @@ test('discovered models populate selection and manual model entry remains usable
  const request:any=async(path:string,method:string,body:any)=>{calls.push([path,method,body]);if(path==='api/v1/providers/test'){if(fail)throw new Error('Discovery unsupported');return {models:['alpha','beta']};}return [];};
  let view:any;await act(async()=>{view=create(<ServerModels request={request} task="summary"/>);});
  const root=view.root;
+ const add=()=>root.findAllByType('button').find((n:any)=>n.props.children==='Add endpoint');
+ expect(root.findAllByType('form')).toHaveLength(0);await act(async()=>add().props.onClick());
  await act(async()=>{root.findAllByType('input').find((n:any)=>n.props.type==='url').props.onChange({target:{value:'https://provider/v1'}});});
  const probe=()=>root.findAllByType('button').find((n:any)=>n.props.children==='Test endpoint & list models');
  await act(async()=>{probe().props.onClick();});
  const choice=root.findAllByType('select').find((n:any)=>n.findAllByType('option').some((o:any)=>o.props.value==='beta'));
  expect(choice).toBeDefined();await act(async()=>choice.props.onChange({target:{value:'beta'}}));
  await act(async()=>root.findByType('form').props.onSubmit({preventDefault(){}}));expect(calls.findLast(c=>c[1]==='PUT')[2].model).toBe('beta');
- fail=true;await act(async()=>probe().props.onClick());
+ fail=true;await act(async()=>add().props.onClick());await act(async()=>probe().props.onClick());
  const manual=root.findAllByType('input').find((n:any)=>n.props.maxLength===256);await act(async()=>manual.props.onChange({target:{value:'custom-model'}}));
  await act(async()=>root.findByType('form').props.onSubmit({preventDefault(){}}));expect(calls.findLast(c=>c[1]==='PUT')[2].model).toBe('custom-model');
  await act(async()=>view.unmount());

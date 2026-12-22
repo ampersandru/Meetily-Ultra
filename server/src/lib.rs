@@ -1,3 +1,6 @@
+mod model_catalog;
+mod admin_policy;
+pub mod meeting_status;
 mod storage_policy;
 mod account_preferences;
 mod audio;
@@ -115,6 +118,8 @@ struct CreateUser {
     username: String,
     password: String,
     role: String,
+    #[serde(default)] quota_bytes: Option<u64>,
+    #[serde(default)] require_compression: bool,
 }
 
 fn username(value: &str) -> Result<String, ApiError> {
@@ -293,6 +298,9 @@ pub fn router(app: App) -> Router {
         .merge(library::routes())
         .merge(processing::routes())
         .merge(audio_compression::routes())
+        .merge(meeting_status::routes())
+        .merge(model_catalog::routes())
+        .merge(admin_policy::routes())
         .merge(visual::routes())
         .merge(account_preferences::routes())
         .merge(storage_policy::routes())
@@ -512,7 +520,10 @@ async fn create_user(
     if !["admin", "member"].contains(&input.role.as_str()) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_role"));
     }
+    if input.quota_bytes.is_some_and(|q|q>100*1024_u64.pow(4)){return Err(ApiError(StatusCode::BAD_REQUEST,"quota_exceeds_100tib"));}
+    admin_policy::schema(&app.db).await?;
     let hash = app.hash(input.password).await?;
+    let mut tx=app.db.begin().await.map_err(internal)?;
     let user = User {
         id: Uuid::new_v4().to_string(),
         username: name,
@@ -524,7 +535,7 @@ async fn create_user(
         .bind(&user.username)
         .bind(hash)
         .bind(&user.role)
-        .execute(&app.db)
+        .execute(&mut *tx)
         .await
         .map_err(|e| {
             if e.as_database_error()
@@ -535,6 +546,9 @@ async fn create_user(
                 internal(e)
             }
         })?;
+    if let Some(q)=input.quota_bytes{sqlx::query("INSERT INTO user_storage_policy(owner_id,quota_bytes) VALUES(?,?)").bind(&user.id).bind(q as i64).execute(&mut *tx).await.map_err(internal)?;}
+    sqlx::query("INSERT INTO user_compression_policy(owner_id,required) VALUES(?,?)").bind(&user.id).bind(input.require_compression).execute(&mut *tx).await.map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
     Ok((StatusCode::CREATED, Json(user)))
 }
 async fn disable_user(

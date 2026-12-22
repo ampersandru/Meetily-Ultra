@@ -11,6 +11,7 @@ mock.module('@/lib/server-api',()=>({isNative:()=>false,connectionScope:(s:any)=
  calls.push({owner:s.user.id,path,method,body});
  if(path==='api/v1/audio-compression/settings')return method==='GET'?{enabled:false,bitrateKbps:64,channels:2}:{};
  if(path==='api/v1/audio-compression/jobs')return {queued:3};
+ if(path==='api/v1/storage-usage')return {reserved_bytes:0,uploaded_bytes:0,pending_bytes:0,trashed_bytes:0,quota_bytes:50000};
  if(path==='api/v1/workspace/preferences/profile')return {data:{userName:'Admin'},revision:1};
  return {};
 }}}));
@@ -28,6 +29,7 @@ test('the server-rendered General view exposes compression, saves the account po
  try{
   await act(async()=>{root=create(<ServerSettings/>);});
   expect(JSON.stringify(root.toJSON())).toContain('Audio compression');
+  const output=JSON.stringify(root.toJSON());expect(output.indexOf('Theme')).toBeLessThan(output.indexOf('Your name'));expect(output.indexOf('Your name')).toBeLessThan(output.indexOf('Audio compression'));
   expect(calls).toContainEqual({owner:'account-a',path:'api/v1/audio-compression/settings',method:'GET',body:undefined});
   expect(root.root.findAllByProps({'aria-label':'Audio compression storage'})).toHaveLength(0);
   await act(async()=>{root.root.findByProps({'aria-label':'Opus bitrate'}).props.onChange({target:{value:'32'}});root.root.findByProps({'aria-label':'Opus channels'}).props.onChange({target:{value:'1'}});});

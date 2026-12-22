@@ -1,3 +1,4 @@
+mod local_storage;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex as StdMutex;
@@ -699,6 +700,7 @@ pub fn run() {
             server_connection::cache_meetily_server_asset,
             server_files::upload_meetily_attachments,
             server_files::open_meetily_server_asset,
+            local_storage::get_local_storage_usage,
             audio_compression::get_audio_compression_settings,
             audio_compression::save_audio_compression_settings,
             audio_compression::queue_audio_compression,

@@ -126,3 +126,20 @@ Implementation/ownership and fixture coverage: [feature note](MEETING_MIGRATION_
       already-Opus skips, smaller-output policy and subsequent playback/voice/STT.
 - [ ] P3 long migration/disk-full interruption and Opus swap recovery on Unraid,
       macOS/Linux and real heterogeneous media; abandoned upload generation cleanup.
+
+## Latest maintenance/settings acceptance
+
+Source contracts and fixture limits: [SERVER_MAINTENANCE_AND_SETTINGS.md](SERVER_MAINTENANCE_AND_SETTINGS.md).
+
+- [ ] P1 meeting status Run/Redo/cancel/history and logical size breakdown on browser
+      and Windows; compress one meeting and compression-only batches.
+- [ ] P1 Admin user creation/edit/reset, quota and required automatic compression;
+      verify member/account isolation and session revocation on two actual clients.
+- [ ] P2 streamed/very short real recordings after decoded-duration fallback;
+      active-first Activity, MB savings and queued jobs without progress bars.
+- [ ] P2 opt-in groups/attachments/profiles migration, disabled AI selection,
+      existing server profile retention and excluded-file local cleanup warnings.
+- [ ] P2 shared Remote AI endpoint add/edit/delete/discovery and task selectors,
+      Local/Server transcription choices and local-only hosting visibility.
+- [ ] P3 native group-layout migration and paged large catalog migration;
+      per-account private/standalone Local endpoint catalogs remain separate work.

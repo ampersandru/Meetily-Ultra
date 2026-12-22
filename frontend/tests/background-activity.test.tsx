@@ -54,6 +54,8 @@ test("expanded right activity panel shows progress/queue controls; minimizing do
   ).toBeDefined();
   await act(async()=>root.root.findByProps({"aria-label":"Background processes"}).findAllByType("button").find((b:any)=>b.props.children==="Clear finished").props.onClick());
   expect(calls.some(([name])=>name==="clear_background_activity")).toBe(true);
+  expect(root.root.findAllByProps({"aria-label":"Queued import progress"})).toHaveLength(0);
+  expect(root.root.findByProps({"aria-label":"Background processes"}).findAllByType('li')[0].findByType('strong').props.children).toBe('Video');
   expect(
     root.root.findByProps({ "aria-label": "Video progress" }).props[
       "aria-valuenow"

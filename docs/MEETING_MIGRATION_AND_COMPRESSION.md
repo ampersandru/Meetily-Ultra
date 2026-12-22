@@ -55,21 +55,20 @@ Completed migration staging payloads and receipts are released after the durable
 completion checkpoint, so the underlying 200-transfer staging ceiling does not
 limit a long sequential migration. Failed staged generations remain available for
 retry; automatic garbage collection of abandoned conflict generations is still
-open. Preflight conflicts reserve no upload payload. Group-owned attachments,
-local biometric profiles/private contact notes and custom local group layouts are
-not migrated by this meeting queue.
+open. Preflight conflicts reserve no upload payload. Group-owned attachments and compatible aggregate speaker profiles now have explicit
+inclusion options, described in [the settings/maintenance follow-up](SERVER_MAINTENANCE_AND_SETTINGS.md).
+Private contact notes and custom local group layouts are not copied.
 
 ## Settings view ownership
 
-`SharedServerLayout` replaces `/settings` children with `ServerSettings` when using
-an authenticated server library. Browser and connected desktop controls therefore
-must be composed into `ServerSettings`, not only `app/settings/page.tsx` (the local
-library page). Both General views include the shared compression and native-only
-migration components. `server-general-compression.test.tsx` renders the actual
-server settings view, verifies account-scoped preference reads/writes, and requires
-bulk confirmation before queue admission. The aaee8415 browser bundle contained the
-controls in its unused page chunk but omitted them from the rendered server view;
-this follow-up fixes that composition error without a database change.
+Browser `SharedServerLayout` replaces `/settings` children with `ServerSettings`.
+An authenticated native desktop uses `app/settings/page.tsx` with its connected
+library branch. Both General views compose the shared compression and native-only
+migration components. Changing the unused browser page chunk alone does not change
+the rendered browser controls; this caused the aaee8415 visibility regression.
+`server-general-compression.test.tsx` renders the real browser settings view and
+verifies preference writes and explicit bulk confirmation. Both renderers are
+updated in the [settings/maintenance follow-up](SERVER_MAINTENANCE_AND_SETTINGS.md).
 
 ## Opus settings and lifecycle
 
@@ -173,3 +172,11 @@ retranscription/voice learning after compression. macOS/Linux capture and native
 cleanup, Unraid filesystems and large heterogeneous audio have not been qualified
 by these synthetic Windows fixtures. No installation, server deployment or public
 release is implied by a successful local test/build.
+
+## Meeting maintenance and settings follow-up
+
+[SERVER_MAINTENANCE_AND_SETTINGS.md](SERVER_MAINTENANCE_AND_SETTINGS.md) owns
+per-meeting/batch compression, action status/size reporting, decoded duration
+fallback, Activity ordering/MB units, migration inclusion options, Remote AI
+endpoint/default management and administrator account policy. These are source
+changes requiring server and desktop rebuilds; they do not deploy themselves.

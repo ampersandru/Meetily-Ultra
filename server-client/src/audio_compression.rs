@@ -54,6 +54,15 @@ fn duration(text: &str) -> Option<f64> {
     let n = h * 3600. + m * 60. + s;
     (n.is_finite() && n > 0.).then_some(n)
 }
+fn decoded_duration(progress: &str) -> Option<f64> {
+    progress
+        .lines()
+        .filter_map(|line| line.strip_prefix("out_time_us="))
+        .filter_map(|v| v.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v > 0.)
+        .max_by(f64::total_cmp)
+        .map(|v| v / 1_000_000.)
+}
 async fn probe(ffmpeg: &Path, path: &Path) -> Result<f64, String> {
     let out = tokio::time::timeout(
         std::time::Duration::from_secs(60),
@@ -66,7 +75,46 @@ async fn probe(ffmpeg: &Path, path: &Path) -> Result<f64, String> {
     .await
     .map_err(|_| "Audio probe timed out")?
     .map_err(|e| e.to_string())?;
-    duration(&String::from_utf8_lossy(&out.stderr)).ok_or("Cannot verify audio duration".into())
+    if let Some(seconds) = duration(&String::from_utf8_lossy(&out.stderr)) {
+        return Ok(seconds);
+    }
+    // Streamed WebM and some short captures have no container duration. Decode
+    // timestamps instead of guessing from file size or transcript length.
+    let decoded = tokio::time::timeout(
+        std::time::Duration::from_secs(1800),
+        command(ffmpeg)
+            .args(["-hide_banner", "-nostdin", "-v", "error", "-xerror", "-i"])
+            .arg(path)
+            .args([
+                "-map",
+                "0:a:0",
+                "-vn",
+                "-threads",
+                "1",
+                "-progress",
+                "pipe:1",
+                "-nostats",
+                "-f",
+                "null",
+                "-",
+            ])
+            .output(),
+    )
+    .await
+    .map_err(|_| "Audio duration verification timed out; original retained")?
+    .map_err(|e| e.to_string())?;
+    if decoded.status.success() {
+        if let Some(seconds) = decoded_duration(&String::from_utf8_lossy(&decoded.stdout)) {
+            return Ok(seconds);
+        }
+    }
+    Err(format!(
+        "No verifiable audio samples; original retained. {}",
+        String::from_utf8_lossy(&decoded.stderr)
+            .chars()
+            .take(240)
+            .collect::<String>()
+    ))
 }
 pub fn opus_channels(path: &Path) -> Result<u8, String> {
     use std::io::Read;
@@ -251,5 +299,10 @@ mod tests {
         .is_err());
         assert_eq!(duration("Duration: 00:24:44.05, start: 0"), Some(1484.05));
         assert_eq!(duration("Duration: N/A"), None);
+        assert_eq!(
+            decoded_duration("out_time_us=0\nout_time_us=5000\nprogress=end"),
+            Some(0.005)
+        );
+        assert_eq!(decoded_duration("out_time_us=N/A\nout_time_us=0"), None);
     }
 }

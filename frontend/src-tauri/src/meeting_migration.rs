@@ -27,6 +27,22 @@ pub struct Source {
     hash: String,
 }
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MigrationOptions {
+    pub groups: bool,
+    pub attachments: bool,
+    pub voice_profiles: bool,
+}
+impl Default for MigrationOptions {
+    fn default() -> Self {
+        Self {
+            groups: true,
+            attachments: true,
+            voice_profiles: false,
+        }
+    }
+}
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Entry {
     pub id: String,
     pub destination: String,
@@ -36,6 +52,10 @@ pub struct Entry {
     pub delete_local: bool,
     pub index_after: bool,
     pub skip_conflicts: bool,
+    #[serde(default)]
+    pub options: MigrationOptions,
+    #[serde(default)]
+    excluded_assets: bool,
     pub error: Option<String>,
     pub conflicts: Vec<Conflict>,
     pub replacement: Option<Conflict>,
@@ -143,14 +163,157 @@ pub(crate) async fn signature(conn: &mut SqliteConnection, id: &str) -> Result<S
         Sha256::digest(serde_json::to_vec(&values).map_err(|e| e.to_string())?)
     ))
 }
+async fn sync_extras(
+    app: &tauri::AppHandle,
+    pool: &SqlitePool,
+    scope: &str,
+    options: &MigrationOptions,
+) -> Result<(), String> {
+    if options.groups {
+        let rows = sqlx::query("SELECT * FROM groups ORDER BY id")
+            .fetch_all(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut remote: Vec<Value> =
+            serde_json::from_value(CLIENT.request(scope, "GET", "api/v1/groups", None).await?)
+                .map_err(|e| e.to_string())?;
+        for row in rows {
+            if crate::audio::recording_commands::is_capture_busy() {
+                return Err(
+                    "Recording started; retry library migration after processing completes".into(),
+                );
+            }
+            let local_id: String = row.get("id");
+            let name: String = row.get("name");
+            let target = if let Some(g) = remote.iter().find(|g| g["name"].as_str() == Some(&name))
+            {
+                g.clone()
+            } else {
+                let mut metadata = crate::server_transfer::row_json(row);
+                metadata["migrated_local_id"] = json!(local_id);
+                metadata.as_object_mut().map(|m| m.remove("folder_path"));
+                let g = CLIENT
+                    .request(
+                        scope,
+                        "POST",
+                        "api/v1/groups",
+                        Some(json!({"name":name,"metadata":metadata})),
+                    )
+                    .await?;
+                remote.push(g.clone());
+                g
+            };
+            if options.attachments {
+                let target = target["id"]
+                    .as_str()
+                    .ok_or("Missing server group identity")?;
+                for (path, included) in
+                    crate::attachments::transfer_group_sources(pool, &local_id).await?
+                {
+                    crate::server_files::upload_meetily_attachments(
+                        app.clone(),
+                        scope.into(),
+                        "groups".into(),
+                        target.into(),
+                        Some(vec![path.to_string_lossy().into_owned()]),
+                        Some(included),
+                    )
+                    .await?;
+                }
+            }
+        }
+    }
+    if options.voice_profiles {
+        let rows = sqlx::query("SELECT id,display_name FROM people ORDER BY id")
+            .fetch_all(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut contacts: Vec<Value> = serde_json::from_value(
+            CLIENT
+                .request(scope, "GET", "api/v1/workspace/contacts", None)
+                .await?,
+        )
+        .map_err(|e| e.to_string())?;
+        // Read the aggregate file once on a blocking worker, independent of the
+        // number of contacts and whether live voice recognition is enabled.
+        let names = rows
+            .into_iter()
+            .map(|r| (r.get::<String, _>("id"), r.get::<String, _>("display_name")))
+            .collect::<std::collections::HashMap<_, _>>();
+        let profiles =
+            tokio::task::spawn_blocking(crate::diarization::voice_profiles::export_profiles)
+                .await
+                .map_err(|e| e.to_string())??;
+        for profile in profiles {
+            let name = names
+                .get(&profile.person_id)
+                .cloned()
+                .unwrap_or_else(|| profile.name.clone());
+            let matches = contacts
+                .iter()
+                .filter(|c| {
+                    c["data"]["displayName"]
+                        .as_str()
+                        .is_some_and(|n| n.eq_ignore_ascii_case(&name))
+                })
+                .collect::<Vec<_>>();
+            if matches.len() > 1 {
+                return Err(format!("Multiple server contacts named {name}; resolve the contact before retrying profile migration"));
+            }
+            let contact = if let Some(c) = matches.first() {
+                (*c).clone()
+            } else {
+                let id = uuid::Uuid::new_v4().to_string();
+                let c=CLIENT.request(scope,"PUT",&format!("api/v1/workspace/contacts/{id}"),Some(json!({"revision":0,"data":{"displayName":name,"notes":"","groups":[]}}))).await?;
+                let mut c = c;
+                c["id"] = json!(id);
+                contacts.push(c.clone());
+                c
+            };
+            let id = contact["id"]
+                .as_str()
+                .ok_or("Missing server contact identity")?;
+            let path = format!("api/v1/workspace/voice_profiles/{id}");
+            let current = CLIENT.request(scope, "GET", &path, None).await?;
+            if current["data"]["embedding"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty())
+            {
+                continue;
+            }
+            CLIENT.request(scope,"PUT",&path,Some(json!({"revision":current["revision"],"data":{"person_id":id,"name":name,"embedding":profile.embedding,"samples":profile.samples,"model":profile.model}}))).await?;
+        }
+    }
+    Ok(())
+}
 async fn run(app: &tauri::AppHandle, pool: &SqlitePool, e: &mut Entry) -> Result<(), String> {
     if CLIENT.identity().await.as_deref() != Some(&e.destination) {
         return Err("Reconnect to the migration's original server account.".into());
     }
+    if e.local_id == "@library-extras" {
+        sync_extras(app, pool, &e.destination, &e.options).await?;
+        e.state = "done".into();
+        save(pool, e).await?;
+        return Ok(());
+    }
     if e.transfer_id.is_none() {
         let _files = crate::server_transfer::PREPARE.lock().await;
-        let (mut manifest, files) =
+        let (mut manifest, mut files) =
             crate::server_transfer::migration_snapshot(pool, &e.local_id).await?;
+        if !e.options.groups {
+            manifest.group_name = None;
+        }
+        if !e.options.attachments {
+            let excluded = manifest
+                .assets
+                .iter()
+                .filter(|a| ["attachment", "image"].contains(&a.kind.as_str()))
+                .map(|a| a.key.clone())
+                .collect::<Vec<_>>();
+            e.excluded_assets = !excluded.is_empty();
+            manifest.assets.retain(|a| !excluded.contains(&a.key));
+            files.retain(|f| !excluded.contains(&f.key));
+        }
         let initial = manifest
             .content
             .metadata
@@ -296,7 +459,10 @@ async fn run(app: &tauri::AppHandle, pool: &SqlitePool, e: &mut Entry) -> Result
             ));
         }
     }
-    if e.delete_local {
+    if e.delete_local && e.excluded_assets {
+        e.error=Some("Transferred selected content; local meeting retained because attachments were excluded".into());
+    }
+    if e.delete_local && !e.excluded_assets {
         if let Err(error) = remove_local(app, pool, e).await {
             e.error = Some(format!(
                 "Transferred; local copy retained or cleanup incomplete: {error}"
@@ -502,6 +668,7 @@ pub async fn start_meetily_migration(
     delete_local: bool,
     index_after: bool,
     skip_conflicts: bool,
+    migration_options: Option<MigrationOptions>,
 ) -> Result<(), String> {
     if CLIENT.identity().await.as_deref() != Some(&destination) {
         return Err("The destination account changed".into());
@@ -527,7 +694,38 @@ pub async fn start_meetily_migration(
                 .into(),
         );
     }
+    let options = migration_options.unwrap_or_default();
     let current = entries(pool, &destination).await?;
+    if (options.groups || options.voice_profiles)
+        && !current.iter().any(|e| {
+            e.local_id == "@library-extras" && !["done", "skipped"].contains(&e.state.as_str())
+        })
+    {
+        save(
+            pool,
+            &Entry {
+                id: uuid::Uuid::new_v4().to_string(),
+                destination: destination.clone(),
+                local_id: "@library-extras".into(),
+                title: "Groups, group attachments and speaker profiles".into(),
+                state: "queued".into(),
+                delete_local: false,
+                index_after: false,
+                skip_conflicts: true,
+                options: options.clone(),
+                excluded_assets: false,
+                error: None,
+                conflicts: vec![],
+                replacement: None,
+                transfer_id: None,
+                remote_id: None,
+                signature: None,
+                sources: vec![],
+                folder: None,
+            },
+        )
+        .await?;
+    }
     let rows = sqlx::query("SELECT id,title FROM meetings ORDER BY created_at,id LIMIT 10000")
         .fetch_all(pool)
         .await
@@ -549,6 +747,8 @@ pub async fn start_meetily_migration(
             delete_local,
             index_after,
             skip_conflicts,
+            options: options.clone(),
+            excluded_assets: false,
             error: None,
             conflicts: vec![],
             replacement: None,
@@ -649,6 +849,8 @@ mod tests {
             delete_local: false,
             index_after: false,
             skip_conflicts: false,
+            options: MigrationOptions::default(),
+            excluded_assets: false,
             error: None,
             conflicts: vec![],
             replacement: None,
@@ -658,6 +860,13 @@ mod tests {
             sources: vec![],
             folder: None,
         };
+        let mut legacy = serde_json::to_value(&e).unwrap();
+        legacy.as_object_mut().unwrap().remove("options");
+        legacy.as_object_mut().unwrap().remove("excluded_assets");
+        let restored: Entry = serde_json::from_value(legacy).unwrap();
+        assert!(restored.options.groups);
+        assert!(restored.options.attachments);
+        assert!(!restored.options.voice_profiles);
         schema(&pool).await.unwrap();
         save(&pool, &e).await.unwrap();
         assert_eq!(

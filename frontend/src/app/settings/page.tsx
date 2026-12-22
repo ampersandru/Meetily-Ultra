@@ -1,4 +1,8 @@
 'use client';
+import {LocalStorageUsage} from '@/components/server/LocalStorageUsage';
+import {ServerUsers} from '@/components/server/ServerUsers';
+import {ServerModels} from '@/components/server/ServerModels';
+import {ClientTranscriptionSettings} from '@/components/server/ClientModeSettings';
 import {AudioCompressionSettings} from '@/components/server/AudioCompressionSettings';
 import {MeetingMigration} from '@/components/server/MeetingMigration';
 
@@ -12,7 +16,6 @@ import {isRemoteLibrary,librarySession} from '@/lib/library-session';
 import {serverApi} from '@/lib/server-api';
 import {ServerVoiceLab} from '@/components/server/ServerVoiceLab';
 import {ServerVoiceSettings,ServerModelSection,ServerDisplaySettings,ServerMcpSettings} from '@/components/server/ServerSettings';
-import {ServerModels} from '@/components/server/ServerModels';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { invoke } from '@/lib/desktop-api';
 import { AudioLines, Cpu, FileAudio, Fingerprint, FlaskConical, Info, Mic, Radar, Search, Settings2, Sparkles, type LucideIcon } from 'lucide-react';
@@ -42,7 +45,7 @@ import { VoiceProfilesSettings } from '@/components/VoiceProfilesSettings';
 import { LabsSettings } from '@/components/LabsSettings';
 import { AppAudioCard } from '@/components/recording/AppAudioSource';
 
-type SectionId = 'general' | 'recording' | 'transcription' | 'voices' | 'summaries' | 'search' | 'detection' | 'local' | 'labs' | 'about';
+type SectionId = 'general' | 'recording' | 'transcription' | 'voices' | 'summaries' | 'search' | 'detection' | 'remote' | 'admin' | 'local' | 'labs' | 'about';
 
 const SECTIONS: Array<{ id: SectionId; label: string; hint: string; description: string; icon: LucideIcon }> = [
   { id: 'general', label: 'General', hint: 'Theme, name, notifications', description: 'How Meetily Ultra looks, what it calls you, and where it keeps your files.', icon: Settings2 },
@@ -52,6 +55,8 @@ const SECTIONS: Array<{ id: SectionId; label: string; hint: string; description:
   { id: 'summaries', label: 'Summaries', hint: 'Model, language', description: 'Which AI model writes summaries and answers Ask AI, and in what language.', icon: Sparkles },
   { id: 'search', label: 'Indexing', hint: 'Text, images, video, OCR', description: 'Configure text, image, video frame and OCR indexing with local or remote EmbeddingGemma 2, and choose your search method.', icon: Search },
   { id: 'detection', label: 'Meeting detection', hint: 'Prompt to record', description: 'Get a prompt to record when a call starts in another app.', icon: Radar },
+  { id: 'remote', label: 'Remote AI', hint: 'Endpoint catalog', description: 'Shared server endpoints and task assignments.', icon: Cpu },
+  { id: 'admin', label: 'Admin', hint: 'Server accounts and policies', description: 'Manage users, quotas and compression requirements.', icon: Settings2 },
   { id: 'local', label: 'Local AI', hint: 'Runtime status, MCP', description: 'On-device engines for transcription, summaries, embeddings, and the local MCP server.', icon: Cpu },
   { id: 'labs', label: 'Labs', hint: 'Experimental features', description: 'Experimental features. Each stays off until you turn it on, and may change in later versions.', icon: FlaskConical },
   { id: 'about', label: 'About', hint: 'Version, updates', description: 'Version, updates and links.', icon: Info },
@@ -140,7 +145,7 @@ function SettingsInner() {
       <nav aria-label="Settings sections" className="w-60 shrink-0 overflow-y-auto border-r border-af-border px-3 pb-6 pt-8">
         <h1 className="px-3 text-lg font-semibold tracking-tight text-af-text">Settings</h1>
         <ul className="mt-4 space-y-0.5">
-          {SECTIONS.filter(section=>!helper||['general','recording','transcription','detection','search','voices','summaries','local','labs','about'].includes(section.id)).map(({ id, label, hint, icon: Icon }) => {
+          {SECTIONS.filter(section=>section.id!=='admin'||helper&&session?.user.role==='admin').filter(section=>!helper||['general','recording','transcription','detection','search','voices','summaries','remote','admin','local','labs','about'].includes(section.id)).map(({ id, label, hint, icon: Icon }) => {
             const selected = id === active;
             return (
               <li key={id}>
@@ -172,7 +177,7 @@ function SettingsInner() {
             <p className="mt-1 text-sm text-af-text-3">{section.description}</p>
           </header>
           <div className="af-settings space-y-5">
-            {active === 'general' && <><ServerConnectionSettings /><MeetingMigration /><AudioCompressionSettings />{helper && <ServerStorageUsage request={serverRequest} />}<ClientModeSettings /><HostServerSettings />{helper?<ServerDisplaySettings/>:<PreferenceSettings />}</>}
+            {active === 'general' && <>{helper?<><ServerStorageUsage request={serverRequest}/><ServerDisplaySettings/></>:<><LocalStorageUsage/><PreferenceSettings afterIdentity={<HostServerSettings/>}/></>}<ServerConnectionSettings/><MeetingMigration/><AudioCompressionSettings/></>}
             {active === 'recording' && (
               <>
                 <RecordingSettings />{helper&&<TransferCleanupSettings/>}
@@ -197,6 +202,8 @@ function SettingsInner() {
               </>
             )}
             {active === 'detection' && <MeetingDetectionSettings />}
+            {active==='remote'&&(helper?(session?.user.role==='admin'?<ServerModels request={serverRequest}/>:<p>An administrator manages the shared Remote AI endpoints.</p>):<p>Connect to your server to manage its Remote AI endpoints. Local providers remain available in the transcription, summaries and indexing sections.</p>)}
+            {active==='admin'&&(helper&&session?.user.role==='admin'?<ServerUsers request={serverRequest}/>:<p>Connect as a server administrator to manage accounts.</p>)}
             {active === 'local' && (
               <>
                 <LocalStackStatus />{helper?<ServerMcpSettings/>:<McpServerSettings />}

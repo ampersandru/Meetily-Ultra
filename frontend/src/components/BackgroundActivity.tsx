@@ -1,4 +1,5 @@
 "use client";
+import {formatMB,activityPriority,showsProgress} from "@/lib/activity-presentation";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { listen } from "@/lib/desktop-events";
@@ -146,7 +147,7 @@ export function BackgroundActivity() {
       const base=activity.status==='fulfilled'&&Array.isArray(activity.value)?activity.value:[];
       const extras:Job[]=[];
       if(migration.status==='fulfilled')for(const e of migration.value?.entries??[])extras.push({id:`migration:${e.id}`,label:`Migration: ${e.title}`,meetingId:e.local_id,status:['working','verified'].includes(e.state)?'running':e.state==='done'||e.state==='skipped'?'completed':e.state==='awaiting_conflict'?'paused':e.state,stage:e.error??(e.state==='awaiting_conflict'?'Waiting for overwrite/skip in General → Meeting Migration':e.state),canPause:false,canCancel:false});
-      for(const [kind,result]of [['local',localCompression],['server',serverCompression]] as const)if(result.status==='fulfilled'&&Array.isArray(result.value))for(const j of result.value)extras.push({id:`${kind}:compression:${j.id}`,label:`${kind==='server'?'Server':'This device'} Opus: ${j.title}`,status:j.state==='done'?'completed':j.state,stage:j.error??(j.bytes_saved||j.bytesSaved?`${j.bytes_saved??j.bytesSaved} bytes saved`:j.state),canPause:false,canCancel:false});
+      for(const [kind,result]of [['local',localCompression],['server',serverCompression]] as const)if(result.status==='fulfilled'&&Array.isArray(result.value))for(const j of result.value)extras.push({id:`${kind}:compression:${j.id}`,label:`${kind==='server'?'Server':'This device'} Opus: ${j.title}`,status:j.state==='done'?'completed':j.state,stage:j.error??(j.bytes_saved||j.bytesSaved?`${formatMB(j.bytes_saved??j.bytesSaved)} saved`:j.state),canPause:false,canCancel:false});
       setJobs([...base,...extras]);
       if(migration.status==='fulfilled'){const rows=migration.value?.entries??[];const key=JSON.stringify(rows.map((e:any)=>[e.id,e.state]));if(key!==lastMigration.current&&rows.some((e:any)=>e.state==='done')){announceChange('meetings');announceChange('people');announceChange('groups');}lastMigration.current=key;}
       if (imports.status === "fulfilled") {
@@ -207,7 +208,7 @@ export function BackgroundActivity() {
       window.removeEventListener("open-background-activity", open);
     };
   }, []);
-  const rows = mergeActivity(jobs, files, batch, isRemoteLibrary(), detail);
+  const rows = mergeActivity(jobs, files, batch, isRemoteLibrary(), detail).sort((a,b)=>activityPriority(a.status)-activityPriority(b.status));
   const live = rows.filter(active);
   const current = live.find((j) => j.status === "running") ?? live[0];
   async function control(action: string, id?: string) {
@@ -362,8 +363,8 @@ export function BackgroundActivity() {
                 </p>
                 {active(j) && (
                   <>
-                    {progress(j)}
-                    <div className="flex gap-2">
+                    {showsProgress(j.status)&&progress(j)}
+                    {(j.canPause!==false||j.canCancel!==false)&&<div className="flex gap-2">
                       {icon(
                         ["paused", "pause_requested"].includes(j.status)
                           ? "resume"
@@ -378,7 +379,7 @@ export function BackgroundActivity() {
                         j.id,
                         j.status === "cancelling" || j.canCancel === false,
                       )}
-                    </div>
+                    </div>}
                   </>
                 )}
               </li>
@@ -448,7 +449,7 @@ export function BackgroundActivity() {
               >
                 {current.label} · {current.stage}
               </p>
-              {progress(current, true)}
+              {showsProgress(current.status)&&progress(current, true)}
             </>
           )}
           <footer className="mt-2 flex items-center justify-between">

@@ -18,7 +18,7 @@ test('selected batch operations are handed to a native job; closing does not can
  await act(async()=>root.root.findAllByType('input')[0].props.onChange({target:{checked:true}}));
  await act(async()=>root.root.findAllByType('input')[2].props.onChange({target:{checked:true}}));
  await act(async()=>run().props.onClick());
- expect(calls).toContainEqual(['start_meeting_batch',{meetingIds:['a','b'],options:{transcribe:true,speakers:false,summary:true,reindex:false}}]);
+ expect(calls).toContainEqual(['start_meeting_batch',{meetingIds:['a','b'],options:{transcribe:true,speakers:false,summary:true,reindex:false,compress:false}}]);
  await act(async()=>root.root.findAllByType('button').find(n=>n.props.children==='Close')!.props.onClick());expect(closed).toBe(true);
  expect(calls.some(([name])=>name.includes('cancel'))).toBe(false);
 });
@@ -27,5 +27,12 @@ test('selected meetings can be reindexed without other destructive passes',async
  await act(async()=>{root=create(<BatchActionsDialog open onOpenChange={()=>{}} meetingIds={['a']}/>)});
  await act(async()=>root.root.findAllByType('input')[3].props.onChange({target:{checked:true}}));
  await act(async()=>root.root.findAllByType('button').find(n=>n.props.children==='Run batch')!.props.onClick());
- expect(calls).toContainEqual(['start_meeting_batch',{meetingIds:['a'],options:{transcribe:false,speakers:false,summary:false,reindex:true}}]);
+ expect(calls).toContainEqual(['start_meeting_batch',{meetingIds:['a'],options:{transcribe:false,speakers:false,summary:false,reindex:true,compress:false}}]);
+});
+
+test('compression can be selected alone without retranscribing or summarizing',async()=>{
+ await act(async()=>{root=create(<BatchActionsDialog open onOpenChange={()=>{}} meetingIds={['a']}/>)});
+ await act(async()=>root.root.findAllByType('input')[4].props.onChange({target:{checked:true}}));
+ const button=root.root.findAllByType('button').find(n=>n.props.children==='Run batch')!;expect(button.props.disabled).toBe(false);
+ await act(async()=>button.props.onClick());expect(calls).toContainEqual(['start_meeting_batch',{meetingIds:['a'],options:{transcribe:false,speakers:false,summary:false,reindex:false,compress:true}}]);
 });

@@ -312,7 +312,18 @@ async fn keyword_search_matches_the_displayed_transcript_not_the_meeting_title()
     let mut body = manifest("desktop:keyword", "Timeline planning");
     body["content"]["transcripts"] = json!([{"id":"unrelated","transcript":"Hello, good morning.","audio_start_time":0},{"id":"match","transcript":"Review the timeline tomorrow.","audio_start_time":3}]);
     let m = req(&api, "POST", "/api/v1/meetings", &token, body).await.1;
-    assert_eq!(req(&api,"POST",&format!("/api/v1/meetings/{}/finalize",m["id"].as_str().unwrap()),&token,json!({})).await.0,StatusCode::OK);
+    assert_eq!(
+        req(
+            &api,
+            "POST",
+            &format!("/api/v1/meetings/{}/finalize", m["id"].as_str().unwrap()),
+            &token,
+            json!({})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
     let result=req(&api,"POST","/api/v1/search",&token,json!({"query":"timeline","mode":"keyword","meetingId":m["id"],"sourceKinds":["transcript"],"includeUngrouped":true})).await;
     assert_eq!(result.0, StatusCode::OK);
     let hits = result.1.as_array().unwrap();
@@ -482,5 +493,433 @@ async fn compression_preferences_are_validated_private_and_do_not_admit_old_meet
     )
     .await
     .unwrap());
+    state.close().await;
+}
+
+#[tokio::test]
+async fn administrator_creates_atomic_account_policy_and_members_cannot_bypass_compression() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = App::open(&tmp.path().join("policy.sqlite3")).await.unwrap();
+    state
+        .bootstrap("admin", "synthetic-password".into())
+        .await
+        .unwrap();
+    let api = router(state.clone());
+    let admin = login(&api, "admin").await;
+    let (code,created)=req(&api,"POST","/api/v1/users",&admin,json!({"username":"alice","password":"synthetic-password","role":"member","quota_bytes":123456,"require_compression":true})).await;
+    assert_eq!(code, StatusCode::CREATED);
+    let id = created["id"].as_str().unwrap();
+    let alice = login(&api, "alice").await;
+    let path = format!("/api/v1/users/{id}/storage-policy");
+    let (code, policy) = req(&api, "GET", &path, &admin, Value::Null).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(policy["quota_bytes"], 123456);
+    assert_eq!(policy["require_compression"], true);
+    assert_eq!(
+        req(&api, "GET", &path, &alice, Value::Null).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let settings = req(
+        &api,
+        "GET",
+        "/api/v1/audio-compression/settings",
+        &alice,
+        Value::Null,
+    )
+    .await
+    .1;
+    assert_eq!(settings["enabled"], true);
+    assert_eq!(settings["required"], true);
+    assert_eq!(
+        req(
+            &api,
+            "PUT",
+            "/api/v1/audio-compression/settings",
+            &alice,
+            json!({"enabled":false,"bitrateKbps":32,"channels":1})
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        req(
+            &api,
+            "PUT",
+            "/api/v1/workspace/preferences/audio-compression",
+            &alice,
+            json!({"revision":0,"data":{"enabled":false,"bitrateKbps":32,"channels":1}})
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(req(&api,"POST","/api/v1/users",&admin,json!({"username":"invalidquota","password":"synthetic-password","role":"member","quota_bytes":u64::MAX})).await.0,StatusCode::BAD_REQUEST);
+    assert_eq!(
+        req(&api, "GET", "/api/v1/users", &admin, Value::Null)
+            .await
+            .1
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        req(
+            &api,
+            "PUT",
+            &format!("/api/v1/users/{id}/role"),
+            &alice,
+            json!({"role":"admin"})
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        req(
+            &api,
+            "PUT",
+            &path,
+            &admin,
+            json!({"quota_bytes":0,"require_compression":false})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let policy = req(&api, "GET", &path, &admin, Value::Null).await.1;
+    assert_eq!(policy["quota_bytes"], 0);
+    assert_eq!(policy["require_compression"], false);
+    assert_eq!(
+        req(
+            &api,
+            "PUT",
+            &format!("/api/v1/users/{id}/role"),
+            &admin,
+            json!({"role":"admin"})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        req(&api, "GET", "/api/v1/me", &alice, Value::Null).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let alice = login(&api, "alice").await;
+    assert_eq!(
+        req(
+            &api,
+            "PUT",
+            &format!("/api/v1/users/{id}/role"),
+            &alice,
+            json!({"role":"member"})
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        req(
+            &api,
+            "POST",
+            &format!("/api/v1/users/{id}/password"),
+            &admin,
+            json!({"password":"new-synthetic-password"})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        req(&api, "GET", "/api/v1/me", &alice, Value::Null).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    state.close().await;
+}
+#[tokio::test]
+async fn endpoint_selection_is_task_checked_and_meeting_status_is_private() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = App::open(&tmp.path().join("status.sqlite3")).await.unwrap();
+    state
+        .bootstrap("admin", "synthetic-password".into())
+        .await
+        .unwrap();
+    let api = router(state.clone());
+    let admin = login(&api, "admin").await;
+    req(
+        &api,
+        "POST",
+        "/api/v1/users",
+        &admin,
+        json!({"username":"alice","password":"synthetic-password","role":"member"}),
+    )
+    .await;
+    let alice = login(&api, "alice").await;
+    let provider = json!({"id":"summary-test","kind":"summary","protocol":"openai","base_url":"http://127.0.0.1:9876/v1","model":"fixture-model","api_key":"synthetic-key","idle_seconds":0,"options":{}});
+    assert_eq!(
+        req(&api, "PUT", "/api/v1/providers", &admin, provider.clone())
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        req(
+            &api,
+            "PUT",
+            "/api/v1/model-defaults/embed",
+            &admin,
+            json!({"providerId":"summary-test"})
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        req(
+            &api,
+            "PUT",
+            "/api/v1/model-defaults/summary",
+            &alice,
+            json!({"providerId":"summary-test"})
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        req(
+            &api,
+            "PUT",
+            "/api/v1/model-defaults/summary",
+            &admin,
+            json!({"providerId":"summary-test"})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let models = req(&api, "GET", "/api/v1/model-settings", &alice, Value::Null)
+        .await
+        .1;
+    assert_eq!(models["summary"]["id"], "summary-test");
+    assert!(!models.to_string().contains("synthetic-key"));
+    let m = req(
+        &api,
+        "POST",
+        "/api/v1/meetings",
+        &admin,
+        manifest("status-fixture", "Status fixture"),
+    )
+    .await
+    .1;
+    let id = m["id"].as_str().unwrap();
+    req(
+        &api,
+        "POST",
+        &format!("/api/v1/meetings/{id}/finalize"),
+        &admin,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(
+        req(
+            &api,
+            "GET",
+            &format!("/api/v1/meetings/{id}/status"),
+            &alice,
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    let status = req(
+        &api,
+        "GET",
+        &format!("/api/v1/meetings/{id}/status"),
+        &admin,
+        Value::Null,
+    )
+    .await
+    .1;
+    assert!(status["totalBytes"].as_u64().unwrap() > 0);
+    assert_eq!(
+        status["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["kind"] == "stt")
+            .unwrap()["state"],
+        "done"
+    );
+    assert_eq!(
+        req(
+            &api,
+            "POST",
+            &format!("/api/v1/meetings/{id}/compress"),
+            &alice,
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        req(
+            &api,
+            "POST",
+            &format!("/api/v1/meetings/{id}/compress"),
+            &admin,
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let status = req(
+        &api,
+        "GET",
+        &format!("/api/v1/meetings/{id}/status"),
+        &admin,
+        Value::Null,
+    )
+    .await
+    .1;
+    assert_eq!(
+        status["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["kind"] == "compress")
+            .unwrap()["state"],
+        "queued"
+    );
+    assert_eq!(
+        req(
+            &api,
+            "POST",
+            "/api/v1/batch",
+            &admin,
+            json!({"meetingIds":[id],"options":{"compress":true}})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        req(
+            &api,
+            "DELETE",
+            "/api/v1/providers/summary-test",
+            &alice,
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        req(
+            &api,
+            "DELETE",
+            "/api/v1/providers/summary-test",
+            &admin,
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    state.close().await;
+}
+#[tokio::test]
+async fn durable_title_job_preserves_summary_and_reports_completed_status() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = App::open(&tmp.path().join("title.sqlite3")).await.unwrap();
+    state
+        .bootstrap("admin", "synthetic-password".into())
+        .await
+        .unwrap();
+    let api = router(state.clone());
+    let token = login(&api, "admin").await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let mock = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(|| async {
+            axum::Json(json!({"choices":[{"message":{"content":"Durable synthetic title"}}]}))
+        }),
+    );
+    let server = tokio::spawn(async move {
+        axum::serve(listener, mock).await.unwrap();
+    });
+    req(&api,"PUT","/api/v1/providers",&token,json!({"id":"title-llm","kind":"summary","protocol":"openai","base_url":url,"model":"fixture","idle_seconds":0})).await;
+    let mut plan = manifest("title-fixture", "Before");
+    plan["content"]["summary"] = json!("Keep my existing summary");
+    let m = req(&api, "POST", "/api/v1/meetings", &token, plan).await.1;
+    let id = m["id"].as_str().unwrap();
+    req(
+        &api,
+        "POST",
+        &format!("/api/v1/meetings/{id}/finalize"),
+        &token,
+        Value::Null,
+    )
+    .await;
+    let queued = req(
+        &api,
+        "POST",
+        &format!("/api/v1/meetings/{id}/jobs"),
+        &token,
+        json!({"kind":"title","revision":m["revision"]}),
+    )
+    .await;
+    assert_eq!(queued.0, StatusCode::OK);
+    assert_eq!(
+        req(
+            &api,
+            "DELETE",
+            "/api/v1/providers/title-llm",
+            &token,
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert!(meetily_server::processing::run_one(&state).await.unwrap());
+    let saved = req(
+        &api,
+        "GET",
+        &format!("/api/v1/meetings/{id}"),
+        &token,
+        Value::Null,
+    )
+    .await
+    .1;
+    assert_eq!(saved["title"], "Durable synthetic title");
+    assert_eq!(saved["content"]["summary"], "Keep my existing summary");
+    let status = req(
+        &api,
+        "GET",
+        &format!("/api/v1/meetings/{id}/status"),
+        &token,
+        Value::Null,
+    )
+    .await
+    .1;
+    assert_eq!(
+        status["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["kind"] == "title")
+            .unwrap()["state"],
+        "done"
+    );
+    server.abort();
+    let _ = server.await;
     state.close().await;
 }

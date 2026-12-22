@@ -15,6 +15,8 @@ pub struct BatchOptions {
     pub summary: bool,
     #[serde(default)]
     pub reindex: bool,
+    #[serde(default)]
+    pub compress: bool,
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,7 +66,7 @@ fn validate(ids: &mut Vec<String>, options: &BatchOptions) -> Result<(), String>
     if ids.is_empty() || ids.len() > 500 {
         return Err("Select between 1 and 500 meetings".into());
     }
-    if !options.transcribe && !options.speakers && !options.summary && !options.reindex {
+    if !options.transcribe && !options.speakers && !options.summary && !options.reindex && !options.compress {
         return Err("Choose at least one batch action".into());
     }
     Ok(())
@@ -270,6 +272,7 @@ pub(crate) async fn run_meeting<R: Runtime>(
         let settings = crate::embeddings::config::load_settings(pool).await.map_err(|e| e.to_string())?;
         crate::embeddings::indexer::index_meeting(pool, &settings, id).await.map_err(|e| e.to_string())?;
     }
+    if options.compress {stage(id,"queuing audio compression",None);crate::audio_compression::admit(pool,id,true).await?;}
     Ok(())
 }
 #[cfg(test)]
@@ -290,7 +293,8 @@ mod tests {
                 transcribe: false,
                 speakers: false,
                 summary: false,
-                reindex: false
+                reindex: false,
+                compress: false
             }
         )
         .is_err());
@@ -300,7 +304,8 @@ mod tests {
                 transcribe: true,
                 speakers: false,
                 summary: false,
-                reindex: false
+                reindex: false,
+                compress: false
             }
         )
         .is_ok());
@@ -311,7 +316,8 @@ mod tests {
                 transcribe: true,
                 speakers: false,
                 summary: false,
-                reindex: false
+                reindex: false,
+                compress: false
             }
         )
         .is_err());

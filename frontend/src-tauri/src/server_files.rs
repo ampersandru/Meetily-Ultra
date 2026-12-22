@@ -11,6 +11,7 @@ pub async fn upload_meetily_attachments(
     owner: String,
     id: String,
     paths: Option<Vec<String>>,
+    included: Option<bool>,
 ) -> Result<Vec<Value>, String> {
     if !["meetings", "groups"].contains(&owner.as_str()) || uuid::Uuid::parse_str(&id).is_err() {
         return Err("Invalid attachment owner".into());
@@ -116,6 +117,7 @@ pub async fn upload_meetily_attachments(
         }
         // A verified duplicate still retries durable auto-index admission without
         // resending bytes. The server deduplicates completed/active index work.
+        if let Some(included)=included{CLIENT.request(&scope,"POST",&format!("api/v1/assets/{}/selection",asset.id),Some(json!({"included":included}))).await?;}
         let result=CLIENT.request(&scope,"POST",&format!("api/v1/assets/{}/finalize",asset.id),None).await?;
         saved.push(result);
     }
