@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useSidebar } from './Sidebar/SidebarProvider';
-import { invoke } from '@/lib/desktop-api';
+import { invoke as transportInvoke } from '@/lib/desktop-api';
+import {invoke as nativeInvoke} from '@tauri-apps/api/core';
 import { Button } from '@/components/ui/button';
 import { useOllamaDownload } from '@/contexts/OllamaDownloadContext';
 import { BuiltInModelManager } from '@/components/BuiltInModelManager';
@@ -116,6 +117,7 @@ const GROQ_FALLBACK_MODELS = [
 ];
 
 interface ModelSettingsModalProps {
+  deviceOnly?:boolean;
   modelConfig: ModelConfig;
   setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
   onSave: (config: ModelConfig) => void;
@@ -129,11 +131,13 @@ export function ModelSettingsModal({
   onSave,
   skipInitialFetch = false,
   layout = 'inline',
+  deviceOnly=false,
 }: ModelSettingsModalProps) {
+  const invoke=deviceOnly?nativeInvoke:transportInvoke;
   // Use ConfigContext if available, fallback to props for backward compatibility
   const configContext = useConfig();
-  const modelConfig = configContext?.modelConfig || propsModelConfig;
-  const setModelConfig = configContext?.setModelConfig || propsSetModelConfig;
+  const modelConfig = (!deviceOnly&&configContext?.modelConfig) || propsModelConfig;
+  const setModelConfig = (!deviceOnly&&configContext?.setModelConfig) || propsSetModelConfig;
   const providerApiKeys = configContext?.providerApiKeys;
   const updateProviderApiKey = configContext?.updateProviderApiKey;
 

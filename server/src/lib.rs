@@ -77,6 +77,7 @@ impl IntoResponse for ApiError {
     }
 }
 fn internal(error: impl std::fmt::Display) -> ApiError {
+    eprintln!("Server internal operation failed: {error}");
     let category=error.to_string();if category.contains("(code: 6410)")||category.contains("SQLITE_IOERR_GETTEMPPATH"){return ApiError(StatusCode::SERVICE_UNAVAILABLE,"storage_temp_unavailable");}
     // Never expose database paths, credentials or provider configuration in errors.
     ApiError(StatusCode::INTERNAL_SERVER_ERROR, "internal_error")

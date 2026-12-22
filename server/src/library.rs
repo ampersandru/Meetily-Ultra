@@ -421,6 +421,14 @@ pub(crate) fn file_hash(path: &std::path::Path) -> std::io::Result<String> {
     }
     Ok(hex::encode(hash.finalize()))
 }
+async fn admit_attachment_index(app:&App,owner:&str,asset:&Asset){
+ if let Err(error)=crate::documents::enqueue_auto(app,owner,asset).await {
+  // The verified receipt is committed already. Optional index admission must
+  // not turn a successful transfer into HTTP 500 or block profile migration.
+  eprintln!("Attachment auto-index admission failed for {}: {error:?}",asset.id);
+  let _=sqlx::query("INSERT INTO attachment_jobs(id,owner_id,asset_id,state,error,stage,created_at) VALUES(?,?,?,'failed','auto_index_admission_failed','Retry Index after checking server logs',?)").bind(Uuid::new_v4().to_string()).bind(owner).bind(&asset.id).bind(crate::now()).execute(&app.db).await;
+ }
+}
 async fn finalize_asset(
     State(app): State<App>,
     headers: HeaderMap,
@@ -483,7 +491,7 @@ async fn finalize_asset(
         own_asset(&app, &user.id, &id).await?
     };
     // Storage lock is released before durable auto-index admission.
-    crate::documents::enqueue_auto(&app, &user.id, &finalized).await?;
+    admit_attachment_index(&app,&user.id,&finalized).await;
     Ok(Json(finalized))
 }
 #[derive(Deserialize)]
@@ -616,24 +624,14 @@ async fn finalize_meeting(
         .fetch_one(&app.db)
         .await
         .map_err(internal)?;
-        if !exists {
-            let provider: Option<String> = sqlx::query_scalar(
-                "SELECT config FROM model_providers WHERE kind='stt' ORDER BY (id=(SELECT provider_id FROM model_defaults WHERE kind=model_providers.kind)) DESC,id LIMIT 1",
-            )
-            .fetch_optional(&app.db)
-            .await
-            .map_err(internal)?;
-            let (state, error) = if provider.is_some() {
-                ("queued", None)
-            } else {
-                ("failed", Some("selected_stt_provider_not_configured"))
-            };
-            sqlx::query("INSERT INTO processing_jobs (id,owner_id,meeting_id,kind,provider,revision,state,error,created_at) VALUES (?,?,?,'stt',?,?,?,?,?)").bind(Uuid::new_v4().to_string()).bind(&user.id).bind(&id).bind(provider.unwrap_or_else(||"{}".into())).bind(meeting.revision).bind(state).bind(error).bind(crate::now()).execute(&app.db).await.map_err(internal)?;
-        }
+        if !exists {crate::processing::queue_automatic(&app,&user.id,&id,"stt",meeting.revision).await?;}
     }
     if meeting.content.metadata["migration_import"] != true { crate::post_call::schedule(&app, &user.id, &id, None).await?; }
     if let Err(error)=crate::audio_compression::admit(&app,&user.id,&id,false).await{eprintln!("Optional audio compression admission failed: {error:?}");}
-    Ok(Json(owned(&app, &user.id, &id).await?))
+    let result=owned(&app,&user.id,&id).await?;
+    drop(_storage);
+    for asset in result.assets.iter().filter(|a|a.key.starts_with("merged:")){admit_attachment_index(&app,&user.id,asset).await;}
+    Ok(Json(result))
 }
 pub(crate) fn content_disposition(kind: &str, name: &str) -> String {
     let disp = if kind == "attachment" {
@@ -1011,22 +1009,23 @@ async fn list_actions(
     Query(filter): Query<ActionFilter>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let (user, _) = app.authenticate(&headers).await?;
-    let contact_ids: std::collections::HashSet<String> = sqlx::query_scalar(
-        "SELECT id FROM workspace_documents WHERE owner_id=? AND kind='contacts'",
-    )
-    .bind(&user.id)
-    .fetch_all(&app.db)
-    .await
-    .map_err(internal)?
-    .into_iter()
-    .collect();
+    let contacts=sqlx::query("SELECT id,payload FROM workspace_documents WHERE owner_id=? AND kind='contacts'").bind(&user.id).fetch_all(&app.db).await.map_err(internal)?;
+    let names:std::collections::HashMap<String,String>=contacts.into_iter().filter_map(|r|{let data:serde_json::Value=serde_json::from_str(r.get("payload")).ok()?;Some((r.get("id"),data["displayName"].as_str()?.to_owned()))}).collect();
+    let contact_ids=names.keys().cloned().collect();
     let rows=sqlx::query("SELECT m.id AS meeting_id,m.title,m.created_at,m.group_id,json_extract(m.content,'$.metadata.person_speakers') AS owner_links,a.value AS item FROM library_meetings m,json_each(m.content,'$.metadata.action_items') a WHERE m.owner_id=? AND m.deleted=0 AND a.type='object' AND (? IS NULL OR m.group_id=?) AND (? IS NULL OR json_extract(a.value,'$.id')=?) AND (? IS NULL OR COALESCE(json_extract(a.value,'$.personId'),json_extract(a.value,'$.person_id'))=?) ORDER BY m.created_at DESC LIMIT 1000").bind(&user.id).bind(&filter.group).bind(&filter.group).bind(&filter.id).bind(&filter.id).bind(&filter.person).bind(&filter.person).fetch_all(&app.db).await.map_err(internal)?;
     let mut items = vec![];
     for row in rows {
         let mut item: serde_json::Value =
             serde_json::from_str(row.get("item")).map_err(internal)?;
         let links=row.get::<Option<String>,_>("owner_links").and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok()).unwrap_or(serde_json::json!([]));
+        // Native migration snapshots preserve snake_case rows. Project the same
+        // public action contract used by meeting-local views before owner checks.
+        for (camel,snake) in [("personId","person_id"),("ownerLabel","owner_label"),("dueText","due_text"),("audioTime","audio_time"),("transcriptId","transcript_id"),("doneAt","done_at"),("createdAt","created_at"),("updatedAt","updated_at")] {
+            if item[camel].is_null() { item[camel]=item[snake].clone(); }
+        }
+        for key in ["done","edited"]{if let Some(value)=item[key].as_i64(){item[key]=serde_json::json!(value!=0);}}
         safe_generated_owner(&mut item,&links,&contact_ids);
+        if let Some(name)=item["personId"].as_str().and_then(|id|names.get(id)){item["personName"]=serde_json::json!(name);}
         if filter.person.as_deref().is_some_and(|id|item["personId"].as_str().or(item["person_id"].as_str())!=Some(id)){continue;}
         item["meetingId"] = serde_json::json!(row.get::<String, _>("meeting_id"));
         item["meetingTitle"] = serde_json::json!(row.get::<String, _>("title"));

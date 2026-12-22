@@ -172,6 +172,9 @@ impl Client {
         .await
     }
     pub async fn transcribe_live(&self, expected: &str, audio: &[f32]) -> Result<String, String> {
+        self.transcribe_live_with_provider(expected,audio,None).await
+    }
+    pub async fn transcribe_live_with_provider(&self, expected: &str, audio: &[f32], provider:Option<&str>) -> Result<String,String> {
         let session = self.snapshot(expected).await?;
         let mut text = Vec::new();
         // One worker owns these bounded 30-second uploads; capture never awaits HTTP.
@@ -202,6 +205,7 @@ impl Client {
                         session.connection.address
                     ))
                     .bearer_auth(&session.token)
+                    .header("x-meetily-stt-provider",provider.unwrap_or(""))
                     .timeout(Duration::from_secs(25))
                     .body(wav)
                     .send()

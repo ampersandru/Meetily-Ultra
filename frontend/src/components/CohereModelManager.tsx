@@ -5,7 +5,8 @@ import { listen } from '@/lib/desktop-events';
 import { Button } from './ui/button';
 import { CohereModel, CohereProgress, cohereBusy, cohereLabel } from '@/lib/cohere';
 
-export function CohereModelManager({ selectedModel, mode, onSelect, onModelsChanged, disabled = false, active = false, activeOnly = false, allowUninstall = false }: {
+export function CohereModelManager({ selectedModel, mode, onSelect, onModelsChanged, disabled = false, active = false, activeOnly = false, allowUninstall = false, compactDownloads = false }: {
+  compactDownloads?: boolean;
   selectedModel?: string;
   mode: 'live' | 'post-call' | 'downloads';
   active?: boolean;
@@ -67,7 +68,7 @@ export function CohereModelManager({ selectedModel, mode, onSelect, onModelsChan
   };
   if (downloads && activeOnly && !cohereBusy(progress)) return null;
   const selected = models.find(m => m.name === selectedModel);
-  return <div className={`space-y-3 rounded-xl border p-4 transition-colors ${!downloads && active
+  return <div className={compactDownloads&&downloads?"space-y-3":`space-y-3 rounded-xl border p-4 transition-colors ${!downloads && active
     ? 'border-[var(--af-accent)] bg-[var(--af-accent-soft)] ring-1 ring-af-accent/50'
     : 'border-[var(--af-border-strong)] bg-[var(--af-panel-2)]'} ${!downloads && !disabled ? 'cursor-pointer hover:border-[var(--af-accent)]' : ''}`}
     role={downloads ? undefined : 'button'} tabIndex={downloads ? undefined : 0}
@@ -75,13 +76,14 @@ export function CohereModelManager({ selectedModel, mode, onSelect, onModelsChan
     aria-pressed={downloads ? undefined : active}
     onClick={downloads ? undefined : chooseEngine}
     onKeyDown={downloads ? undefined : e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); chooseEngine(); } }}>
-    <div className="flex flex-wrap items-center justify-between gap-3">
+    {!(downloads&&compactDownloads)&&<><div className="flex flex-wrap items-center justify-between gap-3">
       <h4 className="font-semibold">Cohere Transcribe 2 <span className="text-xs font-normal text-af-warning">Experimental</span></h4>
       {!downloads && <span className={active ? 'rounded-full border border-af-accent/40 bg-af-accent/10 px-2.5 py-1 text-xs text-af-accent' : 'text-xs text-muted-foreground'}>
         {active ? `Selected for ${mode}` : 'Click to select'}
       </span>}
     </div>
     <p className="text-sm text-muted-foreground">Local transcription in 14 languages with word timestamps. Nano is smaller; full favors accuracy. Live transcription processes speech chunks, rather than native streaming. Vocabulary hints are not supported.</p>
+    </>}
     {!downloads && active && selected && <p className="text-xs text-muted-foreground">Using {cohereLabel(selected)}{selected.status !== 'Available' ? ' · download required' : ''}</p>}
     {runtime === false && (active || downloads) && <p role="alert" className="text-sm text-af-warning">The Cohere runtime is missing from this build. Model downloads alone cannot enable transcription.</p>}
     {(active || downloads) && <div className="space-y-3" onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
@@ -95,14 +97,14 @@ export function CohereModelManager({ selectedModel, mode, onSelect, onModelsChan
             <span><span className="block font-medium">{family === 'nano' ? 'Cohere Nano · 450M' : 'Cohere Transcribe 2 · 2B'}</span>
               <span className="text-xs text-muted-foreground">{model ? `${model.size_mb} MB · ${model.status === 'Available' ? 'Downloaded' : 'Not downloaded'}` : 'Loading models…'}</span></span>
           </label>
-          <label className="text-xs">Quantization
+          {!(downloads&&compactDownloads)&&<label className="text-xs">Quantization
             <select aria-label={`${family} quantization for ${mode}`} className="ml-2 rounded border bg-[var(--af-panel)] p-2" value={quants[family]} disabled={disabled || busy} onChange={e => {
               const quant = e.target.value; setQuants(q => ({ ...q, [family]: quant }));
               const next = choices.find(m => m.quant === quant); if (!downloads && next) void select(next.name);
             }}>
               {choices.map(m => <option key={m.name} value={m.quant}>{m.quant}{m.quant === 'Q8_0' ? ' · recommended for word timing' : ''}</option>)}
             </select>
-          </label>
+          </label>}
           {model?.status === 'Missing' && <Button disabled={busy || cohereBusy(progress)} onClick={() => void download(model)}>Download</Button>}
           {downloads && allowUninstall && model?.status === 'Available' && <Button variant="outline" disabled={busy || cohereBusy(progress)} aria-label={`Uninstall ${cohereLabel(model)}`} onClick={async () => {
             setBusy(true); setError(''); try { await invoke('cohere_remove_model', { name: model.name }); await refresh(); onModelsChanged?.(); } catch (e) { setError(String(e)); } finally { setBusy(false); }

@@ -130,7 +130,7 @@ export function LocalStackStatus() {
       </div>
 
       {loadError&&<p role="alert" className="text-sm text-af-danger">Local runtime status unavailable: {loadError}</p>}
-      <LocalModelInventory runtime={status}/>
+
       <div className="grid gap-3 sm:grid-cols-2">
         {(status?.embeddings?.selected||status?.embeddings?.installed||status?.embeddings?.loaded) && <div className="rounded-2xl border border-af-border bg-af-panel-2/40 p-4">
           <h4 className="mb-2 flex items-center gap-2 text-sm font-medium text-af-text"><Cpu size={16} /> Local EmbeddingGemma 2</h4>
@@ -267,6 +267,7 @@ export function LocalStackStatus() {
           <Trash2 size={14} /> Free all memory
         </button>
       </div>
+      <LocalModelInventory runtime={status}/>
     </div>
   );
 }

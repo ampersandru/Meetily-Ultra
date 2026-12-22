@@ -3,7 +3,7 @@ import type {ServerConnection} from './server-connection';
 
 let session:ServerConnection|null=null;
 let remote=false;
-const DISPLAY_KEYS=['meetily_user_name','meetily-transcript-left-aligned','meetily-transcript-hide-speaker-dots','meetily_theme','meetily-labs-v1','meetily-hide-guest-live-v1','summaryLanguageDefault'];
+const DISPLAY_KEYS=['meetily_user_name','meetily-transcript-left-aligned','meetily-transcript-hide-speaker-dots','meetily_theme','meetily-labs-v1','meetily-hide-guest-live-v1','summaryLanguageDefault','meetily-transcript-line-limit'];
 const LOCAL_DISPLAY='meetily-local-display-before-server';
 let stopSync:(()=>void)|undefined;let syncEpoch=0;let syncTask:Promise<void>=Promise.resolve();
 async function restoreDisplay(next:ServerConnection,epoch:number){
@@ -25,7 +25,7 @@ export function setLibrarySession(next:ServerConnection|null,enabled:boolean){
  if(typeof window!=='undefined'){
   try{
    if(!remote&&enabled&&next&&!localStorage.getItem(LOCAL_DISPLAY))localStorage.setItem(LOCAL_DISPLAY,JSON.stringify(Object.fromEntries(DISPLAY_KEYS.map(key=>[key,localStorage.getItem(key)]))));
-   if(remote&&!willRemote){const saved=JSON.parse(localStorage.getItem(LOCAL_DISPLAY)||'null');if(saved){for(const key of DISPLAY_KEYS){if(Object.hasOwn(saved,key)){if(saved[key]===null)localStorage.removeItem(key);else localStorage.setItem(key,saved[key]);}}localStorage.removeItem(LOCAL_DISPLAY);window.dispatchEvent(new Event('meetily-transcript-layout-changed'));window.dispatchEvent(new Event('af-user-name'));for(const event of ['meetily-labs-changed','meetily-hide-guest-live-changed','meetily-summary-default-changed'])window.dispatchEvent(new Event(event));void import('./app-theme').then(m=>{if(!librarySession())m.applyAppTheme(m.getSavedAppTheme());});}}
+   if(remote&&!willRemote){const saved=JSON.parse(localStorage.getItem(LOCAL_DISPLAY)||'null');if(saved){for(const key of DISPLAY_KEYS){if(Object.hasOwn(saved,key)){if(saved[key]===null)localStorage.removeItem(key);else localStorage.setItem(key,saved[key]);}}localStorage.removeItem(LOCAL_DISPLAY);window.dispatchEvent(new Event('meetily-transcript-layout-changed'));window.dispatchEvent(new Event('af-user-name'));for(const event of ['meetily-labs-changed','meetily-hide-guest-live-changed','meetily-summary-default-changed','meetily-transcript-line-limit-changed'])window.dispatchEvent(new Event(event));void import('./app-theme').then(m=>{if(!librarySession())m.applyAppTheme(m.getSavedAppTheme());});}}
   }catch{/* Device storage can be disabled. */}
  }
  session=next;remote=enabled&&!!next;

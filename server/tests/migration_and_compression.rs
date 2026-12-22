@@ -923,3 +923,42 @@ async fn durable_title_job_preserves_summary_and_reports_completed_status() {
     let _ = server.await;
     state.close().await;
 }
+
+#[tokio::test]
+async fn group_actions_project_native_owner_fields_and_current_contact_names() {
+ let tmp=tempfile::tempdir().unwrap();let state=App::open(&tmp.path().join("test.sqlite3")).await.unwrap();state.bootstrap("admin","synthetic-password".into()).await.unwrap();let api=router(state);let token=login(&api,"admin").await;
+ let mut input=manifest("native-owner","Owner test");input["group_name"]=json!("Imported group");input["content"]["metadata"]["contact_exports"]=json!([{"id":"local-person","display_name":"Ari Test","speaker_label":"Ari Test"}]);input["content"]["metadata"]["action_items"]=json!([{"id":"a","text":"Follow up","person_id":"local-person","owner_label":null,"due_text":"Friday","source":"ai","done":0,"edited":1}]);
+ let (status,m)=req(&api,"POST","/api/v1/meetings",&token,input).await;assert_eq!(status,StatusCode::OK);
+ assert_eq!(req(&api,"POST",&format!("/api/v1/meetings/{}/finalize",m["id"].as_str().unwrap()),&token,Value::Null).await.0,StatusCode::OK);
+ let (_,actions)=req(&api,"GET",&format!("/api/v1/actions?group={}",m["group_id"].as_str().unwrap()),&token,Value::Null).await;
+ assert_eq!(actions[0]["personName"],"Ari Test");assert_ne!(actions[0]["personId"],"local-person");assert_eq!(actions[0]["dueText"],"Friday");assert_eq!(actions[0]["edited"],true);assert_eq!(actions[0]["done"],false);
+}
+
+#[tokio::test]
+async fn merge_preserves_server_edits_combines_notes_and_retains_verified_assets() {
+ use sha2::{Digest,Sha256};
+ let tmp=tempfile::tempdir().unwrap();let path=tmp.path().join("test.sqlite3");let state=App::open(&path).await.unwrap();state.bootstrap("admin","synthetic-password".into()).await.unwrap();let api=router(state);let token=login(&api,"admin").await;
+ let mut original=manifest("old-merge","Server meeting");original["content"]["transcripts"][0]["transcript"]=json!("Server edited text");original["content"]["notes"]=json!([{"id":"server-note","text":"Keep"}]);original["assets"]=json!([{"key":"attachment:old","name":"old.txt","kind":"attachment","size":3,"sha256":format!("{:x}",Sha256::digest(b"abc"))}]);
+ let (_,old)=req(&api,"POST","/api/v1/meetings",&token,original).await;let oid=old["id"].as_str().unwrap();let asset=old["assets"][0]["id"].as_str().unwrap();
+ let db=sqlx::SqlitePool::connect(&format!("sqlite://{}",path.display())).await.unwrap();sqlx::query("UPDATE library_assets SET complete=1,offset=3 WHERE id=?").bind(asset).execute(&db).await.unwrap();tokio::fs::write(tmp.path().join("media").join(asset),b"abc").await.unwrap();
+ let (_,old)=req(&api,"POST",&format!("/api/v1/meetings/{oid}/finalize"),&token,Value::Null).await;
+ let mut incoming=manifest("migration:merge-case","Local meeting");incoming["content"]["notes"]=json!([{"id":"local-note","text":"Add"}]);incoming["content"]["metadata"]["migration_replace"]=json!({"id":oid,"revision":old["revision"],"merge":true});
+ let (status,new)=req(&api,"POST","/api/v1/meetings",&token,incoming).await;assert_eq!(status,StatusCode::OK);let nid=new["id"].as_str().unwrap();
+ let (status,merged)=req(&api,"POST",&format!("/api/v1/meetings/{nid}/finalize"),&token,Value::Null).await;assert_eq!(status,StatusCode::OK,"{merged}");assert_eq!(merged["content"]["transcripts"][0]["transcript"],"Server edited text");assert_eq!(merged["content"]["notes"].as_array().unwrap().len(),2);assert_eq!(merged["assets"].as_array().unwrap().len(),1);
+ let clone=merged["assets"][0]["id"].as_str().unwrap();assert_eq!(tokio::fs::read(tmp.path().join("media").join(clone)).await.unwrap(),b"abc");assert!(tmp.path().join("media").join(asset).exists());
+ let (status,again)=req(&api,"POST",&format!("/api/v1/meetings/{nid}/finalize"),&token,Value::Null).await;assert_eq!(status,StatusCode::OK);assert_eq!(again["assets"].as_array().unwrap().len(),1);
+}
+
+#[tokio::test]
+async fn verified_group_upload_survives_optional_index_admission_failure_and_can_retry() {
+ use sha2::{Digest,Sha256};
+ let tmp=tempfile::tempdir().unwrap();let path=tmp.path().join("test.sqlite3");let state=App::open(&path).await.unwrap();state.bootstrap("admin","synthetic-password".into()).await.unwrap();let api=router(state);let token=login(&api,"admin").await;
+ let (_,g)=req(&api,"POST","/api/v1/groups",&token,json!({"name":"Group fixture"})).await;
+ let (_,a)=req(&api,"POST",&format!("/api/v1/groups/{}/assets",g["id"].as_str().unwrap()),&token,json!({"key":"fixture","name":"fixture.txt","kind":"attachment","size":3,"sha256":format!("{:x}",Sha256::digest(b"abc"))})).await;
+ let id=a["id"].as_str().unwrap();let db=sqlx::SqlitePool::connect(&format!("sqlite://{}",path.display())).await.unwrap();sqlx::query("UPDATE library_assets SET offset=3 WHERE id=?").bind(id).execute(&db).await.unwrap();tokio::fs::write(tmp.path().join("media").join(format!("{id}.part")),b"abc").await.unwrap();
+ sqlx::raw_sql("CREATE TRIGGER fail_optional_index BEFORE INSERT ON attachment_jobs WHEN NEW.state='queued' BEGIN SELECT RAISE(ABORT,'synthetic index admission failure'); END;").execute(&db).await.unwrap();
+ let (status,receipt)=req(&api,"POST",&format!("/api/v1/assets/{id}/finalize"),&token,Value::Null).await;assert_eq!(status,StatusCode::OK);assert_eq!(receipt["complete"],true);assert_eq!(receipt["sha256"],a["sha256"]);
+ let state:String=sqlx::query_scalar("SELECT state FROM attachment_jobs WHERE asset_id=?").bind(id).fetch_one(&db).await.unwrap();assert_eq!(state,"failed");
+ sqlx::query("DROP TRIGGER fail_optional_index").execute(&db).await.unwrap();assert_eq!(req(&api,"POST",&format!("/api/v1/assets/{id}/finalize"),&token,Value::Null).await.0,StatusCode::OK);
+ let count:i64=sqlx::query_scalar("SELECT count(*) FROM attachment_jobs WHERE asset_id=? AND state='queued'").bind(id).fetch_one(&db).await.unwrap();assert_eq!(count,1);
+}

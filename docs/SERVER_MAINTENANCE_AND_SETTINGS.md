@@ -198,3 +198,104 @@ OS Meetily Ultra directory), without Test identity/data overrides. No existing
 library is copied or deleted while building.
 
 Qualification for this follow-up: 97 default server tests passed (9 opt-in tests remained ignored); 12 targeted frontend tests in five isolated files, TypeScript, and the production shared web export passed. A navigation regression covers leaving Remote AI and returning through the task management links. No live account deletion or private media was used.
+
+## Migration and settings parity follow-up
+
+Group action-list projection normalizes native snake_case fields into the same
+camelCase contract as a meeting view, then resolves display names through the
+signed-in account's current contacts. Generated-owner checks still run before
+name projection; no speaker-number or cross-account identity inference is added.
+
+The rail keeps all meetings in the workspace/library but displays the newest 50
+by default. Its filter menu persists device choices of 25/50/100/200/500/all;
+selection/grouping applies to this displayed slice. All Meetings remains complete.
+Activity starts closed, opens compact when work arrives and closes its left box
+when active work ends; history remains reachable through its button. Expanded
+and compact Close controls use larger bottom-left targets. Migration conflicts
+remain paused queue rows with a Review action and a global dialog mounted in the
+rail, suppressed during capture. They no longer depend on opening General.
+
+Merge is explicit and revision-checked. It uploads/verifies a fresh generation,
+preserves server rows on ID conflicts, combines transcript rows/array notes/actions/
+annotations/contact links, retains alternate scalar notes/summary in recovery
+metadata, and carries verified prior assets forward. Immutable blobs use hard
+links where supported, otherwise copies. The previous meeting/assets remain in
+Trash. Extra media counts toward quota; failure retains original data. Index
+metadata is invalidated and optional migration indexing can rebuild it. A failed
+filesystem/database transaction can leave an unreferenced blob for future GC;
+existing abandoned-generation cleanup remains open. Scalar alternate notes and
+summaries are preserved for recovery rather than automatically concatenated into
+an incompatible notes-document structure.
+
+Extras copy now continues after individual attachment/profile failures and reports
+bounded errors naming the affected file/group/profile. Already completed objects
+remain idempotent on retry. Internal server errors are logged to container stderr;
+client-visible API errors remain redacted. The historical generic HTTP 500 was
+not reproduced during live reservation/chunk/selection/finalization checks using
+a one-byte generated fixture (cleaned up afterward). Local groups were present remotely. Inspection found missing owner-managed
+group attachment paths, while legacy group files had matching remote receipts. Missing files
+require the original folders/backup; migration must not invent replacement content.
+The explicitly opted-in profile migration was repaired live: Missing profiles
+were copied with revision checks and existing corresponding voices were kept.
+Synthetic checks used generated data. Attachment finalization follows the account’s existing automatic-indexing policy.
+
+Native client options add optional live_provider/post_provider IDs. Live capture
+pins its ID into its provider worker and the bounded upload header; post-call
+pins its ID into the recording target and transfer metadata. Server admission
+validates task through provider lookup and snapshots the selected configuration.
+Browser users save independent account live/post selections in stt-routing.
+Empty selections use server defaults; selected failures never switch engines.
+Source/STT pickers share the Transcription processing box, with model choices
+below the live/post source only when Server is selected.
+
+Transcript display groups Guest hiding, Clean Transcript and continuous-line
+limits. Optional downloads remove the Recommended badge and render Cohere Nano/
+Full rows inline without quantization controls (the transcription selection UI
+retains its full model controls). Server voice names are removed from Labs.
+Settings category scrollers remount at the top on category changes.
+
+Native Local AI ends with Local Models, including managed STT/LLM, embedding/
+projector and Nemotron assets, with deletion via existing guarded native commands.
+Loaded/recording assets require unloading first; fixed managed paths and native
+lifecycle checks remain authoritative. Local storage uses one bounded traversal
+and disjoint App Data/Models/Recordings totals, without overlapping-root doubles.
+
+The catalog is named AI endpoints; the indexing category is Embedding Model.
+Connected native settings also expose the released local summary/download and
+EmbeddingGemma 2/endpoint configuration using native device ownership, explicitly
+scoped to the computer's local library. Merely opening these controls never
+changes server task defaults. Running saved server-library summary/embedding jobs
+on the connected computer is **not implemented** by these configuration panels;
+server-library inference remains server-owned. That requires a durable client
+execution/commit protocol and embedding-model compatibility checks, not routing a
+server meeting ID into the local database. Keep this limitation visible in PR7.
+
+After the user restored the group folders, all restored local attachment records matched
+complete server SHA-256/size receipts; no additional file bytes were uploaded.
+Only the failed, destination-matched extras entry was retried, preserving its
+options and all local files. The running native worker completed it (`done`, no
+error). Legacy source-container names now carry their original display filenames
+through the native group uploader. This verification does not claim that the
+historical SQLite error was reproduced.
+
+A reproduced structural failure path is fixed: an optional auto-index admission
+error after blob verification used to propagate HTTP 500 to migration. Finalize
+now keeps the committed receipt successful, logs the indexing failure and records
+a failed indexing job when storage permits. Generated SQL-trigger fault injection
+confirms later Index/finalization retry admits work without retransferring bytes.
+Merge also snapshots incoming content into revision history, remaps imported marks
+against preserved server edits, carries AI selection onto cloned assets, and
+queues their indexing after releasing the storage owner. Old source revisions and
+Trash preserve conflicting edits rather than discarding them during local cleanup.
+
+Continuous-line display limits now join the account preference patch/refresh and
+local-library backup/restore paths, with bounded JSON and integer validation.
+
+Final qualification: all 121 isolated frontend test files, TypeScript, production
+shared web export, 102 default server tests (9 opt-in ignored), two shared-client
+unit tests, and four targeted Windows CPU native tests passed. Native compilation
+used the test-only packaging override and Common Controls manifest. Tests use
+synthetic text, a generated WAV transport and forced indexing admission failure;
+physical capture, local LLM/embedding inference and cross-platform runtime behavior
+were not exercised. The live profile transfer and receipt comparison are separate
+from model-accuracy qualification. No private data or diagnostics are committed.

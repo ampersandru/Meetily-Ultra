@@ -120,7 +120,7 @@ export function BackgroundActivity() {
     [files, setFiles] = useState<FileEntry[]>([]),
     [batch, setBatch] = useState<Batch | null>(null);
   const [view, setView] = useState<"compact" | "expanded" | "closed">(
-    "compact",
+    "closed",
   );
   const [detail, setDetail] = useState("");
   const busy = useRef(false);
@@ -146,7 +146,7 @@ export function BackgroundActivity() {
       const [activity, imports, plan, migration, localCompression, serverCompression] = results;
       const base=activity.status==='fulfilled'&&Array.isArray(activity.value)?activity.value:[];
       const extras:Job[]=[];
-      if(migration.status==='fulfilled')for(const e of migration.value?.entries??[])extras.push({id:`migration:${e.id}`,label:`Migration: ${e.title}`,meetingId:e.local_id,status:['working','verified'].includes(e.state)?'running':e.state==='done'||e.state==='skipped'?'completed':e.state==='awaiting_conflict'?'paused':e.state,stage:e.error??(e.state==='awaiting_conflict'?'Waiting for overwrite/skip in General → Meeting Migration':e.state),canPause:false,canCancel:false});
+      if(migration.status==='fulfilled')for(const e of migration.value?.entries??[])extras.push({id:`migration:${e.id}`,label:`Migration: ${e.title}`,meetingId:e.local_id,status:['working','verified'].includes(e.state)?'running':e.state==='done'||e.state==='skipped'?'completed':e.state==='awaiting_conflict'?'paused':e.state,stage:e.error??(e.state==='awaiting_conflict'?'Waiting for merge/skip in General → Meeting Migration':e.state),canPause:false,canCancel:false});
       for(const [kind,result]of [['local',localCompression],['server',serverCompression]] as const)if(result.status==='fulfilled'&&Array.isArray(result.value))for(const j of result.value)extras.push({id:`${kind}:compression:${j.id}`,label:`${kind==='server'?'Server':'This device'} Opus: ${j.title}`,status:j.state==='done'?'completed':j.state,stage:j.error??(j.bytes_saved||j.bytesSaved?`${formatMB(j.bytes_saved??j.bytesSaved)} saved`:j.state),canPause:false,canCancel:false});
       setJobs([...base,...extras]);
       if(migration.status==='fulfilled'){const rows=migration.value?.entries??[];const key=JSON.stringify(rows.map((e:any)=>[e.id,e.state]));if(key!==lastMigration.current&&rows.some((e:any)=>e.state==='done')){announceChange('meetings');announceChange('people');announceChange('groups');}lastMigration.current=key;}
@@ -210,6 +210,8 @@ export function BackgroundActivity() {
   }, []);
   const rows = mergeActivity(jobs, files, batch, isRemoteLibrary(), detail).sort((a,b)=>activityPriority(a.status)-activityPriority(b.status));
   const live = rows.filter(active);
+  const activeBefore=useRef(0);
+  useEffect(()=>{if(activeBefore.current>0&&live.length===0)setView('closed');else if(activeBefore.current===0&&live.length>0)setView(v=>v==='closed'?'compact':v);activeBefore.current=live.length;},[live.length]);
   const current = live.find((j) => j.status === "running") ?? live[0];
   async function control(action: string, id?: string) {
     try {
@@ -340,9 +342,7 @@ export function BackgroundActivity() {
       >
         <header className="mb-3 flex items-center justify-between">
           <h2 className="font-semibold">Activity · {live.length} active</h2>
-          <button aria-label="Close activity" onClick={() => setView("closed")}>
-            ×
-          </button>
+
         </header>
         {controls}
         <p className="my-2 text-xs text-af-text-3">
@@ -361,6 +361,7 @@ export function BackgroundActivity() {
                 <p className="break-words text-af-text-3">
                   {j.status} · {j.stage}
                 </p>
+                {j.id.startsWith('migration:')&&j.stage.includes('Waiting for merge')&&<button className="mt-2 rounded border border-af-border px-3 py-2" onClick={()=>window.dispatchEvent(new CustomEvent('meetily-review-migration',{detail:j.id.slice('migration:'.length)}))}>Review merge or skip</button>}
                 {active(j) && (
                   <>
                     {showsProgress(j.status)&&progress(j)}
@@ -404,7 +405,7 @@ export function BackgroundActivity() {
               Retry unfinished file imports
             </button>
           )}
-        <footer className="flex justify-end border-t border-af-border pt-3">
+        <footer className="flex justify-between border-t border-af-border pt-3"><button className="min-h-10 rounded-lg border border-af-border px-4" aria-label="Close activity" onClick={()=>setView("closed")}>Close</button>
           <button
             aria-label="Minimize background processes"
             onClick={() => setView("compact")}
@@ -434,12 +435,7 @@ export function BackgroundActivity() {
             <button onClick={() => setView("expanded")}>
               Activity · {live.length} active
             </button>
-            <button
-              aria-label="Close activity"
-              onClick={() => setView("closed")}
-            >
-              ×
-            </button>
+
           </header>
           {current && (
             <>
@@ -452,7 +448,7 @@ export function BackgroundActivity() {
               {showsProgress(current.status)&&progress(current, true)}
             </>
           )}
-          <footer className="mt-2 flex items-center justify-between">
+          <footer className="mt-2 flex flex-wrap items-center justify-between gap-2"><button className="min-h-8 rounded border border-af-border px-3" aria-label="Close activity" onClick={()=>setView("closed")}>Close</button>
             <button className="text-af-accent" onClick={() => void clear()}>
               Clear finished
             </button>

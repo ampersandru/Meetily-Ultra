@@ -57,12 +57,18 @@ pub fn routes() -> Router<App> {
         )
 }
 
+async fn stt_choice(app:&App,owner:&str,phase:&str)->Result<Option<String>,ApiError>{
+ let raw:Option<String>=sqlx::query_scalar("SELECT payload FROM workspace_documents WHERE owner_id=? AND kind='preferences' AND id='stt-routing'").bind(owner).fetch_optional(&app.db).await.map_err(internal)?;
+ Ok(raw.and_then(|s|serde_json::from_str::<Value>(&s).ok()).and_then(|v|v[phase].as_str().filter(|id|!id.is_empty()).map(str::to_owned)))
+}
 async fn live(
     State(app): State<App>,
     headers: HeaderMap,
     bytes: axum::body::Bytes,
 ) -> Result<Json<Value>, ApiError> {
-    app.authenticate(&headers).await?;
+    let (user,_)=app.authenticate(&headers).await?;
+    let chosen=headers.get("x-meetily-stt-provider").and_then(|v|v.to_str().ok()).filter(|v|!v.is_empty()).map(str::to_owned);
+    let chosen=match chosen {Some(id)=>Some(id),None=>stt_choice(&app,&user.id,"live").await?};
     if bytes.len() < 44
         || bytes.len() > 2 * 1024 * 1024
         || &bytes[..4] != b"RIFF"
@@ -77,8 +83,9 @@ async fn live(
         )
     })?;
     let raw: String = sqlx::query_scalar(
-        "SELECT config FROM model_providers WHERE kind='stt' ORDER BY (id=(SELECT provider_id FROM model_defaults WHERE kind=model_providers.kind)) DESC,id LIMIT 1",
+        "SELECT config FROM model_providers WHERE kind='stt' AND (? IS NULL OR id=?) ORDER BY (id=(SELECT provider_id FROM model_defaults WHERE kind=model_providers.kind)) DESC,id LIMIT 1",
     )
+    .bind(&chosen).bind(&chosen)
     .fetch_optional(&app.db)
     .await
     .map_err(internal)?
@@ -584,7 +591,11 @@ pub(crate) async fn queue_automatic(
     if exists {
         return Ok(());
     }
-    let provider:Option<String>=sqlx::query_scalar("SELECT config FROM model_providers WHERE kind=? ORDER BY (id=(SELECT provider_id FROM model_defaults WHERE kind=model_providers.kind)) DESC,id LIMIT 1").bind(kind).fetch_optional(&app.db).await.map_err(internal)?;
+    let chosen=if kind=="stt" {
+        let raw:Option<String>=sqlx::query_scalar("SELECT json_extract(content,'$.metadata.remote_stt_provider') FROM library_meetings WHERE id=? AND owner_id=?").bind(id).bind(owner).fetch_one(&app.db).await.map_err(internal)?;
+        match raw {Some(value)=>Some(value),None=>stt_choice(app,owner,"post").await?}
+    }else{None};
+    let provider:Option<String>=sqlx::query_scalar("SELECT config FROM model_providers WHERE kind=? AND (? IS NULL OR id=?) ORDER BY (id=(SELECT provider_id FROM model_defaults WHERE kind=model_providers.kind)) DESC,id LIMIT 1").bind(kind).bind(&chosen).bind(&chosen).fetch_optional(&app.db).await.map_err(internal)?;
     let provider=match provider{Some(raw)=>Some(crate::account_preferences::snapshot_defaults(app,owner,kind,id,raw).await?),None=>None};
     let (state, error) = if provider.is_some() {
         ("queued", None)
@@ -1729,5 +1740,20 @@ mod action_evidence_tests {
   assert_eq!(sqlx::query_scalar::<_,i64>("SELECT COUNT(*) FROM activity_dismissals WHERE owner_id='other'").fetch_one(&app.db).await.unwrap(),0);
   assert_eq!(job_status(State(app.clone()),headers.clone(),Path("finished".into())).await.unwrap().0["state"],"done");
   sqlx::query("UPDATE processing_jobs SET state='done' WHERE id='pending'").execute(&app.db).await.unwrap();assert_eq!(jobs(State(app.clone()),headers).await.unwrap().0.as_array().unwrap().len(),1);app.close().await;
+ }
+}
+
+#[cfg(test)]
+mod routing_tests {
+ use super::*;
+ #[tokio::test]
+ async fn post_call_model_is_snapshotted_independently_of_live_and_global_default(){
+  let d=tempfile::tempdir().unwrap();let app=App::open(&d.path().join("db.sqlite3")).await.unwrap();app.bootstrap("admin","synthetic-password".into()).await.unwrap();
+  let owner:String=sqlx::query_scalar("SELECT id FROM users LIMIT 1").fetch_one(&app.db).await.unwrap();
+  for (id,model) in [("live","live-model"),("post","post-model")] {let p=json!({"id":id,"kind":"stt","protocol":"openai","base_url":"http://localhost/v1","model":model});sqlx::query("INSERT INTO model_providers(id,kind,config) VALUES(?,'stt',?)").bind(id).bind(p.to_string()).execute(&app.db).await.unwrap();}
+  sqlx::query("INSERT INTO model_defaults(kind,provider_id) VALUES('stt','live')").execute(&app.db).await.unwrap();
+  sqlx::query("INSERT INTO library_meetings(id,owner_id,recording_id,title,created_at,duration,status,content,manifest_hash) VALUES('m',?,'r','Meeting','now',1,'ready',?,'hash')").bind(&owner).bind(json!({"transcripts":[],"metadata":{"remote_stt_provider":"post"}}).to_string()).execute(&app.db).await.unwrap();
+  queue_automatic(&app,&owner,"m","stt",1).await.unwrap();
+  let raw:String=sqlx::query_scalar("SELECT provider FROM processing_jobs WHERE meeting_id='m'").fetch_one(&app.db).await.unwrap();let p:Value=serde_json::from_str(&raw).unwrap();assert_eq!(p["id"],"post");assert_eq!(p["model"],"post-model");
  }
 }

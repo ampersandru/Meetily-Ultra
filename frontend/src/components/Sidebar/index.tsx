@@ -1,4 +1,5 @@
 'use client';
+import {MeetingMigration} from '@/components/server/MeetingMigration';
 
 /**
  * Primary navigation rail.
@@ -159,6 +160,9 @@ const Sidebar: React.FC = () => {
   const expanded = !isCollapsed;
 
   const [groupBy, setGroupBy] = useStoredGroupBy();
+  const [meetingLimit,setMeetingLimit]=useState(50);
+  useEffect(()=>{const saved=Number(localStorage.getItem('meetily-sidebar-meeting-limit'));if([25,50,100,200,500,0].includes(saved)&&localStorage.getItem('meetily-sidebar-meeting-limit')!==null)setMeetingLimit(saved);},[]);
+  const changeLimit=(value:string)=>{const n=Number(value);if([25,50,100,200,500,0].includes(n)){setMeetingLimit(n);localStorage.setItem('meetily-sidebar-meeting-limit',String(n));}};
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [anchorId, setAnchorId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -171,7 +175,8 @@ const Sidebar: React.FC = () => {
   const activeMeetingId = pathname === '/meeting-details' ? currentMeeting?.id : undefined;
 
   const sections = useMemo<Section[]>(() => {
-    const sorted = [...meetings].sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''));
+    const all = [...meetings].sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''));
+    const sorted=meetingLimit?all.slice(0,meetingLimit):all;
     if (groupBy === 'group') {
       const byGroup = new Map<string, Section>();
       const loose: CurrentMeeting[] = [];
@@ -199,7 +204,7 @@ const Sidebar: React.FC = () => {
       byDate.set(title, section);
     }
     return [...byDate.values()];
-  }, [meetings, groupBy, groupById, todayKey]);
+  }, [meetings, groupBy, groupById, todayKey, meetingLimit]);
 
   const orderedIds = useMemo(() => sections.flatMap((section) => section.meetings.map((meeting) => meeting.id)), [sections]);
 
@@ -535,6 +540,9 @@ const Sidebar: React.FC = () => {
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-52">
+                <DropdownMenuLabel>Past meetings shown</DropdownMenuLabel>
+                <DropdownMenuRadioGroup value={String(meetingLimit)} onValueChange={changeLimit}>{[25,50,100,200,500,0].map(n=><DropdownMenuRadioItem key={n} value={String(n)}>{n||'All'}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup>
+                <DropdownMenuSeparator />
                 <DropdownMenuLabel>Arrange by</DropdownMenuLabel>
                 <DropdownMenuRadioGroup value={groupBy} onValueChange={(value) => setGroupBy(value as GroupBy)}>
                   <DropdownMenuRadioItem value="date">Date</DropdownMenuRadioItem>
@@ -678,7 +686,7 @@ const Sidebar: React.FC = () => {
         </div>
 
         <div className={cn('shrink-0 max-h-[45vh] overflow-y-auto px-3 py-2 space-y-2', !expanded && 'hidden')}>
-          <BackgroundActivity />
+          <BackgroundActivity /><MeetingMigration offer suppressPrompt={isRecording}/>
         </div>
         {/* Footer */}
         {/* h-14 matches the meeting page's playback bar, so their top borders line up. */}

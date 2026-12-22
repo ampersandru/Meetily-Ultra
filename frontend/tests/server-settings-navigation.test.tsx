@@ -14,11 +14,11 @@ test('Remote AI management links remain usable after navigating away from Remote
  serverApi.request=mock(async(_session:any,path:string)=>path==='api/v1/model-settings'?{providers:[]}:[]) as any;
  let view:any;try{
  await act(async()=>{view=create(<ServerSettings/>);});
- expect(view.root.findByType('h1').props.children).toBe('Remote AI');
+ expect(view.root.findByType('h1').props.children).toBe('AI endpoints');
  await act(async()=>view.root.findAllByType('button').find((b:any)=>b.props.children==='Summaries & Ask AI').props.onClick());
  expect(navigations.at(-1)).toBe('/settings?section=summaries');
- const links=view.root.findAllByType('a').filter((a:any)=>a.props.children==='Manage Remote AI endpoints');expect(links).toHaveLength(2);
+ const links=view.root.findAllByType('a').filter((a:any)=>a.props.children==='Manage AI endpoints');expect(links).toHaveLength(2);
  await act(async()=>{links[1].props.onClick();view.update(<ServerSettings/>);});
- expect(view.root.findByType('h1').props.children).toBe('Remote AI');
+ expect(view.root.findByType('h1').props.children).toBe('AI endpoints');
  }finally{if(view)await act(async()=>view.unmount());serverApi.request=original;setLibrarySession(null,false);}
 });

@@ -13,6 +13,43 @@ pub async fn upload_meetily_attachments(
     paths: Option<Vec<String>>,
     included: Option<bool>,
 ) -> Result<Vec<Value>, String> {
+    upload_attachments(app, scope, owner, id, paths, included, None).await
+}
+pub(crate) async fn upload_named_attachment(
+    app: tauri::AppHandle,
+    scope: String,
+    owner: String,
+    id: String,
+    path: String,
+    name: String,
+    included: bool,
+) -> Result<Vec<Value>, String> {
+    upload_attachments(
+        app,
+        scope,
+        owner,
+        id,
+        Some(vec![path]),
+        Some(included),
+        Some(name),
+    )
+    .await
+}
+async fn upload_attachments(
+    app: tauri::AppHandle,
+    scope: String,
+    owner: String,
+    id: String,
+    paths: Option<Vec<String>>,
+    included: Option<bool>,
+    display_name: Option<String>,
+) -> Result<Vec<Value>, String> {
+    if display_name
+        .as_deref()
+        .is_some_and(|n| n.is_empty() || n.contains(['/', '\\']) || n == "." || n == "..")
+    {
+        return Err("Invalid attachment display name".into());
+    }
     if !["meetings", "groups"].contains(&owner.as_str()) || uuid::Uuid::parse_str(&id).is_err() {
         return Err("Invalid attachment owner".into());
     }
@@ -69,6 +106,7 @@ pub async fn upload_meetily_attachments(
             .file_name()
             .and_then(|s| s.to_str())
             .ok_or("Attachment name is not Unicode")?;
+        let name = display_name.as_deref().unwrap_or(name);
         let plan = json!({"key":format!("attachment:{:x}",hash.finalize()),"name":name,"kind":"attachment","size":before.len(),"sha256":format!("{:x}",Sha256::digest([]))});
         let mut plan = plan;
         plan["sha256"] = json!(plan["key"]
@@ -117,8 +155,24 @@ pub async fn upload_meetily_attachments(
         }
         // A verified duplicate still retries durable auto-index admission without
         // resending bytes. The server deduplicates completed/active index work.
-        if let Some(included)=included{CLIENT.request(&scope,"POST",&format!("api/v1/assets/{}/selection",asset.id),Some(json!({"included":included}))).await?;}
-        let result=CLIENT.request(&scope,"POST",&format!("api/v1/assets/{}/finalize",asset.id),None).await?;
+        if let Some(included) = included {
+            CLIENT
+                .request(
+                    &scope,
+                    "POST",
+                    &format!("api/v1/assets/{}/selection", asset.id),
+                    Some(json!({"included":included})),
+                )
+                .await?;
+        }
+        let result = CLIENT
+            .request(
+                &scope,
+                "POST",
+                &format!("api/v1/assets/{}/finalize", asset.id),
+                None,
+            )
+            .await?;
         saved.push(result);
     }
     Ok(saved)

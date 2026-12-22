@@ -88,7 +88,7 @@ test('one provider panel and download control, with no Disabled choice', async (
         label(n.props.children).includes('Download model'),
       ),
   ).toHaveLength(1);
-  await act(async () => button('Local (CUDA / Metal)').props.onClick());
+  await act(async () => button('This computer (EmbeddingGemma 2)').props.onClick());
   expect(button('Download model')).toBeDefined();
   expect(
     root.root

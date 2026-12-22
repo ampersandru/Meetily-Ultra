@@ -3,7 +3,8 @@
 import { DocumentIndexSettings } from './DocumentIndexSettings';
 import { ImageIndexSettings } from './ImageIndexSettings';
 import { useCallback, useEffect, useState } from 'react';
-import { invoke } from '@/lib/desktop-api';
+import { invoke as transportInvoke } from '@/lib/desktop-api';
+import {invoke as nativeInvoke} from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { Database, Loader2, RefreshCw, Search, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -22,7 +23,8 @@ interface IndexStats {
   activeModelId: string | null;
 }
 
-export function SearchSettings() {
+export function SearchSettings({deviceOnly=false}:{deviceOnly?:boolean}={}) {
+  const invoke=deviceOnly?nativeInvoke:transportInvoke;
   const [settings, setSettings] = useState<EmbeddingSettingsData>({
     provider: 'local',
     localModelPath: '',
@@ -213,7 +215,7 @@ export function SearchSettings() {
       <ImageIndexSettings settings={settings} onChanged={loadAll} />
       <DocumentIndexSettings />
 
-      <EmbeddingSettings settings={settings} setSettings={setSettings} />
+      <EmbeddingSettings deviceOnly={deviceOnly} settings={settings} setSettings={setSettings} />
 
       {/* Rescan & reindex all meetings and notes */}
       <section className="rounded-2xl border border-af-border bg-af-panel-2/40 p-5 space-y-3">

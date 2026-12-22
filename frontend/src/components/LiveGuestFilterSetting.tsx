@@ -6,7 +6,7 @@ import {
   writeAlwaysHideGuestLive,
 } from '@/lib/live-transcript-filter';
 
-export function LiveGuestFilterSetting() {
+export function LiveGuestFilterSetting({compact=false}:{compact?:boolean}={}) {
   const [enabled, setEnabled] = useState(false);
 
   useEffect(() => {
@@ -22,7 +22,7 @@ export function LiveGuestFilterSetting() {
   };
 
   return (
-    <section className="space-y-2 rounded-xl border border-af-border p-5">
+    <section className={compact?"space-y-2":"space-y-2 rounded-xl border border-af-border p-5"}>
       <label className="flex items-start gap-3 text-sm font-medium text-af-text">
         <input
           type="checkbox"

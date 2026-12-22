@@ -1,3 +1,4 @@
+import {queueAccountPreference} from './account-preference-events';
 import { useEffect, useState } from 'react';
 import type { TranscriptSegmentData } from '../types';
 import { cutOffsets, type ImageTranscriptSegment } from './transcript-image-layout';
@@ -15,6 +16,7 @@ export function writeLineLimit(value: TranscriptLineLimit) {
   if (!validLineMinutes(value.minutes)) throw new Error('Enter a whole number of minutes, at least 1.');
   localStorage.setItem(KEY, JSON.stringify(value));
   window.dispatchEvent(new Event(EVENT));
+  queueAccountPreference({transcriptLineLimit:JSON.stringify(value)});
 }
 export function useTranscriptLineLimit() {
   const [limit, setLimit] = useState<TranscriptLineLimit>({ enabled: false, minutes: 1 });

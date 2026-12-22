@@ -276,6 +276,8 @@ async fn remote_live_is_bounded_and_uses_real_http_wav_contract() {
         .unwrap()
         .to_owned();
     assert_eq!(req(&app,"PUT","/api/v1/providers",&token,json!({"id":"stt","kind":"stt","protocol":"openai","base_url":address,"model":"synthetic","idle_seconds":0})).await.0,StatusCode::OK);
+    assert_eq!(req(&app,"PUT","/api/v1/providers",&token,json!({"id":"other-stt","kind":"stt","protocol":"openai","base_url":"http://127.0.0.1:1/v1","model":"different","idle_seconds":0})).await.0,StatusCode::OK);
+    assert_eq!(req(&app,"PUT","/api/v1/workspace/preferences/stt-routing",&token,json!({"revision":0,"data":{"live":"stt","post":"other-stt"}})).await.0,StatusCode::OK);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -290,6 +292,8 @@ async fn remote_live_is_bounded_and_uses_real_http_wav_contract() {
         .await
         .unwrap();
     assert_eq!(text, "Synthetic remote caption Synthetic remote caption");
+    let explicit=client.transcribe_live_with_provider(&identity,&vec![0.0;16000],Some("stt")).await.unwrap();assert_eq!(explicit,"Synthetic remote caption");
+    assert!(client.transcribe_live_with_provider(&identity,&vec![0.0;16000],Some("other-stt")).await.is_err(),"A selected failing endpoint must not fall back to the account live model");
     server.abort();
     provider.abort();
     let _ = server.await;

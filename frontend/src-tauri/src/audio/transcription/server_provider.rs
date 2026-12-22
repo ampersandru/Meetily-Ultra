@@ -2,6 +2,7 @@ use super::provider::{TranscriptResult, TranscriptionError, TranscriptionProvide
 use async_trait::async_trait;
 pub struct ServerProvider {
     pub destination: Option<String>,
+    pub provider: Option<String>,
 }
 #[async_trait]
 impl TranscriptionProvider for ServerProvider {
@@ -13,7 +14,7 @@ impl TranscriptionProvider for ServerProvider {
     ) -> Result<TranscriptResult, TranscriptionError> {
         let text = if let Some(destination) = &self.destination {
             crate::server_connection::CLIENT
-                .transcribe_live(destination, &audio)
+                .transcribe_live_with_provider(destination, &audio, self.provider.as_deref())
                 .await
                 .map_err(TranscriptionError::EngineFailed)?
         } else {
@@ -49,7 +50,7 @@ pub async fn selected() -> Result<Option<ServerProvider>, String> {
         return Ok(None);
     }
     if options.live == "off" {
-        return Ok(Some(ServerProvider { destination: None }));
+        return Ok(Some(ServerProvider { destination: None, provider: None }));
     }
     let destination = crate::server_connection::CLIENT
         .identity()
@@ -57,5 +58,6 @@ pub async fn selected() -> Result<Option<ServerProvider>, String> {
         .ok_or("Sign in to the server before using remote live transcription.")?;
     Ok(Some(ServerProvider {
         destination: Some(destination),
+        provider: options.live_provider,
     }))
 }

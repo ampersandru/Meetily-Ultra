@@ -59,6 +59,8 @@ pub struct Entry {
     pub error: Option<String>,
     pub conflicts: Vec<Conflict>,
     pub replacement: Option<Conflict>,
+    #[serde(default)]
+    pub merge: bool,
     pub transfer_id: Option<String>,
     pub remote_id: Option<String>,
     signature: Option<String>,
@@ -169,6 +171,7 @@ async fn sync_extras(
     scope: &str,
     options: &MigrationOptions,
 ) -> Result<(), String> {
+    let mut failures = Vec::new();
     if options.groups {
         let rows = sqlx::query("SELECT * FROM groups ORDER BY id")
             .fetch_all(pool)
@@ -207,18 +210,31 @@ async fn sync_extras(
                 let target = target["id"]
                     .as_str()
                     .ok_or("Missing server group identity")?;
-                for (path, included) in
-                    crate::attachments::transfer_group_sources(pool, &local_id).await?
-                {
-                    crate::server_files::upload_meetily_attachments(
+                let sources =
+                    match crate::attachments::transfer_group_sources(pool, &local_id).await {
+                        Ok(sources) => sources,
+                        Err(error) => {
+                            failures.push(format!("Group {name}: {error}"));
+                            continue;
+                        }
+                    };
+                for (path, display_name, included) in sources {
+                    if let Err(error) = crate::server_files::upload_named_attachment(
                         app.clone(),
                         scope.into(),
                         "groups".into(),
                         target.into(),
-                        Some(vec![path.to_string_lossy().into_owned()]),
-                        Some(included),
+                        path.to_string_lossy().into_owned(),
+                        display_name,
+                        included,
                     )
-                    .await?;
+                    .await
+                    {
+                        failures.push(format!(
+                            "Group {name}, attachment {}: {error}",
+                            path.file_name().unwrap_or_default().to_string_lossy()
+                        ));
+                    }
                 }
             }
         }
@@ -245,6 +261,8 @@ async fn sync_extras(
                 .await
                 .map_err(|e| e.to_string())??;
         for profile in profiles {
+            let profile_name = profile.name.clone();
+            let result:Result<(),String>=async {
             let name = names
                 .get(&profile.person_id)
                 .cloned()
@@ -279,12 +297,30 @@ async fn sync_extras(
                 .as_array()
                 .is_some_and(|a| !a.is_empty())
             {
-                continue;
+                return Ok(());
             }
             CLIENT.request(scope,"PUT",&path,Some(json!({"revision":current["revision"],"data":{"person_id":id,"name":name,"embedding":profile.embedding,"samples":profile.samples,"model":profile.model}}))).await?;
+            Ok(())
+            }.await;
+            if let Err(error) = result {
+                failures.push(format!("Voice profile {profile_name}: {error}"));
+            }
         }
     }
-    Ok(())
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        let remaining = failures.len().saturating_sub(10);
+        Err(format!(
+            "{}{}",
+            failures.into_iter().take(10).collect::<Vec<_>>().join("; "),
+            if remaining > 0 {
+                format!("; and {remaining} more failures")
+            } else {
+                String::new()
+            }
+        ))
+    }
 }
 async fn run(app: &tauri::AppHandle, pool: &SqlitePool, e: &mut Entry) -> Result<(), String> {
     if CLIENT.identity().await.as_deref() != Some(&e.destination) {
@@ -359,7 +395,7 @@ async fn run(app: &tauri::AppHandle, pool: &SqlitePool, e: &mut Entry) -> Result
         if let Some(target) = &e.replacement {
             manifest.recording_id = format!("migration:{}:{}", e.id, uuid::Uuid::new_v4());
             manifest.content.metadata["migration_replace"] =
-                json!({"id":target.id,"revision":target.revision});
+                json!({"id":target.id,"revision":target.revision,"merge":e.merge});
         }
         let transfer = spool()
             .enqueue(e.destination.clone(), manifest, files.clone())
@@ -717,6 +753,7 @@ pub async fn start_meetily_migration(
                 error: None,
                 conflicts: vec![],
                 replacement: None,
+                merge: false,
                 transfer_id: None,
                 remote_id: None,
                 signature: None,
@@ -752,6 +789,7 @@ pub async fn start_meetily_migration(
             error: None,
             conflicts: vec![],
             replacement: None,
+            merge: false,
             transfer_id: None,
             remote_id: None,
             signature: None,
@@ -804,7 +842,8 @@ pub async fn control_meetily_migration(
             {
                 e.state = "skipped".into()
             }
-            "overwrite" if e.state == "awaiting_conflict" => {
+            "overwrite" | "merge" if e.state == "awaiting_conflict" => {
+                e.merge = action == "merge";
                 e.replacement = Some(
                     e.conflicts
                         .iter()
@@ -854,6 +893,7 @@ mod tests {
             error: None,
             conflicts: vec![],
             replacement: None,
+            merge: false,
             transfer_id: None,
             remote_id: None,
             signature: None,

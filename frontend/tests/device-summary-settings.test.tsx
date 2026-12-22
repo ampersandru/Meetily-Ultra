@@ -1,0 +1,14 @@
+import React from 'react';
+import {test,expect,mock} from 'bun:test';
+import {create,act} from 'react-test-renderer';
+const calls:string[]=[];let modal:any;
+mock.module('@/lib/desktop-events',()=>({listen:async()=>()=>{}}));
+mock.module('@/lib/server-api',()=>({isNative:()=>true}));
+mock.module('@/lib/desktop-api',()=>({invoke:()=>{throw new Error('Device settings must not read the server configuration');}}));
+mock.module('@tauri-apps/api/core',()=>({invoke:async(name:string)=>{calls.push(name);if(name==='api_get_model_config')return {provider:'builtin-ai',model:'downloaded-local-model'};return null;}}));
+mock.module('@/contexts/ConfigContext',()=>({useConfig:()=>({modelConfig:{provider:'custom-openai',model:'server'},isAutoSummary:false,toggleIsAutoSummary(){}})}));
+mock.module('@/components/ModelSettingsModal',()=>({ModelSettingsModal:(props:any)=>{modal=props;return <div>Model picker</div>;}}));
+mock.module('@/components/SummarySpeakerNamesSetting',()=>({SummarySpeakerNamesSetting:()=>null}));
+mock.module('@/components/SummaryLanguageSettings',()=>({SummaryLanguageSettings:()=>null}));
+const {SummaryModelSettings}=await import('../src/components/SummaryModelSettings');
+test('connected device settings restore native summary models without selecting the server placeholder',async()=>{let view:any;try{await act(async()=>{view=create(<SummaryModelSettings deviceOnly/>);});expect(calls).toContain('api_get_model_config');expect(modal.modelConfig).toMatchObject({provider:'builtin-ai',model:'downloaded-local-model'});expect(modal.deviceOnly).toBe(true);expect(JSON.stringify(view.toJSON())).not.toContain('Summarize automatically');}finally{if(view)await act(async()=>view.unmount());}});

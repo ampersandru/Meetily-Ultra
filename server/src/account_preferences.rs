@@ -39,6 +39,7 @@ fn valid(data: &Value) -> bool {
                             && s.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
                     })
             }
+            "transcriptLineLimit" => v.as_str().filter(|s|s.len()<=128).and_then(|s|serde_json::from_str::<Value>(s).ok()).is_some_and(|v|v["enabled"].is_boolean()&&v["minutes"].as_u64().is_some_and(|n|n>=1&&n<=9_007_199_254_740_991)),
             "leftAligned"
             | "hideSpeakerDots"
             | "hideGuest"
@@ -202,4 +203,14 @@ mod tests {
 
         app.close().await;
     }
+}
+
+#[cfg(test)]
+mod line_limit_tests {
+ use super::*;
+ #[test]
+ fn line_limit_patch_is_bounded_and_preserves_numeric_validation(){
+  assert!(valid(&json!({"transcriptLineLimit":"{\"enabled\":true,\"minutes\":2}"})));
+  for value in ["{}","{\"enabled\":true,\"minutes\":0}","{\"enabled\":true,\"minutes\":1.5}"]{assert!(!valid(&json!({"transcriptLineLimit":value})));}
+ }
 }

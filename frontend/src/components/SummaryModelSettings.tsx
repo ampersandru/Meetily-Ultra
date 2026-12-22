@@ -1,7 +1,9 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { invoke } from '@/lib/desktop-api';
+import { invoke as transportInvoke } from '@/lib/desktop-api';
+import {invoke as nativeInvoke} from '@tauri-apps/api/core';
+import {isNative} from '@/lib/server-api';
 import { toast } from 'sonner';
 import { ModelConfig, ModelSettingsModal } from '@/components/ModelSettingsModal';
 import { SummarySpeakerNamesSetting } from '@/components/SummarySpeakerNamesSetting';
@@ -10,10 +12,12 @@ import { Switch } from './ui/switch';
 import { useConfig } from '@/contexts/ConfigContext';
 
 interface SummaryModelSettingsProps {
+  deviceOnly?:boolean;
   refetchTrigger?: number; // Change this to trigger refetch
 }
 
-export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsProps) {
+export function SummaryModelSettings({ refetchTrigger,deviceOnly=false }: SummaryModelSettingsProps) {
+  const invoke=(deviceOnly||isNative())?nativeInvoke:transportInvoke;
   const [modelConfig, setModelConfig] = useState<ModelConfig>({
     provider: 'ollama',
     model: 'llama3.2:latest',
@@ -127,7 +131,7 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
 
   return (
     <div className='flex flex-col gap-4'>
-      <div className="rounded-2xl border border-af-border bg-af-panel-2/40 p-5">
+      {!deviceOnly&&<><div className="rounded-2xl border border-af-border bg-af-panel-2/40 p-5">
         <div className="flex items-center justify-between gap-4">
           <div>
             <h3 className="text-[15px] font-semibold text-af-text">Summarize automatically</h3>
@@ -138,7 +142,7 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
       </div>
 
       <SummarySpeakerNamesSetting />
-      <SummaryLanguageSettings />
+      <SummaryLanguageSettings /></>}
 
       <div className="rounded-2xl border border-af-border bg-af-panel-2/40 p-5">
         <h3 className="text-[15px] font-semibold text-af-text">Summary model</h3>
@@ -146,7 +150,7 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
           Writes summaries and answers Ask AI. Local models keep everything on this computer; a cloud provider receives the parts of a meeting it needs.
         </p>
 
-        <ModelSettingsModal
+        <ModelSettingsModal deviceOnly={deviceOnly||isNative()}
           modelConfig={modelConfig}
           setModelConfig={setModelConfig}
           onSave={handleSaveModelConfig}

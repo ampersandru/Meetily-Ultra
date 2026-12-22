@@ -10,6 +10,8 @@ pub struct ClientOptions {
     pub delete_after_upload: bool,
     pub live: String,
     pub post: String,
+    pub live_provider: Option<String>,
+    pub post_provider: Option<String>,
 }
 impl Default for ClientOptions {
     fn default() -> Self {
@@ -20,6 +22,8 @@ impl Default for ClientOptions {
             delete_after_upload: false,
             live: "local".into(),
             post: "local".into(),
+            live_provider: None,
+            post_provider: None,
         }
     }
 }
@@ -57,6 +61,7 @@ pub async fn save_meetily_client_options(
     {
         return Err("Invalid processing mode.".into());
     }
+    for id in [&options.live_provider,&options.post_provider].into_iter().flatten(){if id.is_empty()||id.len()>64||id.bytes().any(|b|!b.is_ascii_alphanumeric()&&b!=b'-'){return Err("Invalid server transcription model identity".into());}}
     let root = crate::paths::install_data_root();
     options.configured = true;
     let temp = root.join("server-client-options.tmp");

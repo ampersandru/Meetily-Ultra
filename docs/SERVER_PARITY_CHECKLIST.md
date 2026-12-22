@@ -143,3 +143,18 @@ Source contracts and fixture limits: [SERVER_MAINTENANCE_AND_SETTINGS.md](SERVER
       Local/Server transcription choices and local-only hosting visibility.
 - [ ] P3 native group-layout migration and paged large catalog migration;
       per-account private/standalone Local endpoint catalogs remain separate work.
+
+
+## Current migration/settings follow-up
+
+- [x] Normalize imported action owner IDs/names and native boolean fields in group lists.
+- [x] Retain 50 rail meetings by default with configurable display limits.
+- [x] Mount conflict prompts globally; persist merge/skip questions while other work continues.
+- [x] Revision-checked merge, preserved source history/Trash and verified attachment carry-forward.
+- [x] Separate optional index admission errors from successful transfer receipts.
+- [x] Independent live/post server STT selection, grouped display controls and synced line limits.
+- [x] Flatten optional downloads; managed Local Models deletion, storage breakdown and scroll reset.
+- [x] Live restored-library extras retry completed; attachment receipts verified and opted-in profiles repaired.
+- [ ] P1: Execute saved server-library summary and embedding jobs on a connected computer using a durable client worker, revision-checked result commits and embedding compatibility checks. Restored device model settings currently configure the local library; they do not implement this execution protocol.
+
+Qualification and remaining migration limits: [SERVER_MAINTENANCE_AND_SETTINGS.md](SERVER_MAINTENANCE_AND_SETTINGS.md).

@@ -11,7 +11,7 @@ General Settings → Meeting Migration is native-only. Switching to a server lib
 with local meetings offers this section once per destination/account. The default
 keeps local data. A separate confirmation enables removal after verification.
 Options include transcript reindexing on the server and automatically skipping
-conflicts. Otherwise conflicts offer overwrite, skip or decide later; subsequent
+conflicts. Otherwise conflicts offer merge, skip or decide later; subsequent
 queued meetings continue. Prompts are suppressed during capture.
 
 `meeting_migration.rs` owns a SQLite queue keyed by destination scope and local
@@ -180,3 +180,5 @@ per-meeting/batch compression, action status/size reporting, decoded duration
 fallback, Activity ordering/MB units, migration inclusion options, Remote AI
 endpoint/default management and administrator account policy. These are source
 changes requiring server and desktop rebuilds; they do not deploy themselves.
+
+The latest merge, missing-source and independent STT routing contracts are recorded in [SERVER_MAINTENANCE_AND_SETTINGS.md](SERVER_MAINTENANCE_AND_SETTINGS.md).

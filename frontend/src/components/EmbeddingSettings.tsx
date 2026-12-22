@@ -2,7 +2,8 @@
 
 import { EmbeddingModelAssets } from './EmbeddingModelAssets';
 import { useCallback, useEffect, useState } from 'react';
-import { invoke } from '@/lib/desktop-api';
+import { invoke as transportInvoke } from '@/lib/desktop-api';
+import {invoke as nativeInvoke} from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import {
   CheckCircle2,
@@ -59,10 +60,13 @@ interface IndexStats {
 export function EmbeddingSettings({
   settings,
   setSettings,
+  deviceOnly=false,
 }: {
+  deviceOnly?:boolean;
   settings: EmbeddingSettingsData;
   setSettings: React.Dispatch<React.SetStateAction<EmbeddingSettingsData>>;
 }) {
+  const invoke=deviceOnly?nativeInvoke:transportInvoke;
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [probe, setProbe] = useState<RemoteProbeResult | null>(null);
   const [probeError, setProbeError] = useState<string | null>(null);
@@ -210,8 +214,8 @@ export function EmbeddingSettings({
       <div className="grid grid-cols-2 gap-2">
         {(
           [
-            { id: 'local', label: 'Local (CUDA / Metal)', icon: Cpu },
-            { id: 'remote', label: 'Remote Server', icon: Globe },
+            { id: 'local', label: 'This computer (EmbeddingGemma 2)', icon: Cpu },
+            { id: 'remote', label: 'Endpoint', icon: Globe },
           ] as const
         ).map(({ id, label, icon: Icon }) => {
           const active = settings.provider === id;
@@ -381,7 +385,7 @@ export function EmbeddingSettings({
             <div className="rounded-lg border border-af-success/30 bg-af-success/10 p-3 text-[12px] space-y-1.5">
               <div className="flex items-center gap-1.5 font-medium text-af-success">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                {probe ? probe.message : 'Remote embedding model configured'}
+                {probe ? probe.message : 'Endpoint embedding model configured'}
               </div>
               <div className="grid grid-cols-3 gap-2 pt-1 text-af-text-2">
                 <div>

@@ -11,15 +11,13 @@ export function OptionalModelDownloads({ activeOnly = false, allowUninstall = fa
   const { jobs, startDownload, uninstallModel } = useOptionalModelDownloads();
   const models: OptionalModel[] = ['whisper', 'nemotron'];
   const visible = models.filter(model => !activeOnly || jobs[model].status !== 'idle');
-  if (!visible.length) return <CohereModelManager mode="downloads" activeOnly={activeOnly} allowUninstall={allowUninstall} />;
+  if (!visible.length) return <CohereModelManager mode="downloads" compactDownloads activeOnly={activeOnly} allowUninstall={allowUninstall} />;
   return (
     <section aria-label="Optional model downloads" className="w-full space-y-3 rounded-2xl border border-af-border bg-af-panel-2/40 p-5 text-af-text">
       <div>
         <h3 className="flex items-center gap-2 text-[15px] font-semibold">
           Optional model downloads
-          <span className="rounded-full bg-af-accent/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-af-accent">
-            Recommended
-          </span>
+
         </h3>
         <p className="mt-1 text-sm text-af-text-2">
           Downloads continue while you use Meetily Ultra. Whisper and Nemotron enable when complete; choose Cohere separately in Transcription settings. Keep the app open until downloads finish.
@@ -62,7 +60,7 @@ export function OptionalModelDownloads({ activeOnly = false, allowUninstall = fa
           </div>
         );
       })}
-      <CohereModelManager mode="downloads" activeOnly={activeOnly} allowUninstall={allowUninstall} />
+      <CohereModelManager mode="downloads" compactDownloads activeOnly={activeOnly} allowUninstall={allowUninstall} />
     </section>
   );
 }

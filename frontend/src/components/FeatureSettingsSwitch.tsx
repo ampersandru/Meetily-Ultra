@@ -6,7 +6,7 @@ import { useLabs } from '@/hooks/useLabs';
 import { setLabsFeature, syncLabsFromBackend, type LabsFeature } from '@/lib/labs-features';
 
 /** Keeps existing preference keys so moving a setting preserves saved choices. */
-export function FeatureSettingsSwitch({ feature, title, description }: { feature: LabsFeature; title: string; description: string }) {
+export function FeatureSettingsSwitch({ feature, title, description, compact=false }: { compact?:boolean; feature: LabsFeature; title: string; description: string }) {
   const { labs } = useLabs();
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -18,7 +18,7 @@ export function FeatureSettingsSwitch({ feature, title, description }: { feature
     catch (error) { toast.error(`Could not update ${title}`, { description: String(error) }); }
     finally { setBusy(false); }
   };
-  return <div className="flex items-start gap-4 rounded-2xl border border-af-border bg-af-panel-2/40 p-5">
+  return <div className={compact?"flex items-start gap-4":"flex items-start gap-4 rounded-2xl border border-af-border bg-af-panel-2/40 p-5"}>
     <div className="min-w-0 flex-1"><h3 className="text-sm font-semibold text-af-text">{title}</h3><p className="mt-1 text-[13px] text-af-text-3">{description}</p></div>
     <Switch aria-label={title} checked={labs[feature]} disabled={busy} onCheckedChange={value => void change(value)} />
   </div>;

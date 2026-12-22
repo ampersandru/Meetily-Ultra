@@ -53,9 +53,9 @@ const SECTIONS: Array<{ id: SectionId; label: string; hint: string; description:
   { id: 'transcription', label: 'Transcription', hint: 'Speech models, speakers', description: 'The speech models that write the transcript, and telling voices apart.', icon: AudioLines },
   { id: 'voices', label: 'Voice Profiles', hint: 'Optional beta voice matching', description: 'Opt-in beta voice suggestions and saved samples. Matches do not verify identity.', icon: Fingerprint },
   { id: 'summaries', label: 'Summaries', hint: 'Model, language', description: 'Which AI model writes summaries and answers Ask AI, and in what language.', icon: Sparkles },
-  { id: 'search', label: 'Indexing', hint: 'Text, images, video, OCR', description: 'Configure text, image, video frame and OCR indexing with local or remote EmbeddingGemma 2, and choose your search method.', icon: Search },
+  { id: 'search', label: 'Embedding Model', hint: 'Text, images, video, OCR', description: 'Configure text, image, video frame and OCR indexing with local or remote EmbeddingGemma 2, and choose your search method.', icon: Search },
   { id: 'detection', label: 'Meeting detection', hint: 'Prompt to record', description: 'Get a prompt to record when a call starts in another app.', icon: Radar },
-  { id: 'remote', label: 'Remote AI', hint: 'Endpoint catalog', description: 'Shared server endpoints and task assignments.', icon: Cpu },
+  { id: 'remote', label: 'AI endpoints', hint: 'Endpoint catalog', description: 'Shared server endpoints and task assignments.', icon: Cpu },
   { id: 'admin', label: 'Admin', hint: 'Server accounts and policies', description: 'Manage users, quotas and compression requirements.', icon: Settings2 },
   { id: 'local', label: 'Local AI', hint: 'Runtime status, MCP', description: 'On-device engines for transcription, summaries, embeddings, and the local MCP server.', icon: Cpu },
   { id: 'labs', label: 'Labs', hint: 'Experimental features', description: 'Experimental features. Each stays off until you turn it on, and may change in later versions.', icon: FlaskConical },
@@ -170,7 +170,7 @@ function SettingsInner() {
         </ul>
       </nav>
 
-      <main className="min-w-0 flex-1 overflow-y-auto">
+      <main key={active} className="min-w-0 flex-1 overflow-y-auto">
         <div key={section.id} className="mx-auto w-full max-w-3xl px-8 pb-24 pt-10 animate-af-rise">
           <header className="mb-6">
             <h2 className="text-xl font-semibold tracking-tight text-af-text">{section.label}</h2>
@@ -188,17 +188,15 @@ function SettingsInner() {
             {active === 'transcription' && (
               <>
                 <ClientModeSettings />
-                <LiveGuestFilterSetting />
-                {helper&&<ServerModelSection task="stt"/>}
                 <TranscriptSettings transcriptModelConfig={transcriptModelConfig} setTranscriptModelConfig={setTranscriptModelConfig} />
                 <DiarizationSettings />
                 <OptionalModelDownloads allowUninstall />
               </>
             )}
-            {active === 'summaries' && (helper?<><ServerModelSection task="summary"/><ServerModelSection task="tts"/></>:<SummaryModelSettings />)}
+            {active === 'summaries' && (helper?<><ServerModelSection task="summary"/><ServerModelSection task="tts"/><details className="rounded-xl border border-af-border p-5"><summary className="cursor-pointer font-medium">On this computer · local summary models</summary><p className="my-3 text-sm text-af-text-3">Download and configure built-in AI or your own endpoint for this computer’s local library. Server-library summaries use the model selected above.</p><SummaryModelSettings deviceOnly/></details></>:<SummaryModelSettings />)}
             {active === 'search' && (
               <>
-                {helper?<><ServerModelSection task="embed"/><ServerIndexSettings/></>:<SearchSettings />}
+                {helper?<><ServerModelSection task="embed"/><ServerIndexSettings/><details className="rounded-xl border border-af-border p-5"><summary className="cursor-pointer font-medium">On this computer · Embedding Model</summary><p className="my-3 text-sm text-af-text-3">Configure EmbeddingGemma 2 or an endpoint for this computer’s local library. Server-library indexing uses the model selected above.</p><SearchSettings deviceOnly/></details></>:<SearchSettings />}
               </>
             )}
             {active === 'detection' && <MeetingDetectionSettings />}
@@ -206,11 +204,11 @@ function SettingsInner() {
             {active==='admin'&&(helper&&session?.user.role==='admin'?<ServerUsers request={serverRequest}/>:<p>Connect as a server administrator to manage accounts.</p>)}
             {active === 'local' && (
               <>
-                <LocalStackStatus />{helper?<ServerMcpSettings/>:<McpServerSettings />}
+                {helper?<ServerMcpSettings/>:<McpServerSettings />}<LocalStackStatus />
               </>
             )}
             {active === 'voices' && (helper?<ServerVoiceSettings/>:<VoiceProfilesSettings />)}
-            {active === 'labs' && <><LabsSettings />{helper&&<ServerVoiceLab showModelConfig={false}/>}</>}
+            {active === 'labs' && <><LabsSettings /></>}
             {active === 'about' && <AboutSettings />}
           </div>
         </div>

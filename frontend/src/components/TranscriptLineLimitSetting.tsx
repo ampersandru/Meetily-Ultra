@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Switch } from '@/components/ui/switch';
 import { useTranscriptLineLimit, validLineMinutes } from '@/lib/transcript-line-limit';
-export function TranscriptLineLimitSetting() {
+export function TranscriptLineLimitSetting({compact=false}:{compact?:boolean}={}) {
   const [limit, save] = useTranscriptLineLimit();
   const [draft, setDraft] = useState('1');
   const [error, setError] = useState('');
@@ -11,7 +11,7 @@ export function TranscriptLineLimitSetting() {
     try { save({ enabled, minutes }); setError(''); }
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
   };
-  return <section className="rounded-2xl border border-af-border bg-af-panel-2/40 p-5">
+  return <section className={compact?"space-y-2":"rounded-2xl border border-af-border bg-af-panel-2/40 p-5"}>
     <div className="flex items-start justify-between gap-4">
       <div><h3 className="text-sm font-semibold text-af-text">Limit continuous transcript line duration</h3>
         <p className="mt-1 text-[13px] text-af-text-3">Start a new line during continuous speech. Applies to live and saved transcripts. Disabled means unlimited.</p></div>

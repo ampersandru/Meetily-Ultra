@@ -15,6 +15,8 @@ use std::{
 pub struct RecordingTarget {
     pub destination: String,
     pub post: String,
+    #[serde(default)]
+    pub post_provider: Option<String>,
     pub auto_upload: bool,
     #[serde(default)]
     pub delete_after_upload: bool,
@@ -29,6 +31,7 @@ pub async fn pin_current_recording() -> Result<(), String> {
     let target = RecordingTarget {
         destination,
         post: options.post,
+        post_provider: options.post_provider,
         auto_upload: options.auto_upload,
         delete_after_upload: options.delete_after_upload,
     };
@@ -81,6 +84,7 @@ pub async fn complete_meetily_post_call(
         let (mut manifest, files) = snapshot(&pool, &meeting_id).await?;
         if target.post == "server" {
             manifest.content.metadata["remote_post"] = Value::Bool(true);
+            manifest.content.metadata["remote_stt_provider"] = json!(target.post_provider);
         }
         manifest.content.metadata["remote_summary"] = json!(request_summary.unwrap_or(false));
         let originals = files.clone();
