@@ -27,7 +27,7 @@ def smoke(sidecars):
     require(any(x.get('type')=='pong' for x in messages), 'llama-helper did not respond')
 if PLATFORM == 'windows':
     run('node', str(ROOT/'.github/verify-portable-ggml.cjs'), str(PROFILE))
-    installers = list((PROFILE/'bundle/nsis').glob(f'*_{VERSION}_x64-setup.exe'))
+    installers = list((PROFILE/'bundle/nsis').glob(f'{CONFIG["productName"]}_{VERSION}_x64-setup.exe'))
     require(len(installers) == 1, 'Expected exactly one installer for this version')
     installer = installers[0]
     if VARIANT == 'cuda':

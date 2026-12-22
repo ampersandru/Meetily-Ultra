@@ -165,3 +165,5 @@ retries transient executable locks for at most 4.75 seconds inside the verified
 invocation-owned directory, then fails the build. Native tests and package gates
 remain mandatory. The v0.4.4 CUDA run passed 528 tests (18 opt-in tests ignored)
 before exposing the cleanup lock; the corrected launcher requires a rerun.
+
+Windows installer qualification selects the exact configured product name and version, so a retained Test installer in a reused native target cannot make production packaging ambiguous. Other products are preserved; payload, architecture and checksum checks still run on the selected installer.
