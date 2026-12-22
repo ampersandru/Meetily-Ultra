@@ -5,6 +5,7 @@ import { invoke as transportInvoke } from '@/lib/desktop-api';
 import {invoke as nativeInvoke} from '@tauri-apps/api/core';
 import {isNative} from '@/lib/server-api';
 import { toast } from 'sonner';
+import {BuiltInModelManager} from './BuiltInModelManager';
 import { ModelConfig, ModelSettingsModal } from '@/components/ModelSettingsModal';
 import { SummarySpeakerNamesSetting } from '@/components/SummarySpeakerNamesSetting';
 import { SummaryLanguageSettings } from '@/components/SummaryLanguageSettings';
@@ -12,11 +13,12 @@ import { Switch } from './ui/switch';
 import { useConfig } from '@/contexts/ConfigContext';
 
 interface SummaryModelSettingsProps {
+  localOnly?:boolean;
   deviceOnly?:boolean;
   refetchTrigger?: number; // Change this to trigger refetch
 }
 
-export function SummaryModelSettings({ refetchTrigger,deviceOnly=false }: SummaryModelSettingsProps) {
+export function SummaryModelSettings({ refetchTrigger,deviceOnly=false,localOnly=false }: SummaryModelSettingsProps) {
   const invoke=(deviceOnly||isNative())?nativeInvoke:transportInvoke;
   const [modelConfig, setModelConfig] = useState<ModelConfig>({
     provider: 'ollama',
@@ -26,7 +28,6 @@ export function SummaryModelSettings({ refetchTrigger,deviceOnly=false }: Summar
     ollamaEndpoint: null
   });
 
-  const { isAutoSummary, toggleIsAutoSummary } = useConfig();
 
   // Reusable fetch function
   const fetchModelConfig = useCallback(async () => {
@@ -88,7 +89,6 @@ export function SummaryModelSettings({ refetchTrigger,deviceOnly=false }: Summar
     const setupListener = async () => {
       const { listen } = await import('@/lib/desktop-events');
       const unlisten = await listen<ModelConfig>('model-config-updated', (event) => {
-        console.log('SummaryModelSettings received model-config-updated event:', event.payload);
         setModelConfig(event.payload);
       });
 
@@ -106,7 +106,7 @@ export function SummaryModelSettings({ refetchTrigger,deviceOnly=false }: Summar
   // Save handler
   const handleSaveModelConfig = async (config: ModelConfig) => {
     try {
-      await invoke('api_save_model_config', {
+      if(localOnly){await nativeInvoke('device_ai_request',{path:'api/v1/task-models/summary',method:'PUT',body:{source:'local',model:config.model}});}else await invoke('api_save_model_config', {
         provider: config.provider,
         model: config.model,
         whisperModel: config.whisperModel,
@@ -131,7 +131,28 @@ export function SummaryModelSettings({ refetchTrigger,deviceOnly=false }: Summar
 
   return (
     <div className='flex flex-col gap-4'>
-      {!deviceOnly&&<><div className="rounded-2xl border border-af-border bg-af-panel-2/40 p-5">
+      {!deviceOnly&&<SummaryPreferences/>}
+
+      <div className="rounded-2xl border border-af-border bg-af-panel-2/40 p-5">
+        <h3 className="text-[15px] font-semibold text-af-text">Summary model</h3>
+        <p className="mb-5 mt-0.5 text-[13px] leading-relaxed text-af-text-3">
+          Writes summaries and answers Ask AI. Local models keep everything on this computer; a cloud provider receives the parts of a meeting it needs.
+        </p>
+
+        {localOnly?<BuiltInModelManager selectedModel={modelConfig.provider==='builtin-ai'?modelConfig.model:''} onModelSelect={model=>void handleSaveModelConfig({...modelConfig,provider:'builtin-ai',model})}/>:<ModelSettingsModal deviceOnly={deviceOnly||isNative()}
+          modelConfig={modelConfig}
+          setModelConfig={setModelConfig}
+          onSave={handleSaveModelConfig}
+          skipInitialFetch={true}
+        />}
+      </div>
+    </div>
+  );
+}
+
+export function SummaryPreferences(){
+ const {isAutoSummary,toggleIsAutoSummary}=useConfig();
+ return <><div className="rounded-2xl border border-af-border bg-af-panel-2/40 p-5">
         <div className="flex items-center justify-between gap-4">
           <div>
             <h3 className="text-[15px] font-semibold text-af-text">Summarize automatically</h3>
@@ -142,21 +163,5 @@ export function SummaryModelSettings({ refetchTrigger,deviceOnly=false }: Summar
       </div>
 
       <SummarySpeakerNamesSetting />
-      <SummaryLanguageSettings /></>}
-
-      <div className="rounded-2xl border border-af-border bg-af-panel-2/40 p-5">
-        <h3 className="text-[15px] font-semibold text-af-text">Summary model</h3>
-        <p className="mb-5 mt-0.5 text-[13px] leading-relaxed text-af-text-3">
-          Writes summaries and answers Ask AI. Local models keep everything on this computer; a cloud provider receives the parts of a meeting it needs.
-        </p>
-
-        <ModelSettingsModal deviceOnly={deviceOnly||isNative()}
-          modelConfig={modelConfig}
-          setModelConfig={setModelConfig}
-          onSave={handleSaveModelConfig}
-          skipInitialFetch={true}
-        />
-      </div>
-    </div>
-  );
+      <SummaryLanguageSettings /></>;
 }

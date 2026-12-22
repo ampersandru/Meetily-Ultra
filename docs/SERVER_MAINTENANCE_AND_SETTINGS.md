@@ -299,3 +299,47 @@ synthetic text, a generated WAV transport and forced indexing admission failure;
 physical capture, local LLM/embedding inference and cross-platform runtime behavior
 were not exercised. The live profile transfer and receipt comparison are separate
 from model-accuracy qualification. No private data or diagnostics are committed.
+
+
+## Desktop model-source settings (December 22 follow-up)
+
+Standalone native Summary / Ask AI and Embedding Model settings now start with a
+single `DeviceModelSource` selector. `Run on this computer` reveals the released
+built-in model manager (including its existing downloads/activation lifecycle) or
+EmbeddingGemma controls. Endpoint forms are centralized in AI Endpoints. A private
+SQLite device catalog imports existing Custom OpenAI / Ollama summary and remote
+embedding configuration once; editing the catalog and choosing a task are separate
+operations. Selected endpoint edits reapply native runtime configuration, selected
+endpoints cannot be deleted, and capture blocks processing-configuration changes.
+Legacy summary providers retain their existing runtime configuration until the user
+chooses a supported endpoint or built-in model. Keys are redacted from catalog
+responses; discovery uses the native HTTP client with a timeout and no redirects.
+
+Browser model selectors continue to show added server endpoints only. The built-in
+server WeSpeaker runtime remains in Voice Profiles and is excluded from the AI
+Endpoints catalog. Local AI renders Local stack, MCP, then Local Models. Account
+storage adds disjoint recordings, attachment and other-file reservation categories,
+scoped through the existing meeting/group owner join. These are logical account
+file reservations, not server-wide physical model/database usage.
+
+Remaining P1: running saved server-library summary, Ask AI and embedding workloads
+on a connected desktop still needs the durable account-scoped inference bridge.
+The computer controls inside connected settings explicitly configure the separate
+local library; this change does not relabel remote execution as desktop execution.
+No server meeting IDs are passed to local meeting commands. A future bridge must
+preserve queued-job ownership, cancellation, model/vector-space compatibility and
+account isolation rather than depending on the settings WebView remaining open.
+
+Coverage: native catalog validation and isolated task choices, source-selector
+activation/failure behavior, hidden built-in endpoint rows, and server account
+storage categories across upload, Trash and a second account. These fixtures do
+not perform real LLM/embedding inference or assert GPU execution.
+
+Qualification for this follow-up: 122 isolated frontend test files passed, followed
+by the updated source-selection tests (including active-endpoint consumer refresh)
+and TypeScript. Three native CPU tests passed using a generated SQLite database;
+they verify one-time import, runtime selection, rename/key retention, redacted
+responses, reserved IDs and selected-endpoint deletion protection. The server
+storage integration fixture passed for pending/complete files, Trash, groups and
+account isolation. The shared production web export passed. No real model
+inference, installer installation, server deployment or public release was done.

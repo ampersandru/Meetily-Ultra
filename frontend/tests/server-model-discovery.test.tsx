@@ -32,3 +32,8 @@ test('editing stays beneath the selected endpoint and submits its previous ID',a
  expect(calls.findLast(c=>c[1]==='PUT')[2]).toMatchObject({id:'renamed',previous_id:'old',api_key:null});
  }finally{if(view)await act(async()=>view.unmount());}
 });
+
+test('built-in voice runtimes stay outside the endpoint catalog',async()=>{
+ const request:any=async(path:string)=>path==='api/v1/providers'?[{id:'built-in-voice',kind:'voice',protocol:'voice_local',model:'wespeaker',idle_seconds:0},{id:'added-voice',kind:'voice',protocol:'voice_embed',model:'wespeaker',idle_seconds:0}]:[];
+ let view:any;try{await act(async()=>{view=create(<ServerModels request={request}/>);});expect(JSON.stringify(view.toJSON())).not.toContain('built-in-voice');expect(JSON.stringify(view.toJSON())).toContain('added-voice');}finally{if(view)await act(async()=>view.unmount());}
+});

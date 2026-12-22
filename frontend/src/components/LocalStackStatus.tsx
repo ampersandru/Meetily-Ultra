@@ -68,7 +68,7 @@ function formatAgo(unixSecs?: number): string {
   return `${Math.floor(ago / 86400)}d ago`;
 }
 
-export function LocalStackStatus() {
+export function LocalStackStatus({afterStack}:{afterStack?:React.ReactNode}) {
   const [status, setStatus] = useState<StackStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [loadError,setLoadError]=useState('');
@@ -267,6 +267,7 @@ export function LocalStackStatus() {
           <Trash2 size={14} /> Free all memory
         </button>
       </div>
+      {afterStack}
       <LocalModelInventory runtime={status}/>
     </div>
   );

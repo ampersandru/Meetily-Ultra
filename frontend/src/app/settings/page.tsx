@@ -1,4 +1,5 @@
 'use client';
+import {DeviceModelSource,deviceAiRequest} from '@/components/DeviceModelSource';
 import {LocalStorageUsage} from '@/components/server/LocalStorageUsage';
 import {ServerUsers} from '@/components/server/ServerUsers';
 import {ServerModels} from '@/components/server/ServerModels';
@@ -31,7 +32,7 @@ import { RecordingSettings } from '@/components/RecordingSettings';
 import { TranscriptSettings } from '@/components/TranscriptSettings';
 import { LiveGuestFilterSetting } from '@/components/LiveGuestFilterSetting';
 import { DiarizationSettings } from '@/components/DiarizationSettings';
-import { SummaryModelSettings } from '@/components/SummaryModelSettings';
+import { SummaryModelSettings,SummaryPreferences } from '@/components/SummaryModelSettings';
 import { MeetingDetectionSettings } from '@/components/MeetingDetectionSettings';
 import { OptionalModelDownloads } from '@/components/OptionalModelDownloads';
 import { LocalStackStatus } from '@/components/LocalStackStatus';
@@ -193,18 +194,18 @@ function SettingsInner() {
                 <OptionalModelDownloads allowUninstall />
               </>
             )}
-            {active === 'summaries' && (helper?<><ServerModelSection task="summary"/><ServerModelSection task="tts"/><details className="rounded-xl border border-af-border p-5"><summary className="cursor-pointer font-medium">On this computer · local summary models</summary><p className="my-3 text-sm text-af-text-3">Download and configure built-in AI or your own endpoint for this computer’s local library. Server-library summaries use the model selected above.</p><SummaryModelSettings deviceOnly/></details></>:<SummaryModelSettings />)}
+            {active === 'summaries' && (helper?<><ServerModelSection task="summary"/><ServerModelSection task="tts"/><details className="rounded-xl border border-af-border p-5"><summary className="cursor-pointer font-medium">On this computer · local summary models</summary><p className="my-3 text-sm text-af-text-3">Download and configure built-in AI or your own endpoint for this computer’s local library. Server-library summaries use the model selected above.</p><DeviceModelSource task="summary"><SummaryModelSettings localOnly deviceOnly/></DeviceModelSource></details></>:<><SummaryPreferences/><DeviceModelSource task="summary"><SummaryModelSettings localOnly deviceOnly/></DeviceModelSource></>)}
             {active === 'search' && (
               <>
-                {helper?<><ServerModelSection task="embed"/><ServerIndexSettings/><details className="rounded-xl border border-af-border p-5"><summary className="cursor-pointer font-medium">On this computer · Embedding Model</summary><p className="my-3 text-sm text-af-text-3">Configure EmbeddingGemma 2 or an endpoint for this computer’s local library. Server-library indexing uses the model selected above.</p><SearchSettings deviceOnly/></details></>:<SearchSettings />}
+                {helper?<><ServerModelSection task="embed"/><ServerIndexSettings/><details className="rounded-xl border border-af-border p-5"><summary className="cursor-pointer font-medium">On this computer · Embedding Model</summary><p className="my-3 text-sm text-af-text-3">Configure EmbeddingGemma 2 or an endpoint for this computer’s local library. Server-library indexing uses the model selected above.</p><DeviceModelSource task="embed"><SearchSettings localOnly deviceOnly/></DeviceModelSource></details></> :<DeviceModelSource task="embed"><SearchSettings localOnly/></DeviceModelSource>}
               </>
             )}
             {active === 'detection' && <MeetingDetectionSettings />}
-            {active==='remote'&&(helper?(session?.user.role==='admin'?<ServerModels request={serverRequest}/>:<p>An administrator manages the shared Remote AI endpoints.</p>):<p>Connect to your server to manage its Remote AI endpoints. Local providers remain available in the transcription, summaries and indexing sections.</p>)}
+            {active==='remote'&&(helper&&params.get('scope')!=='device'?(session?.user.role==='admin'?<ServerModels request={serverRequest}/>:<p>An administrator manages the shared Remote AI endpoints.</p>):<><p className="text-sm text-af-text-3">Endpoints saved on this computer for its local library.</p><ServerModels request={deviceAiRequest} device/></>)}
             {active==='admin'&&(helper&&session?.user.role==='admin'?<ServerUsers request={serverRequest}/>:<p>Connect as a server administrator to manage accounts.</p>)}
             {active === 'local' && (
               <>
-                {helper?<ServerMcpSettings/>:<McpServerSettings />}<LocalStackStatus />
+                <LocalStackStatus afterStack={helper?<ServerMcpSettings/>:<McpServerSettings />}/>
               </>
             )}
             {active === 'voices' && (helper?<ServerVoiceSettings/>:<VoiceProfilesSettings />)}

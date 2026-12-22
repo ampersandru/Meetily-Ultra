@@ -1066,6 +1066,9 @@ struct StorageUsage {
     pending_bytes: u64,
     trashed_bytes: u64,
     quota_bytes: u64,
+    recordings_bytes: u64,
+    attachments_bytes: u64,
+    other_files_bytes: u64,
 }
 
 async fn storage_usage(
@@ -1078,7 +1081,9 @@ async fn storage_usage(
             COALESCE(SUM(a.size), 0) AS reserved_bytes, \
             COALESCE(SUM(CASE WHEN a.complete = 1 THEN a.size ELSE MIN(a.offset, a.size) END), 0) AS uploaded_bytes, \
             COALESCE(SUM(CASE WHEN a.complete = 0 THEN MAX(0, a.size - a.offset) ELSE 0 END), 0) AS pending_bytes, \
-            COALESCE(SUM(CASE WHEN m.deleted = 1 THEN a.size ELSE 0 END), 0) AS trashed_bytes \
+            COALESCE(SUM(CASE WHEN m.deleted = 1 THEN a.size ELSE 0 END), 0) AS trashed_bytes, \
+            COALESCE(SUM(CASE WHEN a.kind IN ('audio','video') AND a.meeting_id IS NOT NULL AND a.group_id IS NULL THEN a.size ELSE 0 END), 0) AS recordings_bytes, \
+            COALESCE(SUM(CASE WHEN a.kind IN ('attachment','image','document') OR a.group_id IS NOT NULL THEN a.size ELSE 0 END), 0) AS attachments_bytes \
          FROM library_assets a \
          LEFT JOIN library_meetings m ON m.id = a.meeting_id \
          LEFT JOIN library_groups g ON g.id = a.group_id \
@@ -1093,6 +1098,9 @@ async fn storage_usage(
         uploaded_bytes: row.get::<i64, _>("uploaded_bytes").max(0) as u64,
         pending_bytes: row.get::<i64, _>("pending_bytes").max(0) as u64,
         trashed_bytes: row.get::<i64, _>("trashed_bytes").max(0) as u64,
+        recordings_bytes: row.get::<i64, _>("recordings_bytes").max(0) as u64,
+        attachments_bytes: row.get::<i64, _>("attachments_bytes").max(0) as u64,
+        other_files_bytes: (row.get::<i64, _>("reserved_bytes")-row.get::<i64, _>("recordings_bytes")-row.get::<i64, _>("attachments_bytes")).max(0) as u64,
         quota_bytes: crate::storage_policy::quota(&app,&user.id).await?,
     }))
 }

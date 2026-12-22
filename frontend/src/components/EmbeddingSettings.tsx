@@ -60,9 +60,9 @@ interface IndexStats {
 export function EmbeddingSettings({
   settings,
   setSettings,
-  deviceOnly=false,
+  deviceOnly=false,localOnly=false,
 }: {
-  deviceOnly?:boolean;
+  deviceOnly?:boolean;localOnly?:boolean;
   settings: EmbeddingSettingsData;
   setSettings: React.Dispatch<React.SetStateAction<EmbeddingSettingsData>>;
 }) {
@@ -211,7 +211,7 @@ export function EmbeddingSettings({
       </div>
 
       {/* Provider selector */}
-      <div className="grid grid-cols-2 gap-2">
+      <div hidden={localOnly} className="grid grid-cols-2 gap-2">
         {(
           [
             { id: 'local', label: 'This computer (EmbeddingGemma 2)', icon: Cpu },
@@ -278,7 +278,7 @@ export function EmbeddingSettings({
       )}
 
       {/* Remote OpenAI-compatible server config */}
-      {settings.provider === 'remote' && (
+      {!localOnly && settings.provider === 'remote' && (
         <div className="rounded-xl border border-af-border bg-af-panel p-4 space-y-3.5">
           <div className="grid gap-3 sm:grid-cols-2">
             <div>

@@ -1,3 +1,4 @@
+mod device_ai;
 mod local_storage;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -696,6 +697,7 @@ pub fn run() {
             server_connection::create_meetily_server_user,
             server_connection::disable_meetily_server_user,
             server_connection::meetily_server_request,
+            device_ai::device_ai_request,
             server_connection::upload_meetily_asset_chunk,
             server_connection::cache_meetily_server_asset,
             server_files::upload_meetily_attachments,

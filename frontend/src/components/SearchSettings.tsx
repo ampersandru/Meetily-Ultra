@@ -23,7 +23,7 @@ interface IndexStats {
   activeModelId: string | null;
 }
 
-export function SearchSettings({deviceOnly=false}:{deviceOnly?:boolean}={}) {
+export function SearchSettings({deviceOnly=false,localOnly=false}:{deviceOnly?:boolean;localOnly?:boolean}={}) {
   const invoke=deviceOnly?nativeInvoke:transportInvoke;
   const [settings, setSettings] = useState<EmbeddingSettingsData>({
     provider: 'local',
@@ -215,7 +215,7 @@ export function SearchSettings({deviceOnly=false}:{deviceOnly?:boolean}={}) {
       <ImageIndexSettings settings={settings} onChanged={loadAll} />
       <DocumentIndexSettings />
 
-      <EmbeddingSettings deviceOnly={deviceOnly} settings={settings} setSettings={setSettings} />
+      <EmbeddingSettings localOnly={localOnly} deviceOnly={deviceOnly} settings={settings} setSettings={setSettings} />
 
       {/* Rescan & reindex all meetings and notes */}
       <section className="rounded-2xl border border-af-border bg-af-panel-2/40 p-5 space-y-3">

@@ -582,7 +582,7 @@ async fn storage_usage_is_account_scoped_and_tracks_pending_complete_trash_and_g
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         empty,
-        json!({"reserved_bytes":0,"uploaded_bytes":0,"pending_bytes":0,"trashed_bytes":0,"quota_bytes":quota})
+        json!({"reserved_bytes":0,"uploaded_bytes":0,"pending_bytes":0,"trashed_bytes":0,"quota_bytes":quota,"recordings_bytes":0,"attachments_bytes":0,"other_files_bytes":0})
     );
 
     let data = b"0123456789-synthetic-audio";
@@ -591,11 +591,11 @@ async fn storage_usage_is_account_scoped_and_tracks_pending_complete_trash_and_g
     let asset_id = meeting["assets"][0]["id"].as_str().unwrap();
     assert_eq!(
         req(&app, "GET", "/api/v1/storage-usage", &alice, Value::Null).await.1,
-        json!({"reserved_bytes":data.len(),"uploaded_bytes":0,"pending_bytes":data.len(),"trashed_bytes":0,"quota_bytes":quota})
+        json!({"reserved_bytes":data.len(),"uploaded_bytes":0,"pending_bytes":data.len(),"trashed_bytes":0,"quota_bytes":quota,"recordings_bytes":data.len(),"attachments_bytes":0,"other_files_bytes":0})
     );
     assert_eq!(
         req(&app, "GET", "/api/v1/storage-usage", &bob, Value::Null).await.1,
-        json!({"reserved_bytes":0,"uploaded_bytes":0,"pending_bytes":0,"trashed_bytes":0,"quota_bytes":quota})
+        json!({"reserved_bytes":0,"uploaded_bytes":0,"pending_bytes":0,"trashed_bytes":0,"quota_bytes":quota,"recordings_bytes":0,"attachments_bytes":0,"other_files_bytes":0})
     );
 
     let upload = |app: Router, token: String, id: String, offset: usize, bytes: Vec<u8>| async move {
@@ -617,7 +617,7 @@ async fn storage_usage_is_account_scoped_and_tracks_pending_complete_trash_and_g
     );
     assert_eq!(
         req(&app, "GET", "/api/v1/storage-usage", &alice, Value::Null).await.1,
-        json!({"reserved_bytes":data.len(),"uploaded_bytes":10,"pending_bytes":data.len()-10,"trashed_bytes":0,"quota_bytes":quota})
+        json!({"reserved_bytes":data.len(),"uploaded_bytes":10,"pending_bytes":data.len()-10,"trashed_bytes":0,"quota_bytes":quota,"recordings_bytes":data.len(),"attachments_bytes":0,"other_files_bytes":0})
     );
     assert_eq!(
         upload(app.clone(), alice.clone(), asset_id.into(), 10, data[10..].to_vec()).await,
@@ -631,7 +631,7 @@ async fn storage_usage_is_account_scoped_and_tracks_pending_complete_trash_and_g
     );
     assert_eq!(
         req(&app, "GET", "/api/v1/storage-usage", &alice, Value::Null).await.1,
-        json!({"reserved_bytes":data.len(),"uploaded_bytes":data.len(),"pending_bytes":0,"trashed_bytes":0,"quota_bytes":quota})
+        json!({"reserved_bytes":data.len(),"uploaded_bytes":data.len(),"pending_bytes":0,"trashed_bytes":0,"quota_bytes":quota,"recordings_bytes":data.len(),"attachments_bytes":0,"other_files_bytes":0})
     );
 
     let group_data = b"group-attach";
@@ -652,7 +652,7 @@ async fn storage_usage_is_account_scoped_and_tracks_pending_complete_trash_and_g
     );
     assert_eq!(
         req(&app, "GET", "/api/v1/storage-usage", &alice, Value::Null).await.1,
-        json!({"reserved_bytes":data.len()+group_data.len(),"uploaded_bytes":data.len()+5,"pending_bytes":group_data.len()-5,"trashed_bytes":0,"quota_bytes":quota})
+        json!({"reserved_bytes":data.len()+group_data.len(),"uploaded_bytes":data.len()+5,"pending_bytes":group_data.len()-5,"trashed_bytes":0,"quota_bytes":quota,"recordings_bytes":data.len(),"attachments_bytes":group_data.len(),"other_files_bytes":0})
     );
 
     assert_eq!(
@@ -663,7 +663,7 @@ async fn storage_usage_is_account_scoped_and_tracks_pending_complete_trash_and_g
     );
     assert_eq!(
         req(&app, "GET", "/api/v1/storage-usage", &alice, Value::Null).await.1,
-        json!({"reserved_bytes":data.len()+group_data.len(),"uploaded_bytes":data.len()+5,"pending_bytes":group_data.len()-5,"trashed_bytes":data.len(),"quota_bytes":quota})
+        json!({"reserved_bytes":data.len()+group_data.len(),"uploaded_bytes":data.len()+5,"pending_bytes":group_data.len()-5,"trashed_bytes":data.len(),"quota_bytes":quota,"recordings_bytes":data.len(),"attachments_bytes":group_data.len(),"other_files_bytes":0})
     );
     assert_eq!(
         req(&app, "POST", &format!("/api/v1/trash/{meeting_id}/restore"), &alice, Value::Null)

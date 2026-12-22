@@ -8,6 +8,9 @@ export interface StorageUsage {
   pending_bytes: number;
   trashed_bytes: number;
   quota_bytes: number;
+  recordings_bytes?:number;
+  attachments_bytes?:number;
+  other_files_bytes?:number;
 }
 
 export type StorageWarningLevel = 'none' | 'warning' | 'critical';
@@ -119,6 +122,7 @@ export function ServerStorageUsage({
                 : 'Account storage usage is above 80% of your quota.'}
             </p>
           )}
+          {usage.recordings_bytes!==undefined&&<dl className="grid grid-cols-3 gap-3 text-xs">{[['Recordings',usage.recordings_bytes],['Attachments',usage.attachments_bytes],['Other files',usage.other_files_bytes]].map(([label,bytes])=><div key={String(label)} className="rounded-lg border border-af-border p-2.5"><dt className="text-af-text-3">{label}</dt><dd className="mt-1 font-medium">{formatStorageBytes(Number(bytes??0))}</dd></div>)}</dl>}
           <dl className="grid grid-cols-3 gap-3 text-xs">
             <div className="rounded-lg border border-af-border p-2.5">
               <dt className="text-af-text-3">Uploaded</dt>
@@ -137,7 +141,7 @@ export function ServerStorageUsage({
       )}
 
       <p className="text-xs text-af-text-3">
-        Trashed meetings and incomplete uploads still count toward your 50 GiB account quota. This reflects account quota reservations only.
+        Trashed meetings and incomplete uploads still count toward your account quota. File categories include reserved uploads. Shared server models and database overhead are outside this account file quota.
       </p>
       {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
     </section>
