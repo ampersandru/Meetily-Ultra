@@ -28,6 +28,9 @@ export interface TranscriptModelProps {
 }
 
 export interface TranscriptSettingsProps {
+    showLive?:boolean;
+    showPost?:boolean;
+    showDisplay?:boolean;
     transcriptModelConfig: TranscriptModelProps;
     setTranscriptModelConfig: (config: TranscriptModelProps) => void;
     onModelSelect?: () => void;
@@ -53,7 +56,7 @@ const DEFAULT_POST_CALL_CONFIG: PostCallTranscriptConfig = {
     model: '',
 };
 
-export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelConfig, onModelSelect }: TranscriptSettingsProps) {
+export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelConfig, onModelSelect,showLive=true,showPost=true,showDisplay=true }: TranscriptSettingsProps) {
     const { jobs } = useOptionalModelDownloads();
     const whisperJob = jobs.whisper;
     const isWhisperDownloading = whisperJob.status === 'downloading' || whisperJob.status === 'activating';
@@ -311,8 +314,8 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
 
     return (
         <div className="space-y-6 pb-6">
-            <TranscriptDisplaySettings/>
-            <section className="space-y-4 rounded-2xl border border-af-border bg-af-panel-2/40 p-5 text-af-text">
+            {showDisplay&&<TranscriptDisplaySettings/>}
+            {showLive&&(<section className="space-y-4 rounded-2xl border border-af-border bg-af-panel-2/40 p-5 text-af-text">
                 <div className="flex items-start gap-3">
                     <Radio className="mt-0.5 h-5 w-5 shrink-0 text-af-accent" />
                     <div className="min-w-0 flex-1">
@@ -469,9 +472,9 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                         className="shrink-0"
                     />
                 </div>
-            </section>
+            </section>)}
 
-            <section ref={postCallSectionRef} className="scroll-mt-6 space-y-4 rounded-2xl border border-af-border bg-af-panel-2/40 p-5 text-af-text">
+            {showPost&&(<section ref={postCallSectionRef} className="scroll-mt-6 space-y-4 rounded-2xl border border-af-border bg-af-panel-2/40 p-5 text-af-text">
                 <div className="flex items-start gap-3">
                     <Clock3 className="mt-0.5 h-5 w-5 shrink-0 text-af-accent" />
                     <div className="min-w-0 flex-1">
@@ -624,6 +627,8 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                 <CohereModelManager active={effectivePostCallProvider === 'cohere'} mode="post-call" selectedModel={effectivePostCallProvider === 'cohere' ? effectivePostCallModel : undefined}
                     onSelect={name => savePostCallConfig({ provider: 'cohere', model: name })} onModelsChanged={refreshInstalledModels} disabled={isSavingPostCall || isLoadingPostCall} />
 
+
+            </section>)}
                 <details
                     open={whisperManagerOpen}
                     onToggle={(event) => setWhisperManagerOpen(event.currentTarget.open)}
@@ -636,12 +641,11 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                     <div className={`border-t border-[var(--af-border)] bg-[var(--af-panel-2)] px-4 py-4 ${isSavingPostCall ? 'pointer-events-none opacity-70' : ''}`}>
                         <ModelManager
                             selectedModel={effectivePostCallProvider === 'whisper' ? effectivePostCallModel : undefined}
-                            onModelSelect={handlePostCallWhisperSelect}
+                            onModelSelect={showPost?handlePostCallWhisperSelect:async name=>{if(!name){void refreshInstalledModels();return true;}return saveLiveConfig('localWhisper',name);}}
                             autoSave={false}
                         />
                     </div>
                 </details>
-            </section>
 
             <section className="space-y-3 rounded-xl border border-[var(--af-border)] bg-[var(--af-panel-2)] p-4 text-[var(--af-text)]">
                 <div className="flex items-start gap-3">

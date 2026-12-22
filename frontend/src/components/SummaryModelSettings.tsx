@@ -13,12 +13,13 @@ import { Switch } from './ui/switch';
 import { useConfig } from '@/contexts/ConfigContext';
 
 interface SummaryModelSettingsProps {
+  scope?:string;
   localOnly?:boolean;
   deviceOnly?:boolean;
   refetchTrigger?: number; // Change this to trigger refetch
 }
 
-export function SummaryModelSettings({ refetchTrigger,deviceOnly=false,localOnly=false }: SummaryModelSettingsProps) {
+export function SummaryModelSettings({ refetchTrigger,deviceOnly=false,localOnly=false,scope }: SummaryModelSettingsProps) {
   const invoke=(deviceOnly||isNative())?nativeInvoke:transportInvoke;
   const [modelConfig, setModelConfig] = useState<ModelConfig>({
     provider: 'ollama',
@@ -106,7 +107,7 @@ export function SummaryModelSettings({ refetchTrigger,deviceOnly=false,localOnly
   // Save handler
   const handleSaveModelConfig = async (config: ModelConfig) => {
     try {
-      if(localOnly){await nativeInvoke('device_ai_request',{path:'api/v1/task-models/summary',method:'PUT',body:{source:'local',model:config.model}});}else await invoke('api_save_model_config', {
+      if(localOnly){await nativeInvoke('device_ai_request',{path:'api/v1/task-models/summary',method:'PUT',body:{scope,source:'local',model:config.model}});}else await invoke('api_save_model_config', {
         provider: config.provider,
         model: config.model,
         whisperModel: config.whisperModel,
@@ -134,7 +135,7 @@ export function SummaryModelSettings({ refetchTrigger,deviceOnly=false,localOnly
       {!deviceOnly&&<SummaryPreferences/>}
 
       <div className="rounded-2xl border border-af-border bg-af-panel-2/40 p-5">
-        <h3 className="text-[15px] font-semibold text-af-text">Summary model</h3>
+        <h3 className="text-[15px] font-semibold text-af-text">{localOnly?'Local summary models':'Summary model'}</h3>
         <p className="mb-5 mt-0.5 text-[13px] leading-relaxed text-af-text-3">
           Writes summaries and answers Ask AI. Local models keep everything on this computer; a cloud provider receives the parts of a meeting it needs.
         </p>

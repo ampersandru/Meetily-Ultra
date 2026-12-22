@@ -235,6 +235,60 @@ async fn apply(
     }
     Ok(())
 }
+// Runtime models are device-owned. Commit the standalone and account selectors
+// together so switching libraries cannot display a different active device model.
+async fn persist_choice(
+    pool: &SqlitePool,
+    scope: &str,
+    kind: &str,
+    source: &str,
+    model: Option<&str>,
+) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    if scope != "local" && source == "local" {
+        sqlx::query("INSERT INTO device_ai_choices(scope,kind,source,model) VALUES('local',?,'local',?) ON CONFLICT(scope,kind) DO UPDATE SET source='local',model=COALESCE(excluded.model,device_ai_choices.model)").bind(kind).bind(model).execute(&mut *tx).await.map_err(|e|e.to_string())?;
+    }
+    sqlx::query("INSERT INTO device_ai_choices(scope,kind,source,model) VALUES(?,?,?,?) ON CONFLICT(scope,kind) DO UPDATE SET source=excluded.source,model=COALESCE(excluded.model,device_ai_choices.model)").bind(scope).bind(kind).bind(source).bind(model).execute(&mut *tx).await.map_err(|e|e.to_string())?;
+    tx.commit().await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Until the inference bridge exists, a local choice must never silently dispatch
+/// an explicit desktop task to a server endpoint. Server automation has its own settings.
+pub(crate) async fn guard_server_task(
+    pool: &SqlitePool,
+    scope: &str,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<(), String> {
+    if method != "POST" {
+        return Ok(());
+    }
+    let body = body.unwrap_or(&Value::Null);
+    let kind = if path == "api/v1/ask" || path == "api/v1/ask-live" || path.ends_with("/title") {
+        Some("summary")
+    } else if path == "api/v1/reindex-all"
+        || path.ends_with("/index")
+        || (path == "api/v1/search" && body["mode"] != "keyword")
+    {
+        Some("embed")
+    } else if path.ends_with("/jobs") {
+        match body["kind"].as_str() {
+            Some("summary" | "title" | "translation" | "action_items") => Some("summary"),
+            Some("embed") => Some("embed"),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    if let Some(kind) = kind {
+        if choice(pool, scope, kind).await?["source"] == "local" {
+            return Err("Local processing of saved server meetings is not available yet. Choose an endpoint for this task; no server fallback was started.".into());
+        }
+    }
+    Ok(())
+}
 #[tauri::command]
 pub async fn device_ai_request(
     state: tauri::State<'_, AppState>,
@@ -417,8 +471,10 @@ async fn request(
     }
     if let Some(kind) = path.strip_prefix("api/v1/task-models/") {
         let scope = body["scope"].as_str().unwrap_or("local");
-        if scope != "local" {
-            return Err("Device execution for a server library is not available yet".into());
+        if scope != "local"
+            && crate::server_connection::CLIENT.identity().await.as_deref() != Some(scope)
+        {
+            return Err("Server account changed; reopen settings".into());
         }
         if !["summary", "embed"].contains(&kind) {
             return Err("Invalid model task".into());
@@ -433,10 +489,10 @@ async fn request(
             let source = body["source"].as_str().ok_or("Choose a model source")?;
             let saved = choice(pool, scope, kind).await?;
             let model = body["model"].as_str().or(saved["model"].as_str());
-            if scope == "local" {
+            if scope == "local" || source == "local" {
                 apply(pool, kind, source, model).await?;
             }
-            sqlx::query("INSERT INTO device_ai_choices(scope,kind,source,model) VALUES(?,?,?,?) ON CONFLICT(scope,kind) DO UPDATE SET source=excluded.source,model=COALESCE(excluded.model,device_ai_choices.model)").bind(scope).bind(kind).bind(source).bind(model).execute(pool).await.map_err(|e|e.to_string())?;
+            persist_choice(pool, scope, kind, source, model).await?;
             return choice(pool, scope, kind).await;
         }
     }
@@ -608,5 +664,75 @@ mod runtime_tests {
             "local"
         );
         pool.close().await;
+    }
+}
+
+#[cfg(test)]
+mod connected_choice_tests {
+    use super::*;
+    #[tokio::test]
+    async fn local_choice_cannot_dispatch_remote_inference_or_leak_between_accounts() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        schema(&pool).await.unwrap();
+        sqlx::query("INSERT INTO device_ai_choices(scope,kind,source) VALUES('alice','summary','local'),('alice','embed','local')").execute(&pool).await.unwrap();
+        assert!(
+            guard_server_task(&pool, "alice", "POST", "api/v1/ask", None)
+                .await
+                .is_err()
+        );
+        assert!(guard_server_task(&pool, "bob", "POST", "api/v1/ask", None)
+            .await
+            .is_ok());
+        assert!(guard_server_task(
+            &pool,
+            "alice",
+            "POST",
+            "api/v1/search",
+            Some(&json!({"mode":"keyword"}))
+        )
+        .await
+        .is_ok());
+        assert!(guard_server_task(
+            &pool,
+            "alice",
+            "POST",
+            "api/v1/search",
+            Some(&json!({"mode":"semantic"}))
+        )
+        .await
+        .is_err());
+        assert!(
+            guard_server_task(&pool, "alice", "GET", "api/v1/meetings", None)
+                .await
+                .is_ok()
+        );
+    }
+}
+
+#[cfg(test)]
+mod shared_device_choice_tests {
+    use super::*;
+    #[tokio::test]
+    async fn connected_local_models_update_the_device_selector_without_changing_another_account() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        schema(&pool).await.unwrap();
+        persist_choice(&pool, "bob", "summary", "server:chat", None)
+            .await
+            .unwrap();
+        persist_choice(&pool, "alice", "summary", "local", Some("qwen3.5:4b"))
+            .await
+            .unwrap();
+        assert_eq!(
+            choice(&pool, "local", "summary").await.unwrap()["source"],
+            "local"
+        );
+        assert_eq!(
+            choice(&pool, "alice", "summary").await.unwrap()["model"],
+            "qwen3.5:4b"
+        );
+        assert_eq!(
+            choice(&pool, "bob", "summary").await.unwrap()["source"],
+            "server:chat"
+        );
     }
 }

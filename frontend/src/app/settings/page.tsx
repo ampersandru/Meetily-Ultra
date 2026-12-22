@@ -14,7 +14,7 @@ import {MeetingMigration} from '@/components/server/MeetingMigration';
  */
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import {isRemoteLibrary,librarySession} from '@/lib/library-session';
-import {serverApi} from '@/lib/server-api';
+import {connectionScope,serverApi} from '@/lib/server-api';
 import {ServerVoiceLab} from '@/components/server/ServerVoiceLab';
 import {ServerVoiceSettings,ServerModelSection,ServerDisplaySettings,ServerMcpSettings} from '@/components/server/ServerSettings';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -29,6 +29,7 @@ import { ServerConnectionSettings } from '@/components/ServerConnectionSettings'
 import { ClientModeSettings } from '@/components/server/ClientModeSettings';
 import { HostServerSettings } from '@/components/server/HostServerSettings';
 import { RecordingSettings } from '@/components/RecordingSettings';
+import {TranscriptDisplaySettings} from '@/components/TranscriptDisplaySettings';
 import { TranscriptSettings } from '@/components/TranscriptSettings';
 import { LiveGuestFilterSetting } from '@/components/LiveGuestFilterSetting';
 import { DiarizationSettings } from '@/components/DiarizationSettings';
@@ -186,20 +187,9 @@ function SettingsInner() {
                 <ImportCard />
               </>
             )}
-            {active === 'transcription' && (
-              <>
-                <ClientModeSettings />
-                <TranscriptSettings transcriptModelConfig={transcriptModelConfig} setTranscriptModelConfig={setTranscriptModelConfig} />
-                <DiarizationSettings />
-                <OptionalModelDownloads allowUninstall />
-              </>
-            )}
-            {active === 'summaries' && (helper?<><ServerModelSection task="summary"/><ServerModelSection task="tts"/><details className="rounded-xl border border-af-border p-5"><summary className="cursor-pointer font-medium">On this computer · local summary models</summary><p className="my-3 text-sm text-af-text-3">Download and configure built-in AI or your own endpoint for this computer’s local library. Server-library summaries use the model selected above.</p><DeviceModelSource task="summary"><SummaryModelSettings localOnly deviceOnly/></DeviceModelSource></details></>:<><SummaryPreferences/><DeviceModelSource task="summary"><SummaryModelSettings localOnly deviceOnly/></DeviceModelSource></>)}
-            {active === 'search' && (
-              <>
-                {helper?<><ServerModelSection task="embed"/><ServerIndexSettings/><details className="rounded-xl border border-af-border p-5"><summary className="cursor-pointer font-medium">On this computer · Embedding Model</summary><p className="my-3 text-sm text-af-text-3">Configure EmbeddingGemma 2 or an endpoint for this computer’s local library. Server-library indexing uses the model selected above.</p><DeviceModelSource task="embed"><SearchSettings localOnly deviceOnly/></DeviceModelSource></details></> :<DeviceModelSource task="embed"><SearchSettings localOnly/></DeviceModelSource>}
-              </>
-            )}
+            {active === 'transcription' && (helper?<><TranscriptDisplaySettings/><ClientModeSettings localSettings={options=><><TranscriptSettings showDisplay={false} showLive={options.live==='local'} showPost={options.post==='local'} transcriptModelConfig={transcriptModelConfig} setTranscriptModelConfig={setTranscriptModelConfig}/><DiarizationSettings/><OptionalModelDownloads allowUninstall/></>}/></>:<><TranscriptSettings transcriptModelConfig={transcriptModelConfig} setTranscriptModelConfig={setTranscriptModelConfig}/><DiarizationSettings/><OptionalModelDownloads allowUninstall/></>)}
+            {active === 'summaries' && (helper?<><ServerModelSection task="summary" localSettings={<SummaryModelSettings localOnly deviceOnly scope={session?connectionScope(session):undefined}/>}/><ServerModelSection task="tts"/></>:<><DeviceModelSource task="summary"><SummaryModelSettings localOnly deviceOnly/></DeviceModelSource><SummaryPreferences/></>)}
+            {active === 'search' && (helper?<><ServerModelSection task="embed" endpointSettings={<ServerIndexSettings/>} localSettings={<SearchSettings localOnly deviceOnly/>}/></>:<DeviceModelSource task="embed"><SearchSettings localOnly/></DeviceModelSource>)}
             {active === 'detection' && <MeetingDetectionSettings />}
             {active==='remote'&&(helper&&params.get('scope')!=='device'?(session?.user.role==='admin'?<ServerModels request={serverRequest}/>:<p>An administrator manages the shared Remote AI endpoints.</p>):<><p className="text-sm text-af-text-3">Endpoints saved on this computer for its local library.</p><ServerModels request={deviceAiRequest} device/></>)}
             {active==='admin'&&(helper&&session?.user.role==='admin'?<ServerUsers request={serverRequest}/>:<p>Connect as a server administrator to manage accounts.</p>)}

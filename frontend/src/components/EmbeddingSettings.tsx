@@ -201,7 +201,7 @@ export function EmbeddingSettings({
         <div>
           <h3 className="flex items-center gap-2 text-[15px] font-semibold text-af-text">
             <Sparkles className="h-4 w-4 text-af-accent" />
-            Semantic Search Embeddings (EmbeddingGemma 2)
+            {localOnly?'Local embedding model':'Semantic Search Embeddings (EmbeddingGemma 2)'}
           </h3>
           <p className="mt-1 text-[13px] text-af-text-3">
             Embed past transcripts, summaries, and notes for hybrid semantic +

@@ -79,11 +79,14 @@ pub async fn disconnect_meetily_server() -> Result<(), String> {
 
 #[tauri::command]
 pub async fn meetily_server_request(
+    app:tauri::AppHandle,
     scope: String,
     method: String,
     path: String,
     body: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
+    use tauri::Manager;
+    if let Some(state)=app.try_state::<crate::state::AppState>(){crate::device_ai::guard_server_task(state.db_manager.pool(),&scope,&method,&path,body.as_ref()).await?;}
     CLIENT.request(&scope, &method, &path, body).await
 }
 

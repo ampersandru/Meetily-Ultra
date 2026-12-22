@@ -82,3 +82,11 @@ test('optional Settings uninstall actions target only the chosen model', async (
   await act(async () => root.root.findByProps({ 'aria-label': 'Uninstall Nemotron' }).props.onClick());
   expect(uninstallModel).toHaveBeenCalledWith('nemotron');
 });
+
+test('local transcription panels can be revealed independently for live and post-call processing',async()=>{
+ await act(async()=>{root=create(<TranscriptSettings showDisplay={false} showLive={false} showPost transcriptModelConfig={{provider:'parakeet',model:'parakeet-tdt-0.6b-v3-int8'}} setTranscriptModelConfig={setLive}/>);});
+ const headings=()=>root.root.findAllByType('h3').map(h=>h.props.children);
+ expect(headings()).not.toContain('Live transcription');expect(headings()).toContain('Post-call retranscription');
+ await act(async()=>root.update(<TranscriptSettings showDisplay={false} showLive showPost={false} transcriptModelConfig={{provider:'parakeet',model:'parakeet-tdt-0.6b-v3-int8'}} setTranscriptModelConfig={setLive}/>));
+ expect(headings()).toContain('Live transcription');expect(headings()).not.toContain('Post-call retranscription');
+});

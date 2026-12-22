@@ -343,3 +343,39 @@ responses, reserved IDs and selected-endpoint deletion protection. The server
 storage integration fixture passed for pending/complete files, Trash, groups and
 account isolation. The shared production web export passed. No real model
 inference, installer installation, server deployment or public release was done.
+
+
+## 0.5.0 desktop settings follow-up
+
+The connected desktop now uses the task selector itself for `Run on this computer`
+and server endpoints, without a second collapsed local-library panel. A native
+choice is stored per server/account scope; local choice reveals summary downloads
+or EmbeddingGemma settings immediately, remote choice unmounts those controls.
+The server browser continues to show added endpoints only. Endpoint identities
+are prefixed in native selector state so an endpoint named `local` cannot collide
+with the local execution option. Members can configure their device and return
+to the shared default without changing administrator-managed defaults.
+
+This is settings groundwork, not the missing desktop inference bridge. An inline
+notice states that saved server-library inference cannot yet run on the desktop;
+explicit local-selected inference requests are rejected before HTTP dispatch so
+there is no silent server fallback. Server automation remains independently
+configured. Reading the library and keyword search remain available. Native tests
+cover task/account isolation and these dispatch guards. No server meeting ID is
+passed into a local meeting database command.
+
+Connected transcription now reveals its existing live/post model controls only
+for the stages selected as local, with optional downloads visible when either
+stage is local. Transcript display preferences stay visible regardless of model
+location. The shared Whisper download manager stays available for live-only local
+mode and saves the live model without changing an off-device post-call choice.
+UI fixtures cover inline local/endpoint switching, browser exclusion, and separate
+live/post local visibility. Package/Tauri/native Cargo versions and the Cargo lock
+entry are 0.5.0. Public latest was v0.4.4 when checked; this does not create or
+publish a 0.5.0 release. Installer builds are qualified separately.
+
+Qualification: all 124 isolated frontend test files, targeted native CPU tests
+(five catalog/choice/dispatch tests), TypeScript and production shared web export
+passed. Native fixtures use generated SQLite data; no physical capture, real
+LLM/embedding inference or GPU accuracy test ran. These settings changes do not
+complete the connected desktop inference bridge described above.
