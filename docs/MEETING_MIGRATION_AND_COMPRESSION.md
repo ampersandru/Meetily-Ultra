@@ -59,6 +59,18 @@ open. Preflight conflicts reserve no upload payload. Group-owned attachments,
 local biometric profiles/private contact notes and custom local group layouts are
 not migrated by this meeting queue.
 
+## Settings view ownership
+
+`SharedServerLayout` replaces `/settings` children with `ServerSettings` when using
+an authenticated server library. Browser and connected desktop controls therefore
+must be composed into `ServerSettings`, not only `app/settings/page.tsx` (the local
+library page). Both General views include the shared compression and native-only
+migration components. `server-general-compression.test.tsx` renders the actual
+server settings view, verifies account-scoped preference reads/writes, and requires
+bulk confirmation before queue admission. The aaee8415 browser bundle contained the
+controls in its unused page chunk but omitted them from the rendered server view;
+this follow-up fixes that composition error without a database change.
+
 ## Opus settings and lifecycle
 
 General Settings → Audio compression provides separate **This computer** and
