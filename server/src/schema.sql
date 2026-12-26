@@ -130,3 +130,7 @@ CREATE TABLE IF NOT EXISTS deleted_users (
     user_id TEXT PRIMARY KEY REFERENCES users(id),
     deleted_at INTEGER NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS ready_meeting_search ON library_meetings(owner_id,created_at DESC,id)
+    WHERE deleted=0 AND status='ready';
+CREATE INDEX IF NOT EXISTS processing_owner_queue ON processing_jobs(owner_id,state,created_at,id);

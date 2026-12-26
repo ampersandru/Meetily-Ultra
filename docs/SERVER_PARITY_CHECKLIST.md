@@ -45,7 +45,7 @@ New fixes below still need acceptance after rebuilding both components.
       32-input batches and visible index coverage. EmbeddingGemma now shares desktop
       query/document formatting; older raw indexes must be rebuilt. Numeric/UUID-only
       attachment noise is excluded from semantic hits; filename-only evidence is labeled.
-      Larger corpus coverage remains open.
+      Equal-date pagination beyond 8 MiB is covered. Real larger-corpus ranking acceptance remains open.
 - [x] Long-transcript translation works correctly (user confirmation).
 - [ ] Broader multilingual, omitted/truncated-output and cancellation acceptance;
       verify complete original-ID mapping under provider failure/concurrent edits.
@@ -65,7 +65,7 @@ New fixes below still need acceptance after rebuilding both components.
 
 - [ ] Unraid bridge/LAN deployment, interruption during upload/capture/inference,
       consistent backup/restore, upgrades/migrations and disk-full recovery.
-- [ ] Concurrent multi-user/resource acceptance and fair scheduling. Implemented:
+- [ ] Concurrent multi-user/resource acceptance. Server inference rotates owners with per-owner FIFO. Other queues still need fairness testing. Implemented:
       private storage usage/quota visibility including pending and trashed assets.
       Configurable per-user quotas are implemented (await installed acceptance); retention/purge and host free-space alerts remain open.
 - [ ] Explicit server-to-local copies/cache eviction/logout/account removal and
@@ -155,6 +155,6 @@ Source contracts and fixture limits: [SERVER_MAINTENANCE_AND_SETTINGS.md](SERVER
 - [x] Independent live/post server STT selection, grouped display controls and synced line limits.
 - [x] Flatten optional downloads; managed Local Models deletion, storage breakdown and scroll reset.
 - [x] Live restored-library extras retry completed; attachment receipts verified and opted-in profiles repaired.
-- [ ] P1: Execute saved server-library summary and embedding jobs on a connected computer using a durable client worker, revision-checked result commits and embedding compatibility checks. Restored device model settings currently configure the local library; they do not implement this execution protocol.
+- [ ] P1: Execute saved server-library summary and embedding jobs on a connected computer using a durable client worker, revision-checked result commits and embedding compatibility checks. Implemented for manual summaries, meeting passage indexes and local query vectors. Synthetic tests cover restarts at job boundaries, device/account isolation, duplicate results, incompatible dimensions and concurrent edits. Installed real-model and crash acceptance remain open.
 
 Qualification and remaining migration limits: [SERVER_MAINTENANCE_AND_SETTINGS.md](SERVER_MAINTENANCE_AND_SETTINGS.md).

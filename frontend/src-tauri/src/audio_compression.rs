@@ -1,5 +1,5 @@
 //! Durable local Opus jobs. No capture thread runs encoding or file hashing.
-use crate::{server_connection::CLIENT, state::AppState};
+use crate::state::AppState;
 use meetily_server_client::{
     audio_compression::{opus_channels, transcode, Receipt, Settings},
     transfer::{digest, Queue},

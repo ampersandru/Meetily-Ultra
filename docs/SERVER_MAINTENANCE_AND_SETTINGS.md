@@ -322,13 +322,8 @@ storage adds disjoint recordings, attachment and other-file reservation categori
 scoped through the existing meeting/group owner join. These are logical account
 file reservations, not server-wide physical model/database usage.
 
-Remaining P1: running saved server-library summary, Ask AI and embedding workloads
-on a connected desktop still needs the durable account-scoped inference bridge.
-The computer controls inside connected settings explicitly configure the separate
-local library; this change does not relabel remote execution as desktop execution.
-No server meeting IDs are passed to local meeting commands. A future bridge must
-preserve queued-job ownership, cancellation, model/vector-space compatibility and
-account isolation rather than depending on the settings WebView remaining open.
+See Desktop execution of saved meeting jobs below for the worker protocol.
+Local Ask AI on a connected library is still open.
 
 Coverage: native catalog validation and isolated task choices, source-selector
 activation/failure behavior, hidden built-in endpoint rows, and server account
@@ -356,13 +351,53 @@ are prefixed in native selector state so an endpoint named `local` cannot collid
 with the local execution option. Members can configure their device and return
 to the shared default without changing administrator-managed defaults.
 
-This is settings groundwork, not the missing desktop inference bridge. An inline
-notice states that saved server-library inference cannot yet run on the desktop;
-explicit local-selected inference requests are rejected before HTTP dispatch so
-there is no silent server fallback. Server automation remains independently
-configured. Reading the library and keyword search remain available. Native tests
-cover task/account isolation and these dispatch guards. No server meeting ID is
-passed into a local meeting database command.
+### Desktop execution of saved meeting jobs
+
+The connected desktop intercepts explicit summary/index jobs and semantic or
+hybrid searches before dispatch. The browser and automatic server pipeline
+still use server defaults. Ask AI, title-only, translation, attachment indexing,
+and library-wide reindex still need endpoints. The device does not insert
+server meetings into the local library.
+
+The server persists desktop jobs in processing_jobs. A UUID stored in the
+desktop database per server/account identifies the worker. The normal server
+worker excludes these jobs. The desktop starts one application-owned worker
+that wakes on admission and periodically checks for resumable work after
+restart or disconnect. It defers starting new jobs during capture. Changing
+accounts prevents publishing to another library. Closing the desktop pauses
+progress until the original installation reconnects. Canceling prevents
+commit even if an active native inference call finishes.
+
+The desktop-jobs endpoint snapshots the revision and summary preferences.
+The server reconstructs speaker attribution and passages from the owned
+meeting. Only results for a running job with matching owner, device, ID and
+revision can update the meeting. Revision history, content and completion
+commit together. Model selection is read on execution. Changing the task to
+remote before it runs fails the local task without a remote retry.
+
+Local semantic retrieval uses the SHA-256 of the GGUF file, the EmbeddingGemma
+input format version and 768-dimensional vectors. A 128-passage cap applies.
+One active meeting index is stored, so switching between server and device
+spaces requires reindexing. Search rejects incompatible spaces even when the
+dimensions coincide. Device search cannot compare server-only attachment
+vectors. The native worker caches file hashes by path, size and modification
+time. Real-model quality, model switching with two devices, and interruption
+during long GPU jobs still need installed acceptance.
+
+### Queue, retrieval and recovery
+
+The server inference worker rotates owners and keeps per-owner FIFO order.
+Other queues are scheduled separately. The search scan uses four-row keyset
+pages and stops at 1,000 meetings, 128 MiB of meeting JSON or the candidate
+limit. A single meeting still has an 8 MiB read limit. Tests cover an older
+keyword hit after more than 8 MiB of equal-date records and owner isolation.
+
+Native transfers publish their initial checkpoint with the staged directory.
+Verified history no longer consumes pending slots. Retained media still counts
+toward the 50 GiB spool budget. Failed preparation and canceled downloads clean
+up temporary files on normal unwinding. A hard kill can leave older abandoned
+generations and requires separate reconciliation. Tests cover 201 historical
+receipts, concurrent duplicate admission, and failure after copying one file.
 
 Connected transcription now reveals its existing live/post model controls only
 for the stages selected as local, with optional downloads visible when either
@@ -377,5 +412,24 @@ publish a 0.5.0 release. Installer builds are qualified separately.
 Qualification: all 124 isolated frontend test files, targeted native CPU tests
 (five catalog/choice/dispatch tests), TypeScript and production shared web export
 passed. Native fixtures use generated SQLite data; no physical capture, real
-LLM/embedding inference or GPU accuracy test ran. These settings changes do not
-complete the connected desktop inference bridge described above.
+LLM/embedding inference or GPU accuracy test ran. See the desktop execution section for current worker coverage.
+
+### Beta qualification for the connected worker
+
+- The server worker test uses a temporary SQLite database and synthetic results.
+  It checks replay, account and device separation, revision conflicts and
+  rejected dimensions. The retrieval test checks matching and mismatched model
+  fingerprints at the same vector width. The server worker fairness test uses
+  deliberately invalid providers so it performs no external inference.
+- The installed Windows llama-helper and EmbeddingGemma 2 Q8_0 returned three
+  normalized 768-element vectors for synthetic text. The kitten query scored
+  0.682 against the cat passage and 0.548 against shipping. This exercises the
+  helper protocol only. The new desktop was compile-checked in CPU mode.
+- Synthetic FFmpeg checks covered short and unknown durations, browser WebM,
+  interrupted Opus swaps and the voice pipe. Synthetic voice enrollment used
+  a mock embedding endpoint. No speaker identification accuracy is implied.
+- Before beta, run a packaged desktop with an installed summary model and
+  embedding model against the updated server. Test switching libraries during
+  inference, canceling a job, restarting both processes, editing mid-generation
+  and searching after changing the model. Confirm server automation remains
+  independently configured and inspect any partial coverage on long meetings.

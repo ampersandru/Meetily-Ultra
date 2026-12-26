@@ -284,7 +284,7 @@ pub(crate) async fn guard_server_task(
     };
     if let Some(kind) = kind {
         if choice(pool, scope, kind).await?["source"] == "local" {
-            return Err("Local processing of saved server meetings is not available yet. Choose an endpoint for this task; no server fallback was started.".into());
+            return Err("This action still requires a server endpoint. Local processing supports individual meeting summaries, transcript indexing and search.".into());
         }
     }
     Ok(())

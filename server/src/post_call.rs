@@ -851,10 +851,6 @@ fn sync_action_items_into_content(content: &mut Content, drafts: Vec<ExtractedDr
     content.metadata["action_owner_version"] = json!(2);
 }
 
-pub fn apply_summary(content: &mut Content, raw: &str) {
-    apply_summary_with_actions(content, raw, &[]);
-}
-
 pub fn apply_summary_with_actions(content: &mut Content, raw: &str, contacts: &[(String, String)]) {
     let value = crate::summary_preview::decode(raw);
     let mut drafts = extract_structured_drafts(&value);

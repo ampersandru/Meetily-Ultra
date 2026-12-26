@@ -521,6 +521,7 @@ pub fn run() {
             }
             #[cfg(windows)]
             onnx_runtime::initialize(_app.handle());
+            server_connection::worker::start(_app.handle().clone());
             log::info!("Application setup complete");
 
             // Initialize system tray

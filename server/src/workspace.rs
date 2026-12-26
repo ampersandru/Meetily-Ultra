@@ -79,6 +79,7 @@ pub fn routes() -> Router<App> {
             get(read).put(write).delete(remove),
         )
         .route("/api/v1/search", post(search))
+        .route("/api/v1/desktop-search", post(search))
         .route("/api/v1/index-stats",get(index_stats))
         .route("/api/v1/ask", post(ask))
         .route("/api/v1/ask-live", post(ask_live))
@@ -243,6 +244,7 @@ async fn remove(
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Scope {
+    device_query: Option<Value>,
     #[serde(default)]
     mode: String,
     #[serde(default)]
@@ -306,53 +308,6 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
         if kinds.len()>12 || kinds.iter().any(|k|!["person","group","meeting","action","transcript","summary","notes","image","video","bookmark","highlight","attachment"].contains(&k.as_str())){return Err(invalid());}
         if kinds.is_empty(){return Ok(vec![]);}
     }
-    // Bound individual rows and accumulated evidence with paged owner-scoped retrieval.
-    // Avoid json_each and giant fetch_all scans over the library.
-    let mut meeting_rows = vec![];
-    let mut scanned = 0usize;
-    let mut offset = 0i64;
-    let mut scanned_bytes = 0usize;
-    while scanned < 500 && scanned_bytes <= 8_388_608 {
-        let mut query=sqlx::QueryBuilder::<sqlx::Sqlite>::new("SELECT id,title,created_at,group_id,content FROM library_meetings WHERE owner_id=");
-        query.push_bind(owner).push(" AND deleted=0 AND status='ready' AND length(CAST(content AS BLOB))<=8388608");
-        if let Some(id)=&scope.meeting_id{query.push(" AND id=").push_bind(id);}
-        if let Some(groups)=&scope.group_ids{
-            query.push(" AND (");
-            if groups.is_empty(){query.push("0");}else{query.push("group_id IN (");let mut separated=query.separated(",");for group in groups{separated.push_bind(group);}separated.push_unseparated(")");}
-            if scope.include_ungrouped{query.push(" OR group_id IS NULL");}query.push(")");
-        }
-        query.push(" ORDER BY created_at DESC,id LIMIT 8 OFFSET ").push_bind(offset);
-        let page=query.build().fetch_all(&app.db).await.map_err(|e|evidence_error(&e,"meeting_evidence_query_failed"))?;
-        if page.is_empty() {
-            break;
-        }
-        let page_len = page.len();
-        for row in page {
-            let group: Option<String> = row.get("group_id");
-            if let Some(groups) = &scope.group_ids {
-                if group.as_ref().is_some_and(|g| !groups.contains(g))
-                    || (group.is_none() && !scope.include_ungrouped)
-                {
-                    continue;
-                }
-            }
-            let raw_len = row.get::<String, _>("content").len();
-            scanned_bytes += raw_len;
-            if scanned_bytes > 8_388_608 {
-                break;
-            }
-            meeting_rows.push(row);
-            scanned += 1;
-            if scanned >= 500 {
-                break;
-            }
-        }
-        if scope.meeting_id.is_some() || page_len < 8 {
-            break;
-        }
-        offset += page_len as i64;
-    }
-    let rows = meeting_rows;
     let semantic = crate::index_settings::load(app,owner).await?.semantic_search_enabled&&matches!(scope.mode.as_str(), "hybrid" | "semantic");
     if !["", "keyword", "hybrid", "semantic"].contains(&scope.mode.as_str()) {
         return Err(invalid());
@@ -363,11 +318,21 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
         &scope.query
     };
     let embedding = if semantic && !query.trim().is_empty() {
-        let (identity, vec) = crate::processing::embed_query(app, query).await?;
+        let (identity, vec) = if let Some(device) = &scope.device_query {
+            crate::processing::desktop::query_vector(device)?
+        } else {
+            crate::processing::embed_query(app, query).await?
+        };
         Some((identity, vec.into_iter().map(|v| v as f32).collect::<Vec<f32>>()))
     } else {
         None
     };
+    let terms: Vec<String> = query
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .filter(|v| !v.is_empty())
+        .take(40)
+        .collect();
     struct Candidate {
         evidence: Evidence,
         raw_vector: Option<f32>,
@@ -375,191 +340,181 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
     }
     let mut calibration = crate::ranking::Calibration::default();
     let mut output: Vec<Candidate> = vec![];
+    // Release each page before loading the next. The old cumulative 8 MiB
+    // cutoff could hide all but a few meetings once vectors were present.
+    let mut cursor: Option<(String,String)> = None;
+    let mut scanned = 0usize;
     let mut content_bytes = 0usize;
-    for row in rows {
-        let raw: String = row.get("content");
-        content_bytes += raw.len();
-        if content_bytes > 8388608 {
-            break;
-        }
-        let id: String = row.get("id");
-        let group: Option<String> = row.get("group_id");
-        if scope
-            .meeting_id
-            .as_ref()
-            .is_some_and(|selected| selected != &id)
-        {
-            continue;
-        }
+    'pages: loop {
+        let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+            "SELECT id,title,created_at,group_id,content FROM library_meetings WHERE owner_id="
+        );
+        query.push_bind(owner).push(" AND deleted=0 AND status='ready' AND length(CAST(content AS BLOB))<=8388608");
+        if let Some(id) = &scope.meeting_id { query.push(" AND id=").push_bind(id); }
         if let Some(groups) = &scope.group_ids {
-            if group.as_ref().is_some_and(|g| !groups.contains(g))
-                || group.is_none() && !scope.include_ungrouped
-            {
-                continue;
+            query.push(" AND (");
+            if groups.is_empty() { query.push("0"); } else {
+                query.push("group_id IN (");
+                let mut list = query.separated(",");
+                for group in groups { list.push_bind(group); }
+                list.push_unseparated(")");
             }
+            if scope.include_ungrouped { query.push(" OR group_id IS NULL"); }
+            query.push(")");
         }
-        let content: Value = serde_json::from_str(&raw)
-            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "meeting_evidence_invalid"))?;
-        let title: String = row.get("title");
-        let created_at: String = row.get("created_at");
-        let mut meeting_passage_scores: Vec<(String, Option<String>, String, f32)> = vec![];
-        let mut legacy_meeting_score: Option<f32> = None;
-        if let Some((identity, query_vec)) = &embedding {
-            let saved = &content["metadata"]["embedding"];
-            if saved["model_identity"] == identity.as_str() {
-                if let Some(passages) = saved["passages"].as_array().filter(|p| !p.is_empty()) {
-                    for p in passages {
-                        if let Some(vec) = p["vector"].as_array().and_then(|v| json_vec_f32(v)) {
-                            if let Some(score) = crate::ranking::cosine(query_vec, &vec) {
-                                meeting_passage_scores.push((
-                                    p["source_type"].as_str().unwrap_or("transcript").into(),
-                                    p["transcript_id"].as_str().map(str::to_owned),
-                                    p["text"].as_str().unwrap_or("").into(),
-                                    score,
-                                ));
+        if let Some((date,id)) = &cursor {
+            query.push(" AND (created_at < ").push_bind(date)
+                .push(" OR (created_at = ").push_bind(date).push(" AND id > ").push_bind(id).push("))");
+        }
+        query.push(" ORDER BY created_at DESC,id LIMIT 4");
+        let page = query.build().fetch_all(&app.db).await
+            .map_err(|e| evidence_error(&e,"meeting_evidence_query_failed"))?;
+        let Some(last) = page.last() else { break };
+        cursor = Some((last.get("created_at"),last.get("id")));
+        let last_page = page.len() < 4 || scope.meeting_id.is_some();
+        for row in page {
+            let raw: &str = row.get("content");
+            content_bytes += raw.len();
+            scanned += 1;
+            if content_bytes > 128 * 1024 * 1024 || scanned > 1000 { break 'pages; }
+            let id: String = row.get("id");
+            let group: Option<String> = row.get("group_id");
+            let content: Value = serde_json::from_str(&raw)
+                .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "meeting_evidence_invalid"))?;
+            let title: String = row.get("title");
+            let created_at: String = row.get("created_at");
+            let mut meeting_passage_scores: Vec<(String, Option<String>, String, f32)> = vec![];
+            let mut legacy_meeting_score: Option<f32> = None;
+            if let Some((identity, query_vec)) = &embedding {
+                let saved = &content["metadata"]["embedding"];
+                if saved["model_identity"] == identity.as_str() {
+                    if let Some(passages) = saved["passages"].as_array().filter(|p| !p.is_empty()) {
+                        for p in passages {
+                            if let Some(vec) = p["vector"].as_array().and_then(|v| json_vec_f32(v)) {
+                                if let Some(score) = crate::ranking::cosine(query_vec, &vec) {
+                                    meeting_passage_scores.push((
+                                        p["source_type"].as_str().unwrap_or("transcript").into(),
+                                        p["transcript_id"].as_str().map(str::to_owned),
+                                        p["text"].as_str().unwrap_or("").into(),
+                                        score,
+                                    ));
+                                }
                             }
                         }
+                    } else if let Some(vec) = saved["vector"].as_array().and_then(|v| json_vec_f32(v)) {
+                        legacy_meeting_score = crate::ranking::cosine(query_vec, &vec);
                     }
-                } else if let Some(vec) = saved["vector"].as_array().and_then(|v| json_vec_f32(v)) {
-                    legacy_meeting_score = crate::ranking::cosine(query_vec, &vec);
                 }
             }
-        }
-        let transcripts = content["transcripts"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        for t in &transcripts {
-            if scope.person_id.as_ref().is_some_and(|person| {
-                let direct =
-                    t["person_id"].as_str().or(t["personId"].as_str()) == Some(person.as_str());
-                let linked = content["metadata"]["person_speakers"]
-                    .as_array()
-                    .is_some_and(|links| {
-                        links.iter().any(|link| {
-                            link["personId"].as_str().or(link["person_id"].as_str())
-                                == Some(person.as_str())
-                                && link["speakerLabel"]
-                                    .as_str()
-                                    .or(link["speaker_label"].as_str())
-                                    .is_some_and(|label| {
-                                        t["speaker"]
-                                            .as_str()
-                                            .unwrap_or("")
-                                            .split(" + ")
-                                            .any(|part| part == label)
-                                    })
-                        })
-                    });
-                !direct && !linked
-            }) {
-                continue;
-            }
-            let text = t["transcript"]
-                .as_str()
-                .or(t["text"].as_str())
-                .unwrap_or("");
-            let tid = t["id"].as_str().map(str::to_owned);
-            for part in text.chars().collect::<Vec<_>>().chunks(1800) {
-                let snippet: String = part.iter().collect();
-                let raw_vector = meeting_passage_scores
-                    .iter()
-                    .filter(|(st, ptid, ptext, _)| {
-                        st == "transcript"
-                            && (if ptid.is_some() {
-                                ptid == &tid && (ptext == &snippet || crate::ranking::anchors(ptext, &snippet))
-                            } else {
-                                crate::ranking::anchors(ptext, &snippet)
+            let transcripts = content["transcripts"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            for t in &transcripts {
+                if scope.person_id.as_ref().is_some_and(|person| {
+                    let direct =
+                        t["person_id"].as_str().or(t["personId"].as_str()) == Some(person.as_str());
+                    let linked = content["metadata"]["person_speakers"]
+                        .as_array()
+                        .is_some_and(|links| {
+                            links.iter().any(|link| {
+                                link["personId"].as_str().or(link["person_id"].as_str())
+                                    == Some(person.as_str())
+                                    && link["speakerLabel"]
+                                        .as_str()
+                                        .or(link["speaker_label"].as_str())
+                                        .is_some_and(|label| {
+                                            t["speaker"]
+                                                .as_str()
+                                                .unwrap_or("")
+                                                .split(" + ")
+                                                .any(|part| part == label)
+                                        })
                             })
-                    })
-                    .map(|(_, _, _, s)| *s)
-                    .fold(None, |acc: Option<f32>, s| Some(acc.map_or(s, |a| a.max(s))));
-                if let Some(raw) = raw_vector {
-                    calibration.observe("transcript", &id, raw);
+                        });
+                    !direct && !linked
+                }) {
+                    continue;
                 }
-                output.push(Candidate {
-                    evidence: Evidence {
-                        meeting_id: id.clone(),
-                        meeting_title: title.clone(),
-                        source_type: "transcript".into(),
-                        location: None,
-                        snippet,
-                        transcript_id: tid.clone(),
-                        audio_start_time: t["audio_start_time"].as_f64().or(t["start"].as_f64()),
-                        attachment_id: None,
-                        group_id: group.clone(),
-                        filename: None,
-                        chunk_id: None,
-                        speaker: t["speaker"].as_str().map(str::to_owned),
-                        timestamp: Some(created_at.clone()),
-                    },
-                    raw_vector,
-                    ranking_kind: "transcript".into(),
-                });
-            }
-        }
-        if scope.person_id.is_none() {
-            for (kind, text) in [
-                ("summary", content["summary"].as_str().unwrap_or("")),
-                (
-                    "notes",
-                    content["notes"]["markdown"]
-                        .as_str()
-                        .or(content["notes"]["notes_markdown"].as_str())
-                        .or(content["notes"].as_str())
-                        .unwrap_or(""),
-                ),
-            ] {
-                if !text.is_empty() {
-                    let snippet: String = text.chars().take(1800).collect();
+                let text = t["transcript"]
+                    .as_str()
+                    .or(t["text"].as_str())
+                    .unwrap_or("");
+                let tid = t["id"].as_str().map(str::to_owned);
+                for part in text.chars().collect::<Vec<_>>().chunks(1800) {
+                    let snippet: String = part.iter().collect();
+                    // Avoid exhausting the candidate budget on irrelevant transcript turns.
+                    if embedding.is_none() && !terms.is_empty() {
+                        let lower = snippet.to_lowercase();
+                        if !terms.iter().any(|term| lower.contains(term)) { continue; }
+                    }
                     let raw_vector = meeting_passage_scores
                         .iter()
-                        .filter(|(st, _, ptext, _)| {
-                            st == kind && (ptext == &snippet || crate::ranking::anchors(ptext, &snippet))
+                        .filter(|(st, ptid, ptext, _)| {
+                            st == "transcript"
+                                && (if ptid.is_some() {
+                                    ptid == &tid && (ptext == &snippet || crate::ranking::anchors(ptext, &snippet))
+                                } else {
+                                    crate::ranking::anchors(ptext, &snippet)
+                                })
                         })
                         .map(|(_, _, _, s)| *s)
                         .fold(None, |acc: Option<f32>, s| Some(acc.map_or(s, |a| a.max(s))));
                     if let Some(raw) = raw_vector {
-                        calibration.observe(kind, &id, raw);
+                        calibration.observe("transcript", &id, raw);
                     }
                     output.push(Candidate {
                         evidence: Evidence {
                             meeting_id: id.clone(),
                             meeting_title: title.clone(),
-                            source_type: kind.into(),
+                            source_type: "transcript".into(),
                             location: None,
                             snippet,
-                            transcript_id: None,
-                            audio_start_time: None,
+                            transcript_id: tid.clone(),
+                            audio_start_time: t["audio_start_time"].as_f64().or(t["start"].as_f64()),
                             attachment_id: None,
                             group_id: group.clone(),
                             filename: None,
                             chunk_id: None,
-                            speaker: None,
+                            speaker: t["speaker"].as_str().map(str::to_owned),
                             timestamp: Some(created_at.clone()),
                         },
                         raw_vector,
-                        ranking_kind: kind.into(),
+                        ranking_kind: "transcript".into(),
                     });
                 }
             }
-            {
-                if let Some(score) = legacy_meeting_score {
-                    let fallback_text = content["metadata"]["embedding"]["text"]
-                        .as_str()
-                        .unwrap_or("")
-                        .chars()
-                        .take(1800)
-                        .collect::<String>();
-                    if !fallback_text.is_empty() {
-                        calibration.observe("meeting", &id, score);
+            if scope.person_id.is_none() {
+                for (kind, text) in [
+                    ("summary", content["summary"].as_str().unwrap_or("")),
+                    (
+                        "notes",
+                        content["notes"]["markdown"]
+                            .as_str()
+                            .or(content["notes"]["notes_markdown"].as_str())
+                            .or(content["notes"].as_str())
+                            .unwrap_or(""),
+                    ),
+                ] {
+                    if !text.is_empty() {
+                        let snippet: String = text.chars().take(1800).collect();
+                        let raw_vector = meeting_passage_scores
+                            .iter()
+                            .filter(|(st, _, ptext, _)| {
+                                st == kind && (ptext == &snippet || crate::ranking::anchors(ptext, &snippet))
+                            })
+                            .map(|(_, _, _, s)| *s)
+                            .fold(None, |acc: Option<f32>, s| Some(acc.map_or(s, |a| a.max(s))));
+                        if let Some(raw) = raw_vector {
+                            calibration.observe(kind, &id, raw);
+                        }
                         output.push(Candidate {
                             evidence: Evidence {
                                 meeting_id: id.clone(),
                                 meeting_title: title.clone(),
-                                source_type: "meeting".into(),
+                                source_type: kind.into(),
                                 location: None,
-                                snippet: fallback_text,
+                                snippet,
                                 transcript_id: None,
                                 audio_start_time: None,
                                 attachment_id: None,
@@ -569,16 +524,47 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
                                 speaker: None,
                                 timestamp: Some(created_at.clone()),
                             },
-                            raw_vector: Some(score),
-                            ranking_kind: "meeting".into(),
+                            raw_vector,
+                            ranking_kind: kind.into(),
                         });
                     }
                 }
+                {
+                    if let Some(score) = legacy_meeting_score {
+                        let fallback_text = content["metadata"]["embedding"]["text"]
+                            .as_str()
+                            .unwrap_or("")
+                            .chars()
+                            .take(1800)
+                            .collect::<String>();
+                        if !fallback_text.is_empty() {
+                            calibration.observe("meeting", &id, score);
+                            output.push(Candidate {
+                                evidence: Evidence {
+                                    meeting_id: id.clone(),
+                                    meeting_title: title.clone(),
+                                    source_type: "meeting".into(),
+                                    location: None,
+                                    snippet: fallback_text,
+                                    transcript_id: None,
+                                    audio_start_time: None,
+                                    attachment_id: None,
+                                    group_id: group.clone(),
+                                    filename: None,
+                                    chunk_id: None,
+                                    speaker: None,
+                                    timestamp: Some(created_at.clone()),
+                                },
+                                raw_vector: Some(score),
+                                ranking_kind: "meeting".into(),
+                            });
+                        }
+                    }
+                }
             }
+            if output.len() > 10000 { break 'pages; }
         }
-        if output.len() > 10000 {
-            break;
-        }
+        if last_page { break; }
     }
     // Indexed attachments stay opt-in for AI and obey the same owner/scope.
     // Use bounded paged retrieval without window functions or multi-table joins.
@@ -780,12 +766,6 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
     if let Some(kinds) = &scope.source_kinds {
         output.retain(|c| kinds.contains(&c.evidence.source_type));
     }
-    let terms: Vec<String> = query
-        .split_whitespace()
-        .map(str::to_lowercase)
-        .filter(|v| !v.is_empty())
-        .take(40)
-        .collect();
     let keyword = |e: &Evidence| {
         // A meeting title is a meeting hit, not a match in every transcript turn.
         // In-meeting keyword cards must match their displayed evidence text.
@@ -807,17 +787,21 @@ async fn evidence(app: &App, owner: &str, scope: &Scope) -> Result<Vec<Evidence>
             _ => keyword(&c.evidence),
         }
     };
-    if !query.trim().is_empty() {
-        output.retain(|c| score(c) > 0.0);
-    }
-    output.sort_by(|a, b| score(b).total_cmp(&score(a)));
+    // Calibration scans per-owner statistics. Compute each score once instead
+    // of rebuilding it (and lowercasing the evidence) on every sort comparison.
+    let include_all = query.trim().is_empty();
+    let mut output: Vec<_> = output.into_iter().filter_map(|candidate| {
+        let rank = score(&candidate);
+        (include_all || rank > 0.0).then_some((rank, candidate))
+    }).collect();
+    output.sort_by(|a, b| b.0.total_cmp(&a.0));
     let mut seen_attachments = std::collections::HashSet::new();
-    output.retain(|c| match &c.evidence.attachment_id {
+    output.retain(|(_,c)| match &c.evidence.attachment_id {
         Some(id) => seen_attachments.insert(if c.evidence.source_type=="video"{format!("{id}:{}",c.evidence.location.as_deref().unwrap_or(""))}else{id.clone()}),
         None => true,
     });
     output.truncate(scope.limit.unwrap_or(30).clamp(1, 100));
-    Ok(output.into_iter().map(|c| c.evidence).collect())
+    Ok(output.into_iter().map(|(_,c)| c.evidence).collect())
 }
 async fn search(
     State(app): State<App>,
@@ -1431,4 +1415,44 @@ async fn index_stats(State(app):State<App>,headers:HeaderMap)->Result<Json<Value
   let response=api.oneshot(axum::http::Request::builder().uri("/api/v1/assets/picture/index").header("authorization",&auth).body(axum::body::Body::empty()).unwrap()).await.unwrap();let detail:Value=serde_json::from_slice(&axum::body::to_bytes(response.into_body(),1024*1024).await.unwrap()).unwrap();assert_eq!(detail["status"],"no searchable content");assert_eq!(detail["chunks"],json!([]));
   sqlx::query("UPDATE attachment_indexes SET enabled=0").execute(&app.db).await.unwrap();let scope=Scope{mode:"hybrid".into(),query:"dog".into(),..Default::default()};assert!(evidence(&app,&owner,&scope).await.unwrap().is_empty());app.close().await;task.abort();
  }
+}
+
+#[tokio::test]
+async fn keyword_search_reaches_older_meetings_across_large_equal_date_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::open(&dir.path().join("pages.db")).await.unwrap();
+    sqlx::query("INSERT INTO users(id,username,password_hash,role) VALUES ('u','u','x','member')")
+        .execute(&app.db).await.unwrap();
+    for n in 0..10 {
+        let text = if n == 9 { "timeline" } else { "other" };
+        let content = json!({"transcripts":[{"text":text,"id":"row"}],"metadata":{"padding":"a".repeat(1_000_000)}});
+        sqlx::query("INSERT INTO library_meetings(id,owner_id,recording_id,title,created_at,duration,status,content,manifest_hash) VALUES(?,'u',?,'title','2026',10,'ready',?,'x')")
+            .bind(n.to_string()).bind(n.to_string()).bind(content.to_string()).execute(&app.db).await.unwrap();
+    }
+    let scope = Scope {query:"timeline".into(),mode:"keyword".into(),..Default::default()};
+    let hits = evidence(&app,"u",&scope).await.unwrap();
+    assert_eq!(hits.len(),1);
+    assert_eq!(hits[0].meeting_id,"9");
+    assert!(evidence(&app,"another",&scope).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn desktop_semantic_search_requires_matching_model_even_at_equal_dimension() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::open(&dir.path().join("desktop-vector.db")).await.unwrap();
+    sqlx::query("INSERT INTO users(id,username,password_hash,role) VALUES ('u','u','x','member')")
+        .execute(&app.db).await.unwrap();
+    let vector = vec![0.03;768];
+    let text = "Quarterly financial results";
+    let content = json!({"transcripts":[{"text":text,"id":"t"}],"metadata":{"embedding":{
+        "model_identity":format!("desktop:embeddinggemma:v1:{}","a".repeat(64)),
+        "passages":[{"source_type":"transcript","transcript_id":"t","text":text,"vector":vector}]
+    }}});
+    sqlx::query("INSERT INTO library_meetings(id,owner_id,recording_id,title,created_at,duration,status,content,manifest_hash) VALUES('m','u','r','title','2026',10,'ready',?,'x')")
+        .bind(content.to_string()).execute(&app.db).await.unwrap();
+    for (hash,count) in [("a",1),("b",0)] {
+        let scope = Scope {query:"revenue".into(),mode:"semantic".into(),
+            device_query:Some(json!({"modelHash":hash.repeat(64),"vector":vector})),..Default::default()};
+        assert_eq!(evidence(&app,"u",&scope).await.unwrap().len(),count);
+    }
 }

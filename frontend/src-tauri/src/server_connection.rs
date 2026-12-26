@@ -3,6 +3,7 @@ use meetily_server_client::{Client, Connection, User};
 use once_cell::sync::Lazy;
 
 pub mod oauth;
+pub mod worker;
 static RESTORE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub(crate) static CLIENT: Lazy<Client> = Lazy::new(Client::default);
 
@@ -90,7 +91,26 @@ pub async fn meetily_server_request(
     body: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
     use tauri::Manager;
-    if let Some(state)=app.try_state::<crate::state::AppState>(){crate::device_ai::guard_server_task(state.db_manager.pool(),&scope,&method,&path,body.as_ref()).await?;}
+    if method == "GET" && path == "api/v1/model-settings" {
+        let mut settings = CLIENT.request(&scope, &method, &path, body).await?;
+        if let Some(state) = app.try_state::<crate::state::AppState>() {
+            let pool = state.db_manager.pool();
+            if crate::device_ai::choice(pool, &scope, "embed").await?["source"] == "local" {
+                settings["deviceEmbed"] = serde_json::json!({"model":"embeddinggemma2-local"});
+            }
+        }
+        return Ok(settings);
+    }
+    if method == "POST" {
+        let state = app.try_state::<crate::state::AppState>().ok_or("Device settings unavailable")?;
+        let pool = state.db_manager.pool();
+        if let Some(input) = &body {
+            if let Some(reply) = worker::intercept(pool, &scope, &path, input).await? {
+                return Ok(reply);
+            }
+        }
+        crate::device_ai::guard_server_task(pool, &scope, &method, &path, body.as_ref()).await?;
+    }
     CLIENT.request(&scope, &method, &path, body).await
 }
 

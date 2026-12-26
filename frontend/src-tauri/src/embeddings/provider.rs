@@ -234,7 +234,7 @@ pub async fn probe_remote_server(
 
     let mut models: Vec<String> = Vec::new();
     let mut detected_max_context: u32 = 0;
-    let mut detected_image_embeddings = false;
+
 
     // 1. Query /v1/models
     let models_url = format!("{}/models", v1_base);
@@ -255,9 +255,6 @@ pub async fn probe_remote_server(
                                 if let Some(ctx) = extract_context_from_model_json(item) {
                                     detected_max_context = detected_max_context.max(ctx);
                                 }
-                                if detect_image_support_in_json(item) {
-                                    detected_image_embeddings = true;
-                                }
                             }
                         }
                     }
@@ -266,7 +263,7 @@ pub async fn probe_remote_server(
         }
     }
 
-    // 2. Query llama.cpp /props (best-effort) for n_ctx and multimodal/vision modalities
+    // 2. Query llama.cpp /props (best-effort) for n_ctx
     let props_url = format!("{}/props", root_base);
     let mut props_req = client.get(&props_url);
     if !api_key.trim().is_empty() {
@@ -280,14 +277,6 @@ pub async fn probe_remote_server(
                     .and_then(Value::as_u64)
                 {
                     detected_max_context = ctx as u32;
-                }
-                if json
-                    .pointer("/modalities/vision")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-                    || detect_image_support_in_json(&json)
-                {
-                    detected_image_embeddings = true;
                 }
             }
         }
@@ -327,7 +316,7 @@ pub async fn probe_remote_server(
     let probe_settings=EmbeddingSettings{provider:"remote".into(),remote_base_url:base_url.into(),remote_api_key:api_key.into(),remote_model:selected_model.clone(),..Default::default()};
     use base64::Engine;
     let samples=["iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAe0lEQVR4nO3PQQkAMAzAwIqof3nTMRF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNLAe8TJwAS0P4PEiFzZpAAAAAElFTkSuQmCC", "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAe0lEQVR4nO3PQQkAMAzAwIqof3nTMRF7HINABFxm93zdcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNLAe8TJwAet64PFV1n1XAAAAAElFTkSuQmCC"].iter().map(|s|base64::engine::general_purpose::STANDARD.decode(s).unwrap()).collect::<Vec<_>>();
-    detected_image_embeddings=match embed_remote_images(&probe_settings,&samples,Some(test_out.dimensions)).await {
+    let detected_image_embeddings=match embed_remote_images(&probe_settings,&samples,Some(test_out.dimensions)).await {
         Ok(out)=> {
             let distinct=out.embeddings[0].iter().zip(&out.embeddings[1]).any(|(a,b)|(a-b).abs()>1e-5);
             // Reject text-only servers that stringify image objects: a genuine
@@ -378,26 +367,6 @@ fn extract_context_from_model_json(item: &Value) -> Option<u32> {
         }
     }
     None
-}
-
-fn detect_image_support_in_json(item: &Value) -> bool {
-    if item
-        .pointer("/capabilities/vision")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-        || item
-            .pointer("/capabilities/image")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-        || item
-            .pointer("/modalities/vision")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-    {
-        return true;
-    }
-    let text = item.to_string().to_lowercase();
-    text.contains("mmproj") || text.contains("\"vision\":true") || text.contains("\"image\":true")
 }
 
 #[cfg(test)] mod image_tests {

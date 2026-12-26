@@ -1,10 +1,10 @@
 //! Attached-image vectors use the selected provider and its text-query space.
 //! Remote uploads require explicit opt-in and a verified multimodal endpoint.
 use super::config::{
-    default_local_embedding_dir, default_local_embedding_model_path, EmbeddingSettings,
+    default_local_embedding_dir, EmbeddingSettings,
 };
 use crate::state::AppState;
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Result};
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, State};

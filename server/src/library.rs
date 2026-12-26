@@ -8,7 +8,7 @@ use axum::{
     Json, Router,
 };
 use meetily_server_client::library::{
-    Asset, AssetPlan, EditMeeting, Group, ImportMeeting, Meeting, MeetingPage,
+    Asset, AssetPlan, EditMeeting, Group, ImportMeeting, Meeting,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};

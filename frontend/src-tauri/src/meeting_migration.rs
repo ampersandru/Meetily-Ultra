@@ -3,7 +3,7 @@
 use crate::{server_connection::CLIENT, state::AppState};
 use meetily_server_client::{
     library::Meeting,
-    transfer::{digest, LocalAsset, Queue},
+    transfer::{digest, Queue},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
