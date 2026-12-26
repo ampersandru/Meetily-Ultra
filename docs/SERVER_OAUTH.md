@@ -7,6 +7,36 @@ openid and profile, and the exact redirect URI
 Use the provider metadata for authorization_endpoint, token_endpoint and
 userinfo_endpoint. The UserInfo endpoint must return JSON with a stable sub.
 
+## Account settings
+
+In the browser or connected desktop, open **Settings → Account**. Sign out
+revokes the current Meetily session. On desktop this also clears remembered
+credentials and switches back to the local library. It does not sign out other
+devices or terminate the identity provider session.
+
+Administrators can select **Enable single sign-on**, enter the public HTTPS
+origin (no path), provider URLs and client credentials, then use **Link account**
+to associate each exact provider subject with an existing active account.
+Confirm the displayed callback URL matches the provider registration before
+saving. Check the mapping again when changing providers. Test in a private
+browser window before ending the original administrator session.
+
+Changes apply to the entire server immediately. Existing Meetily sessions stay
+valid. Pending browser flows and desktop handoff tickets are discarded.
+The admin API at GET/PUT /api/v1/admin/oauth uses a revision to reject stale
+saves. Reload Account to fetch the latest revision. The secret is never returned.
+Leave it blank to keep the database secret when updating account links. Enter
+a new secret when changing client ID or provider endpoints.
+
+The server stores UI-managed provider settings, including the client secret,
+in plaintext in its SQLite database. Restrict access to the database and its
+backups. Disabling SSO removes the active configuration and leaves password
+login enabled. UI settings, including disabled status, take precedence over
+the optional file on subsequent starts. Saving over a mounted file requires
+entering the secret again and does not modify the file.
+
+## Optional file bootstrap
+
 Set MEETILY_PUBLIC_ORIGIN=https://meetily.example.org and
 MEETILY_OAUTH_CONFIG=/run/secrets/meetily-oauth.json. Mount that file read-only
 outside the web root, restrict access and restart the server. Example file
@@ -38,3 +68,11 @@ through to Meetily without replacing responses with interactive HTML.
 server/src/oauth.rs tests a simulated provider, replay, missing cookies,
 incorrect verifier and role isolation. server-client/src/browser.rs tests
 loopback filtering. Real provider and packaged desktop acceptance remain open.
+
+
+## Settings tests
+
+The server OAuth tests exercise administrator access, secret redaction and
+reuse, endpoint changes, stale revisions, reload and disabling. The isolated
+server-account frontend tests cover the member sign-out path in both modes
+and admin subject editing with a retained secret.

@@ -1,6 +1,7 @@
 'use client';
 import {DeviceModelSource,deviceAiRequest} from '@/components/DeviceModelSource';
 import {LocalStorageUsage} from '@/components/server/LocalStorageUsage';
+import {ServerAccount} from '@/components/server/ServerAccount';
 import {ServerUsers} from '@/components/server/ServerUsers';
 import {ServerModels} from '@/components/server/ServerModels';
 import {ClientTranscriptionSettings} from '@/components/server/ClientModeSettings';
@@ -47,7 +48,7 @@ import { VoiceProfilesSettings } from '@/components/VoiceProfilesSettings';
 import { LabsSettings } from '@/components/LabsSettings';
 import { AppAudioCard } from '@/components/recording/AppAudioSource';
 
-type SectionId = 'general' | 'recording' | 'transcription' | 'voices' | 'summaries' | 'search' | 'detection' | 'remote' | 'admin' | 'local' | 'labs' | 'about';
+type SectionId = 'general' | 'recording' | 'transcription' | 'voices' | 'summaries' | 'search' | 'detection' | 'remote' | 'account' | 'admin' | 'local' | 'labs' | 'about';
 
 const SECTIONS: Array<{ id: SectionId; label: string; hint: string; description: string; icon: LucideIcon }> = [
   { id: 'general', label: 'General', hint: 'Theme, name, notifications', description: 'How Meetily Ultra looks, what it calls you, and where it keeps your files.', icon: Settings2 },
@@ -58,6 +59,7 @@ const SECTIONS: Array<{ id: SectionId; label: string; hint: string; description:
   { id: 'search', label: 'Embedding Model', hint: 'Text, images, video, OCR', description: 'Configure text, image, video frame and OCR indexing with local or remote EmbeddingGemma 2, and choose your search method.', icon: Search },
   { id: 'detection', label: 'Meeting detection', hint: 'Prompt to record', description: 'Get a prompt to record when a call starts in another app.', icon: Radar },
   { id: 'remote', label: 'AI endpoints', hint: 'Endpoint catalog', description: 'Shared server endpoints and task assignments.', icon: Cpu },
+  { id: 'account', label: 'Account', hint: 'Sign-in and security', description: 'Manage your current server session and sign-in settings.', icon: Settings2 },
   { id: 'admin', label: 'Admin', hint: 'Server accounts and policies', description: 'Manage users, quotas and compression requirements.', icon: Settings2 },
   { id: 'local', label: 'Local AI', hint: 'Runtime status, MCP', description: 'On-device engines for transcription, summaries, embeddings, and the local MCP server.', icon: Cpu },
   { id: 'labs', label: 'Labs', hint: 'Experimental features', description: 'Experimental features. Each stays off until you turn it on, and may change in later versions.', icon: FlaskConical },
@@ -147,7 +149,7 @@ function SettingsInner() {
       <nav aria-label="Settings sections" className="w-60 shrink-0 overflow-y-auto border-r border-af-border px-3 pb-6 pt-8">
         <h1 className="px-3 text-lg font-semibold tracking-tight text-af-text">Settings</h1>
         <ul className="mt-4 space-y-0.5">
-          {SECTIONS.filter(section=>section.id!=='admin'||helper&&session?.user.role==='admin').filter(section=>!helper||['general','recording','transcription','detection','search','voices','summaries','remote','admin','local','labs','about'].includes(section.id)).map(({ id, label, hint, icon: Icon }) => {
+          {SECTIONS.filter(section=>section.id!=='account'||helper).filter(section=>section.id!=='admin'||helper&&session?.user.role==='admin').filter(section=>!helper||['general','recording','transcription','detection','search','voices','summaries','remote','account','admin','local','labs','about'].includes(section.id)).map(({ id, label, hint, icon: Icon }) => {
             const selected = id === active;
             return (
               <li key={id}>
@@ -192,6 +194,7 @@ function SettingsInner() {
             {active === 'search' && (helper?<><ServerModelSection task="embed" endpointSettings={<ServerIndexSettings/>} localSettings={<SearchSettings localOnly deviceOnly/>}/></>:<DeviceModelSource task="embed"><SearchSettings localOnly/></DeviceModelSource>)}
             {active === 'detection' && <MeetingDetectionSettings />}
             {active==='remote'&&(helper&&params.get('scope')!=='device'?(session?.user.role==='admin'?<ServerModels request={serverRequest}/>:<p>An administrator manages the shared Remote AI endpoints.</p>):<><p className="text-sm text-af-text-3">Endpoints saved on this computer for its local library.</p><ServerModels request={deviceAiRequest} device/></>)}
+            {active==='account'&&helper&&session&&<ServerAccount key={session.address+session.user.id} request={serverRequest} session={session}/>}
             {active==='admin'&&(helper&&session?.user.role==='admin'?<ServerUsers request={serverRequest}/>:<p>Connect as a server administrator to manage accounts.</p>)}
             {active === 'local' && (
               <>

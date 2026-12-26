@@ -60,7 +60,7 @@ pub struct App {
     db: SqlitePool,
     // Blocking hash tasks retain permits even when their HTTP request is canceled.
     hashes: Arc<Semaphore>,
-    oauth: Arc<oauth::Broker>,
+    oauth: Arc<tokio::sync::RwLock<oauth::Broker>>,
     login_budget: Arc<Mutex<(Instant, u32)>>,
     dummy_hash: Arc<String>,
     media: Arc<std::path::PathBuf>,
@@ -180,10 +180,11 @@ impl App {
         })
         .await
         .map_err(internal)??;
+        let oauth = oauth::Broker::load(&db).await?;
         Ok(Self {
             db,
             hashes: Arc::new(Semaphore::new(2)),
-            oauth: Arc::new(oauth::Broker::load()?),
+            oauth: Arc::new(tokio::sync::RwLock::new(oauth)),
             login_budget: Arc::new(Mutex::new((Instant::now(), 0))),
             dummy_hash: Arc::new(dummy_hash),
             media: Arc::new(media),
@@ -288,6 +289,7 @@ pub fn router(app: App) -> Router {
             "/healthz",
             get(|| async { Json(serde_json::json!({"status":"ok"})) }),
         )
+        .route("/api/v1/admin/oauth", get(oauth::settings).put(oauth::save))
         .route("/api/v1/oauth/status", get(oauth::status))
         .route("/api/v1/oauth/start", get(oauth::start))
         .route("/api/v1/oauth/callback", get(oauth::callback))
