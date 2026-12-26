@@ -38,6 +38,15 @@ struct Package {
     transfer: Transfer,
     manifest: ImportMeeting,
 }
+#[derive(Deserialize)]
+struct Receipt {
+    transfer: Transfer,
+}
+
+// The native app may construct several Queue handles for one spool. Serialize
+// admission through publication so parallel imports cannot double-reserve space.
+static ADMISSION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[derive(Clone)]
 pub struct Queue {
     root: PathBuf,
@@ -139,12 +148,17 @@ impl Queue {
         self.save(&package).await?;
         Ok(())
     }
-    pub async fn manifest(&self,id:&str)->Result<ImportMeeting,String>{Ok(self.load(id).await?.manifest)}
+    pub async fn manifest(&self, id: &str) -> Result<ImportMeeting, String> {
+        Ok(self.load(id).await?.manifest)
+    }
     pub fn new(root: PathBuf) -> Self {
         Self { root }
     }
     async fn save(&self, package: &Package) -> Result<(), String> {
-        let folder = self.root.join(&package.transfer.id);
+        safe_id(&package.transfer.id)?;
+        Self::checkpoint(&self.root.join(&package.transfer.id), package).await
+    }
+    async fn checkpoint(folder: &Path, package: &Package) -> Result<(), String> {
         let data = serde_json::to_vec(package).map_err(|_| "Cannot serialize transfer.")?;
         // A generation is immutable until this durable checkpoint is replaced.
         let temp = folder.join("state.tmp");
@@ -167,7 +181,12 @@ impl Queue {
         let bytes = tokio::fs::read(self.root.join(id).join("state.json"))
             .await
             .map_err(|_| "Cannot read transfer.")?;
-        serde_json::from_slice(&bytes).map_err(|_| "Invalid transfer checkpoint.".into())
+        let package: Package =
+            serde_json::from_slice(&bytes).map_err(|_| "Invalid transfer checkpoint.")?;
+        if package.transfer.id != id {
+            return Err("Transfer checkpoint identity mismatch.".into());
+        }
+        Ok(package)
     }
     pub async fn list(&self) -> Result<Vec<Transfer>, String> {
         tokio::fs::create_dir_all(&self.root)
@@ -182,13 +201,21 @@ impl Queue {
             .await
             .map_err(|_| "Cannot list transfer spool.")?
         {
-            if let Some(id) = entry.file_name().to_str() {
-                if let Ok(package) = self.load(id).await {
-                    result.push(package.transfer);
-                }
+            let name = entry.file_name();
+            let Some(id) = name.to_str().filter(|s| safe_id(s).is_ok()) else {
+                continue;
+            };
+            if !entry.file_type().await.is_ok_and(|t| t.is_dir()) {
+                continue;
             }
-            if result.len() >= 1000 {
-                break;
+            // Skip transcript and annotation materialization for historical receipts.
+            let Ok(bytes) = tokio::fs::read(entry.path().join("state.json")).await else {
+                continue;
+            };
+            if let Ok(receipt) = serde_json::from_slice::<Receipt>(&bytes) {
+                if receipt.transfer.id == id {
+                    result.push(receipt.transfer);
+                }
             }
         }
         Ok(result)
@@ -199,27 +226,20 @@ impl Queue {
         mut manifest: ImportMeeting,
         files: Vec<LocalAsset>,
     ) -> Result<Transfer, String> {
+        let _admission = ADMISSION.lock().await;
         let existing = self.list().await?;
-        let remaining_budget = 50 * 1024 * 1024 * 1024u64
-            - existing
-                .iter()
-                .filter(|t| !t.payload_released)
-                .map(|t| t.total)
-                .sum::<u64>()
-                .min(50 * 1024 * 1024 * 1024);
+        let budget = 50 * 1024 * 1024 * 1024u64;
+        let remaining_budget = existing
+            .iter()
+            .filter(|t| !t.payload_released)
+            .fold(budget, |left, t| left.saturating_sub(t.total));
         if let Some(transfer) = existing
             .iter()
             .find(|t| t.destination == destination && t.recording_id == manifest.recording_id)
         {
             return Ok(transfer.clone());
         }
-        if existing.len() >= 200
-            || existing
-                .iter()
-                .filter(|t| !t.payload_released)
-                .map(|t| t.total)
-                .sum::<u64>()
-                >= 50 * 1024 * 1024 * 1024
+        if existing.iter().filter(|t| t.state != "uploaded").count() >= 200 || remaining_budget == 0
         {
             return Err("Transfer spool budget reached. Remove verified uploaded staging copies before queuing more.".into());
         }
@@ -231,12 +251,12 @@ impl Queue {
             .map_err(|_| "Cannot create transfer spool.")?;
         // An unfinished .preparing directory is never admitted to the upload queue.
         let id = uuid::Uuid::new_v4().to_string();
-        let staging = self.root.join(format!("{id}.preparing"));
-        tokio::fs::create_dir(&staging)
-            .await
-            .map_err(|_| "Cannot stage transfer.")?;
-        let stage = staging.clone();
-        let manifest = tokio::task::spawn_blocking(move || -> Result<ImportMeeting, String> {
+        let root = self.root.clone();
+        let (manifest, staging) = tokio::task::spawn_blocking(move || -> Result<_, String> {
+            let stage = tempfile::Builder::new()
+                .suffix(".preparing")
+                .tempdir_in(root)
+                .map_err(|_| "Cannot stage transfer.")?;
             let mut total = 0u64;
             for (index, a) in manifest.assets.iter_mut().enumerate() {
                 let input = files
@@ -252,7 +272,7 @@ impl Queue {
                 if total > remaining_budget || meta.len() > 8 * 1024 * 1024 * 1024 {
                     return Err("Package exceeds the storage budget.".into());
                 }
-                let target = stage.join(format!("asset-{index}"));
+                let target = stage.path().join(format!("asset-{index}"));
                 std::fs::copy(&input.path, &target)
                     .map_err(|_| "Cannot snapshot asset. Check free disk space.")?;
                 let (size, hash) = digest(&target)?;
@@ -264,7 +284,7 @@ impl Queue {
                     .and_then(|f| f.sync_all())
                     .map_err(|_| "Cannot flush asset snapshot.")?;
             }
-            Ok(manifest)
+            Ok((manifest, stage))
         })
         .await
         .map_err(|_| "Asset preparation worker failed.")??;
@@ -280,14 +300,20 @@ impl Queue {
             total: manifest.assets.iter().map(|a| a.size).sum(),
             payload_released: false,
         };
-        tokio::fs::rename(&staging, self.root.join(&id))
+        // Publish only after the checkpoint is durable. Dropping the temporary
+        // directory cleans up rejected copies without touching the source files.
+        Self::checkpoint(
+            staging.path(),
+            &Package {
+                transfer: transfer.clone(),
+                manifest,
+            },
+        )
+        .await?;
+        tokio::fs::rename(staging.path(), self.root.join(&id))
             .await
             .map_err(|_| "Cannot commit package directory.")?;
-        self.save(&Package {
-            transfer: transfer.clone(),
-            manifest,
-        })
-        .await?;
+        let _ = staging.keep();
         Ok(transfer)
     }
     pub async fn run(&self, client: &Client, id: &str) -> Result<Transfer, String> {
@@ -323,7 +349,7 @@ impl Queue {
         .await?;
         package.transfer.meeting_id = Some(meeting.id.clone());
         package.transfer.sent = 0;
-        let compression=meeting.content.metadata.clone();
+        let compression = meeting.content.metadata.clone();
         for a in meeting.assets {
             let index = package
                 .manifest
@@ -338,7 +364,15 @@ impl Queue {
             if a.size != package.manifest.assets[index].size
                 || a.sha256 != package.manifest.assets[index].sha256
             {
-                if crate::audio_compression::verified_copy(&a,package.manifest.assets[index].size,&package.manifest.assets[index].sha256,&compression){package.transfer.sent+=package.manifest.assets[index].size;continue;}
+                if crate::audio_compression::verified_copy(
+                    &a,
+                    package.manifest.assets[index].size,
+                    &package.manifest.assets[index].sha256,
+                    &compression,
+                ) {
+                    package.transfer.sent += package.manifest.assets[index].size;
+                    continue;
+                }
                 return Err("Server asset manifest differs from the immutable package.".into());
             }
             let mut offset = a.offset;
@@ -443,10 +477,14 @@ impl Client {
         {
             return Ok(target);
         }
-        let part = folder.join(format!("{}.part", uuid::Uuid::new_v4()));
-        let mut file = tokio::fs::File::create(&part)
-            .await
+        // Keep a cleanup guard through every early return, including checksum,
+        // network and disk failures. Publish only a completely flushed download.
+        let pending = tempfile::Builder::new()
+            .suffix(".part")
+            .tempfile_in(&folder)
             .map_err(|_| "Cannot create cached media.")?;
+        let (handle, part) = pending.into_parts();
+        let mut file = tokio::fs::File::from_std(handle);
         let mut response = session
             .http
             .get(format!(
@@ -480,9 +518,68 @@ impl Client {
             .await
             .map_err(|_| "Cannot flush cached media.")?;
         drop(file);
-        tokio::fs::rename(part, &target)
-            .await
+        part.persist(&target)
             .map_err(|_| "Cannot commit cached media.")?;
         Ok(target)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::{AssetPlan, Content};
+    fn manifest() -> ImportMeeting {
+        ImportMeeting {
+            recording_id: "local".into(),
+            title: "fixture".into(),
+            created_at: "2026".into(),
+            duration_seconds: 0.0,
+            group_name: None,
+            content: Content::default(),
+            assets: vec![],
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_preparation_releases_staging_and_keeps_original() {
+        let root = tempfile::tempdir().unwrap();
+        let queue = Queue::new(root.path().join("spool"));
+        let mut input = manifest();
+        let mut files = vec![];
+        for key in ["first", "missing"] {
+            input.assets.push(AssetPlan {
+                key: key.into(),
+                name: key.into(),
+                kind: "attachment".into(),
+                size: 0,
+                sha256: String::new(),
+                audio_time: None,
+            });
+            files.push(LocalAsset {
+                key: key.into(),
+                path: root.path().join(key),
+            });
+        }
+        std::fs::write(root.path().join("first"), b"keep").unwrap();
+        assert!(queue.enqueue("account".into(), input, files).await.is_err());
+        assert_eq!(std::fs::read_dir(&queue.root).unwrap().count(), 0);
+        assert_eq!(std::fs::read(root.path().join("first")).unwrap(), b"keep");
+    }
+    #[tokio::test]
+    async fn historical_receipts_do_not_consume_queue_slots() {
+        let root = tempfile::tempdir().unwrap();
+        let queue = Queue::new(root.path().to_owned());
+        for index in 0..201 {
+            let id = uuid::Uuid::new_v4().to_string();
+            let folder = root.path().join(&id);
+            std::fs::create_dir(&folder).unwrap();
+            let receipt = serde_json::json!({"transfer":{"id":id,"recording_id":index.to_string(),"destination":"account","state":"uploaded","title":"old","sent":1,"total":1,"payload_released":true},"manifest":manifest()});
+            std::fs::write(folder.join("state.json"), receipt.to_string()).unwrap();
+        }
+        let a = queue.enqueue("account".into(), manifest(), vec![]);
+        let b = queue.enqueue("account".into(), manifest(), vec![]);
+        let (a, b) = tokio::join!(a, b);
+        assert_eq!(a.unwrap().id, b.unwrap().id);
+        assert_eq!(queue.list().await.unwrap().len(), 202);
     }
 }
