@@ -6,7 +6,7 @@ const calls:Array<{owner:string;path:string;method:string;body:any}>=[];
 const params=new URLSearchParams('section=general');
 mock.module('@/lib/desktop-api',()=>({invoke:async()=>{throw new Error('Browser settings must not invoke native commands');},convertFileSrc:(s:string)=>s}));
 mock.module('next/navigation',()=>({useRouter:()=>({replace:()=>{},push:()=>{}}),useSearchParams:()=>params}));
-mock.module('@/lib/library-session',()=>({librarySession:()=>session,LIBRARY_CHANGED:'library-changed',isRemoteLibrary:()=>true,isLocalCapture:()=>false,setLibrarySession:()=>{}}));
+mock.module('@/lib/library-session',()=>({librarySession:()=>session,activateLocal:async()=>{},LIBRARY_CHANGED:'library-changed',isRemoteLibrary:()=>true,isLocalCapture:()=>false,setLibrarySession:()=>{}}));
 mock.module('@/lib/server-api',()=>({isNative:()=>false,connectionScope:(s:any)=>s.user.id,serverApi:{request:async(s:any,path:string,method='GET',body?:any)=>{
  calls.push({owner:s.user.id,path,method,body});
  if(path==='api/v1/audio-compression/settings')return method==='GET'?{enabled:false,bitrateKbps:64,channels:2}:{};

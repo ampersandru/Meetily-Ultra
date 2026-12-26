@@ -56,6 +56,14 @@ export async function activateLocal(){
 }
 export async function restoreLibrary(){
  const enabled=!isNative()||localStorage.getItem('meetily-active-library')==='server';
- if(enabled){const next=await serverApi.status();setLibrarySession(next,!!next);if(next)await syncTask;return next;}
+ if(enabled){
+  const epoch=syncEpoch;
+  const next=await serverApi.status();
+  // Ignore a status request begun before sign-out or an account switch.
+  if(epoch!==syncEpoch)return librarySession();
+  setLibrarySession(next,!!next);
+  if(next)await syncTask;
+  return librarySession();
+ }
  return null;
 }

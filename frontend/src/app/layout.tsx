@@ -153,7 +153,19 @@ function ConditionalImportDialog({
 export default function RootLayout({children}:{children:React.ReactNode}){
   const [remote,setRemote]=useState<boolean|null>(null);
   const [connected,setConnected]=useState(false);
-  useEffect(()=>{let active=true;const load=async()=>{const enabled=!isNative()||localStorage.getItem('meetily-active-library')==='server';let session=librarySession();if(enabled&&!session){try{session=await restoreLibrary();}catch{session=null;}}if(active){setConnected(!!session);setRemote(enabled);}};void load();window.addEventListener(LIBRARY_CHANGED,load);return()=>{active=false;window.removeEventListener(LIBRARY_CHANGED,load);};},[]);
+  useEffect(()=>{
+    let active=true;
+    const enabled=()=>!isNative()||localStorage.getItem('meetily-active-library')==='server';
+    const sync=()=>{
+      if(!active)return;
+      setConnected(!!librarySession());
+      setRemote(enabled());
+    };
+    window.addEventListener(LIBRARY_CHANGED,sync);
+    if(enabled()&&!librarySession())void restoreLibrary().then(sync,sync);
+    else sync();
+    return()=>{active=false;window.removeEventListener(LIBRARY_CHANGED,sync);};
+  },[]);
   const pathname=usePathname();
   if(remote===null)return <html lang="en"><body/></html>;
   if(!isNative()||pathname==='/server'||(remote&&!connected))return <SharedServerLayout>{children}</SharedServerLayout>;

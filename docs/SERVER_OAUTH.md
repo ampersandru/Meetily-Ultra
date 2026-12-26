@@ -76,3 +76,15 @@ The server OAuth tests exercise administrator access, secret redaction and
 reuse, endpoint changes, stale revisions, reload and disabling. The isolated
 server-account frontend tests cover the member sign-out path in both modes
 and admin subject editing with a retained secret.
+
+## Sign-out lifecycle
+
+Both app layouts consume library changes from the in-memory session immediately.
+Only initialization and explicit retries restore a session over HTTP. An earlier
+status request cannot restore an account after logout, and settings render
+nothing if the session disappears before navigation. Session expiry also clears
+the in-memory account. The settings navigation regression test forces a render
+during logout and resolves an older session lookup afterward. A local Chrome
+smoke test with the production export, synthetic account and delayed /me
+confirmed the login screen remained visible, /me returned 401 and the page
+reported no uncaught exceptions.
