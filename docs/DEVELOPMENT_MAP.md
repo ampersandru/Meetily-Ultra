@@ -30,7 +30,7 @@ browser capture, upload ownership and remote processing are owned by
 changing server/client behavior. The shared desktop/server transport and audio.cpp
 compatibility paths are owned by [SERVER_SHARED_UI.md](SERVER_SHARED_UI.md). [SERVER_CLIENT_PLAN.md](SERVER_CLIENT_PLAN.md)
 records the larger product scope; [SERVER_AUTH_FOUNDATION.md](SERVER_AUTH_FOUNDATION.md)
-records the original authentication slice and bootstrap procedure.
+records the original bootstrap procedure. [OAuth sign-in](SERVER_OAUTH.md) covers browser and native SSO.
 
 Local-to-server migration, conflict-safe replacement, verified local cleanup,
 Opus maintenance and media preview/search contracts are owned by

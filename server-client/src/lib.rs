@@ -1,3 +1,5 @@
+mod browser;
+pub use browser::BrowserLogin;
 pub mod audio_compression;
 use reqwest::{redirect::Policy, StatusCode};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -172,9 +174,15 @@ impl Client {
         .await
     }
     pub async fn transcribe_live(&self, expected: &str, audio: &[f32]) -> Result<String, String> {
-        self.transcribe_live_with_provider(expected,audio,None).await
+        self.transcribe_live_with_provider(expected, audio, None)
+            .await
     }
-    pub async fn transcribe_live_with_provider(&self, expected: &str, audio: &[f32], provider:Option<&str>) -> Result<String,String> {
+    pub async fn transcribe_live_with_provider(
+        &self,
+        expected: &str,
+        audio: &[f32],
+        provider: Option<&str>,
+    ) -> Result<String, String> {
         let session = self.snapshot(expected).await?;
         let mut text = Vec::new();
         // One worker owns these bounded 30-second uploads; capture never awaits HTTP.
@@ -205,7 +213,7 @@ impl Client {
                         session.connection.address
                     ))
                     .bearer_auth(&session.token)
-                    .header("x-meetily-stt-provider",provider.unwrap_or(""))
+                    .header("x-meetily-stt-provider", provider.unwrap_or(""))
                     .timeout(Duration::from_secs(25))
                     .body(wav)
                     .send()
@@ -273,7 +281,9 @@ impl Client {
             .bearer_auth(&session.token);
         // Interactive evidence + inference may wait behind a bounded server queue.
         // Ordinary metadata requests retain the short connection-wide timeout.
-        if path=="api/v1/ask"||path=="api/v1/ask-live"||path=="api/v1/search"{request=request.timeout(Duration::from_secs(240));}
+        if path == "api/v1/ask" || path == "api/v1/ask-live" || path == "api/v1/search" {
+            request = request.timeout(Duration::from_secs(240));
+        }
         if let Some(body) = body {
             request = request.json(&body);
         }
@@ -359,6 +369,33 @@ impl Client {
         password: String,
         remember: bool,
     ) -> Result<Connection, String> {
+        self.authenticate(
+            address,
+            "session",
+            serde_json::json!({"username":username,"password":password,"remember":remember}),
+        )
+        .await
+    }
+    pub async fn exchange_browser_ticket(
+        &self,
+        address: &str,
+        ticket: String,
+        verifier: String,
+        remember: bool,
+    ) -> Result<Connection, String> {
+        self.authenticate(
+            address,
+            "oauth/exchange",
+            serde_json::json!({"ticket":ticket,"verifier":verifier,"remember":remember}),
+        )
+        .await
+    }
+    async fn authenticate(
+        &self,
+        address: &str,
+        path: &str,
+        credentials: serde_json::Value,
+    ) -> Result<Connection, String> {
         let address = normalize_address(address)?;
         let mut current = self.session.lock().await;
         let http = reqwest::Client::builder()
@@ -369,8 +406,8 @@ impl Client {
             .map_err(network)?;
         // No redirects: credentials must never follow a server-selected destination.
         let login: Login = decode(
-            http.post(format!("{address}api/v1/session"))
-                .json(&serde_json::json!({"username":username,"password":password,"remember":remember}))
+            http.post(format!("{address}api/v1/{path}"))
+                .json(&credentials)
                 .send()
                 .await
                 .map_err(network)?,

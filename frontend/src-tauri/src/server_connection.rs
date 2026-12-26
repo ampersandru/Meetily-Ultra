@@ -2,6 +2,7 @@
 use meetily_server_client::{Client, Connection, User};
 use once_cell::sync::Lazy;
 
+pub mod oauth;
 static RESTORE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub(crate) static CLIENT: Lazy<Client> = Lazy::new(Client::default);
 
@@ -19,7 +20,10 @@ pub async fn connect_meetily_server(
     let connection = CLIENT
         .connect_remembered(&address, username, password, remember.unwrap_or(false))
         .await?;
-    let saved = if remember.unwrap_or(false) {
+    finish_login(connection, remember.unwrap_or(false)).await
+}
+async fn finish_login(connection: Connection, remember: bool) -> Result<Connection, String> {
+    let saved = if remember {
         Some(CLIENT.saved_session().await?)
     } else {
         None

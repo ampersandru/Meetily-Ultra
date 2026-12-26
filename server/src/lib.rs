@@ -1,3 +1,4 @@
+mod oauth;
 mod model_catalog;
 mod admin_policy;
 pub mod meeting_status;
@@ -59,6 +60,7 @@ pub struct App {
     db: SqlitePool,
     // Blocking hash tasks retain permits even when their HTTP request is canceled.
     hashes: Arc<Semaphore>,
+    oauth: Arc<oauth::Broker>,
     login_budget: Arc<Mutex<(Instant, u32)>>,
     dummy_hash: Arc<String>,
     media: Arc<std::path::PathBuf>,
@@ -181,6 +183,7 @@ impl App {
         Ok(Self {
             db,
             hashes: Arc::new(Semaphore::new(2)),
+            oauth: Arc::new(oauth::Broker::load()?),
             login_budget: Arc::new(Mutex::new((Instant::now(), 0))),
             dummy_hash: Arc::new(dummy_hash),
             media: Arc::new(media),
@@ -285,6 +288,10 @@ pub fn router(app: App) -> Router {
             "/healthz",
             get(|| async { Json(serde_json::json!({"status":"ok"})) }),
         )
+        .route("/api/v1/oauth/status", get(oauth::status))
+        .route("/api/v1/oauth/start", get(oauth::start))
+        .route("/api/v1/oauth/callback", get(oauth::callback))
+        .route("/api/v1/oauth/exchange", post(oauth::exchange))
         .route("/api/v1/session", post(login).delete(logout))
         .route("/api/v1/browser/session", post(browser_login))
         .route("/api/v1/me", get(me))
@@ -369,7 +376,9 @@ async fn browser_login(
     headers: HeaderMap,
     Json(input): Json<Credentials>,
 ) -> Result<Response, ApiError> {
-    let Json(mut result) = login(State(app), Json(input)).await?;
+    browser_session(headers, login(State(app), Json(input)).await?)
+}
+fn browser_session(headers: HeaderMap, Json(mut result): Json<serde_json::Value>) -> Result<Response, ApiError> {
     let token = result
         .as_object_mut()
         .and_then(|o| o.remove("token"))
@@ -439,6 +448,10 @@ async fn login(
         .map(user)
         .filter(|u| valid && !u.disabled)
         .ok_or_else(unauthorized)?;
+    issue_session(&app, user, remember).await
+}
+
+async fn issue_session(app: &App, user: User, remember: bool) -> Result<Json<serde_json::Value>, ApiError> {
     let mut bytes = [0; 32];
     OsRng.fill_bytes(&mut bytes);
     let token = hex::encode(bytes);

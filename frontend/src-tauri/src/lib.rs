@@ -691,6 +691,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             server_connection::connect_meetily_server,
+            server_connection::oauth::connect_browser,
             server_connection::get_meetily_server_connection,
             server_connection::disconnect_meetily_server,
             server_connection::list_meetily_server_users,

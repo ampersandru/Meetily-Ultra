@@ -44,12 +44,12 @@ export function ServerConnectionSettings() {
     finally { if (mounted.current) setBusy(false); }
   }
 
-  function signIn(event: FormEvent) {
+  function signIn(event: FormEvent, browser = false) {
     event.preventDefault();
     const secret = password;
     setPassword('');
     void run(async () => {
-      const session = await serverConnection.connect(address, username, secret, remember);
+      const session = browser ? await serverConnection.browser(address, remember) : await serverConnection.connect(address, username, secret, remember);
       if (!mounted.current) return;
       setConnection(session);
       await activateServer(session);
@@ -88,6 +88,7 @@ export function ServerConnectionSettings() {
           <label className="block text-sm text-af-text-2" htmlFor="meetily-server-password">Password</label>
           <input id="meetily-server-password" className={inputClass} type="password" autoComplete="current-password" maxLength={1024} value={password} onChange={(event) => setPassword(event.target.value)} disabled={busy} required />
           <label className="flex gap-2 text-sm"><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/>Remember login on this device</label><button className={buttonClass} type="submit" disabled={busy}>{busy ? 'Checking connection…' : 'Sign in'}</button>
+          <button className={buttonClass} type="button" disabled={busy || !address} onClick={event => signIn(event, true)}>Sign in with browser (SSO)</button>
         </form>
       )}
     </section>
