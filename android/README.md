@@ -1,11 +1,11 @@
 # Meetily Ultra Android alpha
 
 Native Kotlin/Compose test application for Android 10+ ARM64 phones.
-Version 0.5.0-alpha.2 is an initial implementation of the Android plan.
+Version 0.5.0-alpha.3 is an initial implementation of the Android plan.
 
 ## Try the APK
 
-Install the development-signed ARM64 APK. Open Account and download TinyASR.
+Install the development-signed ARM64 APK. Open Settings → Local models and download TinyASR.
 The approximately 35 MB download contains the English/Russian/Ukrainian model
 and VAD. Choose a language explicitly, enable Live transcript and record with
 Microphone. Stop saves audio and flushes the current sentence. Open a saved
@@ -17,12 +17,12 @@ App audio uses Android's playback capture permission and records permitted
 media only. It does not override another application's capture policy and
 does not promise access to cellular or VoIP call audio.
 
-Enter your Meetily Server HTTPS address in Account. Password and system-browser
+Enter your Meetily Server HTTPS address in Settings → Server connection. Password and system-browser
 OAuth sign-in use the existing server APIs. Browser sign-in uses the current
 loopback ticket protocol and must finish on this phone before the app process
 is removed. It has not been qualified across browser/OEM combinations.
 
-Switch between This phone and Meetily Server in Account. Server mode browses
+Switch between This phone and Meetily Server in Settings → Server connection. Server mode browses
 meetings, groups and contacts, plays downloaded meeting audio, opens attachments,
 and searches with keyword/hybrid/semantic modes. Ask AI uses the server's LLM.
 A configured embedding endpoint is needed for server semantic search.
@@ -50,9 +50,8 @@ Back out and refresh after processing to view the server result.
 
 ## Remaining before feature parity
 
-Parakeet v3 and Cohere Nano now support experimental CPU live/post transcription. Download them in Account and select the live/post engine separately. Captions finalize at speech pauses or a 12-second chunk limit. Parakeet has segment timing rather than aligned words. Nemotron provides a separate saved-meeting CPU speaker pass; it does not identify contacts. Live speakers are
-source labels, not recognized people. More language packs, voice profile sync,
-separate microphone/playback tracks, attachments added on the phone, rich
+Parakeet v3 and Cohere Nano now support experimental CPU live/post transcription. Download them in Settings → Local models and select the live/post engine separately. Captions finalize at speech pauses or a 12-second chunk limit. Parakeet has segment timing rather than aligned words. Nemotron provides live and saved-meeting CPU speaker separation; it does not identify contacts. Speakers are anonymous labels, not recognized people. More language packs, voice profile sync,
+separate microphone/playback tracks, arbitrary non-photo attachments, rich
 editing, highlights, notes, live remote STT, account-synced UI preferences and
 Opus recording remain open. This alpha does not implement automatic deletion
 or upload of arbitrary desktop-library files.
@@ -68,12 +67,19 @@ Mobile sign-in reuses the current desktop handoff. Verified Android App Links
 are still planned. Sign-out removes the mobile token, but may leave the identity
 provider's browser session active.
 
-## Alpha 2 phone acceptance
+## Alpha 3 phone acceptance
 
-1. Select App audio, then choose the desired app in Meetily's Audio source picker.
+1. Enable Live speakers with TinyASR/Cohere and record a two-speaker conversation.
+   Confirm labels update before Stop, final words are retained, and audio has no
+   gaps. Repeat with screen locked. Watch caption delay, heat and overload status.
+2. Open camera/gallery during capture, select photos, stop and upload. Confirm
+   photo orientation and timestamps in both phone and server meeting views.
+3. Verify transcript follow-scroll, pause it and resume; navigate away and use
+   Return to call. Confirm library tabs have no repeated recorder controls.
+4. Select App audio, then choose the desired app in Meetily's Audio source picker.
    Alternate audio from that app and another app. The second app must be silent
    in the saved recording. Repeat with All permitted audio as the control.
-2. Download Parakeet or Cohere Nano in Account. Choose each independently for
+2. Download Parakeet or Cohere Nano in Settings → Server connection. Choose each independently for
    live/post transcription. Test a short recording first, then screen lock and
    longer speech; monitor memory, warmth and caption delay.
 3. Transcribe a saved two-speaker recording, download Nemotron and choose
@@ -82,8 +88,35 @@ provider's browser session active.
 4. Interrupt a model download and transfer, reopen the app and retry. Verify the
    uploaded audio plays and originals remain on the phone.
 
-Nemotron is post-call only in this alpha. Voice-profile matching, simultaneous
-mic/app tracks and remote live transcription remain unimplemented.
+Enable Live speakers on the dedicated Recording tab to run the low-latency
+Nemotron preset alongside transcription. This is opt-in CPU processing. Turns
+appear while recording and provisional anonymous labels may revise. A bounded
+shared inference queue reports overload and stops live feeding without blocking
+audio writes; use saved-audio processing if that happens. Speaker names are not
+recognized from voice profiles yet.
+
+Recording is no longer repeated across library sections. The call screen follows
+new transcript rows by default; Follow latest can be toggled while reviewing.
+Camera and Add photo retain the recording timestamp from opening the picker.
+Photos are decoded to at most 2048 pixels on the longest edge, orientation
+corrected and stored as JPEG; the original photo remains in the source album.
+Photo JPEGs and audio upload as separate checksummed assets, verified by key
+rather than response order. Photo additions are rejected after upload freezes.
+
+Settings has Server connection (password/browser sign-in and remembered session),
+General (desktop palettes, name and storage), Transcription, Summaries and Local
+models. Local Groups and Contacts can be created; meetings can be assigned to
+groups. Tap a saved transcript speaker to name them before upload; local contacts
+link meetings with that explicit name. Local Search is keyword-only. Summaries
+and Ask AI can use an explicitly configured OpenAI-compatible endpoint; the API
+key is encrypted and is not carried to a different endpoint URL. This sends
+transcript context to that endpoint. On-device LLM inference/downloads remain
+open. Server views continue to use the server library and configured AI.
+
+Local groups/contacts are phone-owned in this alpha and are not yet migrated as
+server workspace entities. Meeting speaker names, summaries, bookmarks and photo
+timestamps are included in transfer. Server mode browses existing groups/contacts.
+Simultaneous mic/app tracks and remote live transcription remain unimplemented.
 
 ## Build
 

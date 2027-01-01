@@ -35,7 +35,7 @@ try {
  & (Join-Path $Sdk 'build-tools/35.0.0/apksigner.bat') verify $apk
  if($LASTEXITCODE){throw 'APK signature verification failed'}
  New-Item -ItemType Directory -Force $Output|Out-Null
- $target=Join-Path $Output 'Meetily-Ultra_0.5.0-alpha.2_arm64.apk'
+ $target=Join-Path $Output 'Meetily-Ultra_0.5.0-alpha.3_arm64.apk'
  Copy-Item -LiteralPath $apk -Destination $target -Force
  $hash=(Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLower()
  Set-Content -LiteralPath ($target+'.sha256') -Value "$hash  $(Split-Path $target -Leaf)"

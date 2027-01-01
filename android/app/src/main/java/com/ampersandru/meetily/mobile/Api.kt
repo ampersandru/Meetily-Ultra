@@ -17,8 +17,8 @@ data class Session(val address:String,val user:String,val username:String,val to
  fun json()=JSONObject().put("address",address).put("user",user).put("username",username).put("token",token)
  companion object { fun from(v:JSONObject)=Session(v.getString("address"),v.getString("user"),v.getString("username"),v.getString("token")) }
 }
-class Vault(context:Context) {
- private val prefs=context.getSharedPreferences("credentials",Context.MODE_PRIVATE)
+class Vault(context:Context,slot:String="credentials") {
+ private val prefs=context.getSharedPreferences(slot,Context.MODE_PRIVATE)
  private fun key():java.security.Key {
   val store=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
   return store.getKey("meetily-session",null)?:KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore").run{

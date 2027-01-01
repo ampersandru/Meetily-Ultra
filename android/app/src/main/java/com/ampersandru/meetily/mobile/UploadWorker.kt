@@ -23,32 +23,48 @@ class UploadWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
    require(bound==session.address+"|"+session.user){"Sign into the original upload account"}
    val audio=File(folder,"audio.wav")
    var checkpoint=File(folder,"upload.json")
-   val manifest=if(checkpoint.exists())JSONObject(checkpoint.readText())else{
+   val manifest=synchronized(MeetingPhotos.lock){if(checkpoint.exists())JSONObject(checkpoint.readText())else{
     val hash=audio.inputStream().use{stream->val digest=MessageDigest.getInstance("SHA-256");val block=ByteArray(65536);while(true){val n=stream.read(block);if(n<0)break;digest.update(block,0,n)};digest.digest().joinToString(""){"%02x".format(it)}}
     val hasTranscript=data.optBoolean("transcription_complete")&&data.optJSONArray("transcripts")?.length()?.let{it>0}==true
     JSONObject().put("recording_id","android:"+id).put("title",data.getString("title")).put("created_at",data.getString("created")).put("duration_seconds",data.optLong("samples")/16000.0)
-     .put("content",JSONObject().put("transcripts",data.optJSONArray("transcripts")?:JSONArray()).put("metadata",JSONObject().put("remote_post",!hasTranscript).put("remote_summary",true).put("remote_index",true).put("source","android").put("title_manual",data.getString("title")!="New meeting").put("annotations",data.optJSONArray("annotations")?:JSONArray()).put("recorded_speaker_turns",data.optJSONArray("speaker_turns")?:JSONArray())).put("notes",JSONObject.NULL).put("summary",JSONObject.NULL))
-     .put("assets",JSONArray().put(JSONObject().put("key","audio").put("name","audio.wav").put("kind","audio").put("size",audio.length()).put("sha256",hash)))
+     .put("content",JSONObject().put("transcripts",data.optJSONArray("transcripts")?:JSONArray()).put("metadata",JSONObject().put("remote_post",!hasTranscript).put("remote_summary",true).put("remote_index",true).put("source","android").put("title_manual",data.getString("title")!="New meeting").put("annotations",data.optJSONArray("annotations")?:JSONArray()).put("recorded_speaker_turns",data.optJSONArray("speaker_turns")?:JSONArray())).put("notes",JSONObject.NULL).put("summary",data.opt("summary")?:JSONObject.NULL))
+     .put("assets",JSONArray().put(JSONObject().put("key","audio").put("name","audio.wav").put("kind","audio").put("size",audio.length()).put("sha256",hash)).also{assets->
+      val photos=MeetingPhotos.list(folder)
+      for(i in 0 until photos.length()){
+       val photo=JSONObject(photos.getJSONObject(i).toString());val file=File(folder,photo.getString("name"))
+       val md=MessageDigest.getInstance("SHA-256");file.inputStream().use{input->val buf=ByteArray(65536);while(true){val n=input.read(buf);if(n<0)break;md.update(buf,0,n)}}
+       assets.put(photo.put("size",file.length()).put("sha256",md.digest().joinToString(""){"%02x".format(it)}))
+      }
+     })
      .also{val atomic=android.util.AtomicFile(checkpoint);val out=atomic.startWrite();try{out.write(it.toString().toByteArray());atomic.finishWrite(out)}catch(t:Throwable){atomic.failWrite(out);throw t}}
    }
-   val meeting=api.json("api/v1/meetings","POST",manifest);val remote=meeting.getString("id")
-   val asset=meeting.getJSONArray("assets").getJSONObject(0);val aid=asset.getString("id")
-   if(!asset.optBoolean("complete")){
-    var offset=asset.optLong("offset")
-    RandomAccessFile(audio,"r").use{f->
-     f.seek(offset);val block=ByteArray(256*1024)
-     while(offset<audio.length()){
-      if(isStopped)return@withContext Result.retry()
-      val n=f.read(block);require(n>0)
-      val reply=api.execute("api/v1/assets/$aid/chunks?offset=$offset","PUT",block.copyOf(n).toRequestBody("application/octet-stream".toMediaType())).use{JSONObject(it.body!!.string())}
-      offset=reply.getLong("offset");setProgress(workDataOf("message" to "Uploading "+(100*offset/audio.length())+"%"))
-     }
-    }
-    api.json("api/v1/assets/$aid/finalize","POST")
    }
-   val saved=api.json("api/v1/meetings/$remote/finalize","POST")
-   val verified=saved.getJSONArray("assets").getJSONObject(0)
-   require(verified.getBoolean("complete")&&verified.getString("sha256")==manifest.getJSONArray("assets").getJSONObject(0).getString("sha256")&&verified.getLong("size")==audio.length()){"Transfer verification failed"}
+   val meeting=api.json("api/v1/meetings","POST",manifest);val remote=meeting.getString("id")
+   val plans=manifest.getJSONArray("assets")
+   val remoteAssets=meeting.getJSONArray("assets")
+   for(i in 0 until plans.length()){
+    val plan=plans.getJSONObject(i)
+    val asset=(0 until remoteAssets.length()).map{remoteAssets.getJSONObject(it)}.single{it.getString("key")==plan.getString("key")}
+    val file=File(folder,plan.getString("name"));require(file.length()==plan.getLong("size")){"Local asset changed"}
+    val aid=asset.getString("id")
+    if(!asset.optBoolean("complete")){
+     var offset=asset.optLong("offset");require(offset in 0..file.length())
+     RandomAccessFile(file,"r").use{f->
+      f.seek(offset);val block=ByteArray(256*1024)
+      while(offset<file.length()){
+       if(isStopped)return@withContext Result.retry()
+       val n=f.read(block);require(n>0)
+       val reply=api.execute("api/v1/assets/$aid/chunks?offset=$offset","PUT",block.copyOf(n).toRequestBody("application/octet-stream".toMediaType())).use{JSONObject(it.body!!.string())}
+       val next=reply.getLong("offset");require(next==offset+n){"Unexpected upload offset"};offset=next
+       setProgress(workDataOf("message" to "Uploading "+plan.getString("name")+" · "+(100*offset/file.length())+"%"))
+      }
+     }
+     api.json("api/v1/assets/$aid/finalize","POST")
+    }
+   }
+   val saved=api.json("api/v1/meetings/$remote/finalize","POST").getJSONArray("assets")
+   fun receipts(rows:JSONArray,completed:Boolean)=(0 until rows.length()).map{val row=rows.getJSONObject(it);TransferReceipt(row.getString("key"),row.getLong("size"),row.getString("sha256"),completed||row.optBoolean("complete"))}
+   TransferChecks.verify(receipts(plans,true),receipts(saved,false))
    data.put("remote",remote).put("uploaded",true).remove("upload_error");store.write(folder,data)
    Result.success(workDataOf("message" to "Verified on server"))
   }catch(t:Throwable){

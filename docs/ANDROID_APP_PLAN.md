@@ -2,7 +2,7 @@
 
 Status — researched design with an initial native alpha now implemented.
 [android/README.md](../android/README.md) records exactly what the first APK includes.
-Cohere, Parakeet and Nemotron ports and physical-phone benchmarks remain open.
+Cohere, Parakeet and Nemotron adapters are implemented; physical-phone qualification and remaining parity are tracked in the Android README.
 Source links below are the verification baseline.
 Pin source commits, artifacts and licenses when implementation starts.
 
@@ -316,3 +316,41 @@ and preservation of named speech. A synthetic English WAV decoded successfully
 with the pinned Parakeet and Cohere host runtimes and VAD. Nemotron streamed the same synthetic WAV and produced speaker turns. These are API/model compatibility checks, not phone benchmarks.
 New native engines, app isolation, screen-lock survival, memory and thermal
 behavior require real-device acceptance. Alpha 1 mic/playback was user-tested.
+
+
+## Alpha 3: live speakers, moments and mobile library
+
+RecordingService owns a low-latency Nemotron stream on the same bounded inference
+executor as STT, under one native lease. It snapshots turns every two seconds
+without flushing; Stop drains work, flushes STT and speaker state, then frees both
+sessions. No model identity is treated as a contact name. StateFlow updates merge
+level/text/speaker changes atomically. Disk capture does not wait for inference.
+Queue overflow visibly stops live feeding, retains source labels and audio, and
+leaves completion flags false for subsequent saved-audio/server repair.
+
+MobileScreens owns the row-based follow-scroll transcript. MainActivity separates
+Recording from Meetings/Groups/Contacts/Search and groups settings into categories.
+Desktop theme palettes are mirrored. Server connection remains password/browser
+auth with encrypted remembered sessions; the top bar exposes the library choice.
+
+MeetingPhotos owns a separate AtomicFile index so photo writes cannot overwrite a
+recording checkpoint. Camera/picker launch saves the meeting ID and audio timestamp.
+Images have bounded input/decode dimensions and are JPEG normalized. A shared lock
+serializes photo registration with immutable upload-manifest creation. UploadWorker
+sends all audio/photo assets with audio_time and verifies every key/size/hash after
+finalization. TransferChecks tests reject missing, duplicate, corrupt or incomplete
+photo receipts even when audio succeeds.
+
+LocalWorkspace owns phone-only groups/contacts and keyword search; explicit saved
+speaker names drive contact meeting links. PhoneAI owns the user-selected compatible
+endpoint and encrypted credential namespace; SummaryWorker chunks meeting context.
+On-device LLMs, local workspace entity migration, voice-profile sync, richer server
+editing and remote live STT are still open. Summaries/Ask AI send context only after
+the user selects the corresponding action. Endpoint edits do not reuse saved keys
+on another URL.
+
+A synthetic host test exercised the exact low-latency Nemotron preset and observed
+turns before flush. It establishes native API compatibility, not mobile latency,
+battery or speaker accuracy. Camera, follow-scroll, live Nemotron plus STT, and
+photo/server round trips still require real-phone acceptance. The user confirmed
+alpha 2 Cohere and Nemotron post-call operation on their phone.
