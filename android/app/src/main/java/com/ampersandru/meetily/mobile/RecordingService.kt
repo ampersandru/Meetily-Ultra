@@ -39,7 +39,7 @@ class RecordingService:Service() {
   manager.createNotificationChannel(NotificationChannel("recording","Recording",NotificationManager.IMPORTANCE_LOW))
   val launch=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
   val stop=PendingIntent.getService(this,1,Intent(this,RecordingService::class.java).setAction(STOP),PendingIntent.FLAG_IMMUTABLE)
-  val note=Notification.Builder(this,"recording").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Meetily Ultra recording").setContentText(if(playback)"Capturing permitted app audio" else "Microphone recording").setContentIntent(launch).setOngoing(true).addAction(Notification.Action.Builder(null,"Stop",stop).build()).build()
+  val note=Notification.Builder(this,"recording").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Meetily Ultra recording").setContentText(if(playback)intent?.getStringExtra("capture_label")?:"All permitted app audio" else "Microphone recording").setContentIntent(launch).setOngoing(true).addAction(Notification.Action.Builder(null,"Stop",stop).build()).build()
   try {
    startForeground(1,note,if(playback)ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else if(Build.VERSION.SDK_INT>=30)ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
    if(playback){
@@ -63,7 +63,8 @@ class RecordingService:Service() {
  }
  private fun record(intent:Intent,playback:Boolean) {
   val store=Store(this);val folder=store.create();val data=store.read(folder)
-  var handle=0L;var engine:TinyAsr?=null
+  var engine:SpeechEngine?=null
+  val engineId=intent.getStringExtra("engine")?:"tinyasr"
   var ownsEngine=false
   // Only the ASR executor owns the engine and transcript. Audio writes happen on capture.
   val asr=ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,ArrayBlockingQueue<Runnable>(32))
@@ -96,22 +97,29 @@ class RecordingService:Service() {
   }
   current.value=RecordingState(folder.name,true,message="Recording")
   try {
-   synchronized(data){data.put("source",if(playback)"Device audio" else "Microphone");store.write(folder,data)}
+   synchronized(data){data.put("source",if(playback)"Device audio" else "Microphone").put("engine",engineId).put("transcription_complete",false);store.write(folder,data)}
    if(intent.getBooleanExtra("transcribe",false)){
     asr.execute{
      try {
       check(NativeJobs.slot.tryAcquire()){"Another local transcription is running"}
       ownsEngine=true
-      engine=TinyAsr()
-      val models=File(filesDir,"models")
-      handle=engine!!.open(File(models,"tinyasr.tzf").path,File(models,"vad.bin").path,intent.getStringExtra("language")?:"en")
+      engine=SpeechEngine.open(this,engineId,intent.getStringExtra("language")?:"en")
+      if(engineId!="tinyasr")current.value=current.value.copy(message="Recording · $engineId · captions after speech pauses (up to 12 s)")
      }catch(t:Throwable){if(ownsEngine){NativeJobs.slot.release();ownsEngine=false};liveAccepting.set(false);current.value=current.value.copy(message="Transcription unavailable: "+(t.message?:"model failed"))}
     }
    }
    val format=AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(16000).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build()
    val builder=AudioRecord.Builder().setAudioFormat(format).setBufferSizeInBytes(maxOf(32000,AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)))
-   if(playback)builder.setAudioPlaybackCaptureConfig(AudioPlaybackCaptureConfiguration.Builder(projection!!).addMatchingUsage(AudioAttributes.USAGE_MEDIA).addMatchingUsage(AudioAttributes.USAGE_GAME).addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).build())
-   else builder.setAudioSource(MediaRecorder.AudioSource.MIC)
+   if(playback){
+    val requested=intent.getStringExtra("capture_package")
+    val resolved=requested?.let{packageManager.getApplicationInfo(it,0).uid}
+    val uid=CaptureScope.matchingUid(requested,resolved,intent.getIntExtra("capture_uid",-1).takeIf{it>=0})
+    val policy=AudioPlaybackCaptureConfiguration.Builder(projection!!)
+     .addMatchingUsage(AudioAttributes.USAGE_MEDIA).addMatchingUsage(AudioAttributes.USAGE_GAME).addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+    if(uid!=null)policy.addMatchingUid(uid) else policy.excludeUid(android.os.Process.myUid())
+    builder.setAudioPlaybackCaptureConfig(policy.build())
+    synchronized(data){data.put("capture_package",requested).put("capture_uid",uid).put("capture_label",intent.getStringExtra("capture_label")?:"All permitted audio");store.write(folder,data)}
+   }else builder.setAudioSource(MediaRecorder.AudioSource.MIC)
    check(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){"Microphone permission was revoked"}
    capture=builder.build()
    check(capture!!.state==AudioRecord.STATE_INITIALIZED){"Audio input unavailable"}
@@ -143,7 +151,7 @@ class RecordingService:Service() {
      if(samples-savedAt>=32000){file.fd.sync();synchronized(data){data.put("samples",samples);store.write(folder,data)};savedAt=samples}
      if(intent.getBooleanExtra("transcribe",false)&&liveAccepting.get()){
       val floats=FloatArray(n){pcm[it]/32768f}
-      try{asr.execute{if(handle!=0L)try{events(engine!!.push(handle,floats))}catch(t:Throwable){current.value=current.value.copy(message="Transcription error. Audio is saved.")}}}
+      try{asr.execute{if(engine!=null&&liveAccepting.get())try{events(engine!!.push(floats))}catch(t:Throwable){liveAccepting.set(false);current.value=current.value.copy(message="Transcription failed. Audio is saved: "+(t.message?:"engine error"))}}}
       catch(_:RejectedExecutionException){liveAccepting.set(false);current.value=current.value.copy(message="Live transcript paused because inference fell behind. Run Transcribe saved audio after stopping.")}
      }
     }
@@ -174,7 +182,11 @@ class RecordingService:Service() {
     while(!asr.awaitTermination(5,TimeUnit.SECONDS)){}
    }
    run{
-    if(handle!=0L)try{events(engine!!.finish(handle));engine!!.close(handle)}catch(_:Throwable){}
+    if(engine!=null){
+     try{events(engine!!.finish())}catch(_:Throwable){liveAccepting.set(false)}
+     finally{try{engine!!.close()}catch(_:Throwable){liveAccepting.set(false)}}
+    }
+    synchronized(data){data.put("transcription_complete",engine!=null&&liveAccepting.get());store.write(folder,data)}
     if(ownsEngine){NativeJobs.slot.release();ownsEngine=false}
     synchronized(data){if(data.optString("state")!="interrupted")data.put("state","saved");store.write(folder,data)}
     current.value=current.value.copy(running=false,message="Saved on this phone")

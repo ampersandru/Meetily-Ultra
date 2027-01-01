@@ -1,7 +1,7 @@
 # Meetily Ultra Android alpha
 
 Native Kotlin/Compose test application for Android 10+ ARM64 phones.
-Version 0.5.0-alpha.1 is an initial implementation of the Android plan.
+Version 0.5.0-alpha.2 is an initial implementation of the Android plan.
 
 ## Try the APK
 
@@ -10,6 +10,8 @@ The approximately 35 MB download contains the English/Russian/Ukrainian model
 and VAD. Choose a language explicitly, enable Live transcript and record with
 Microphone. Stop saves audio and flushes the current sentence. Open a saved
 meeting to play audio, rename it, or transcribe the complete saved audio.
+
+Choose an app in Meetily's Audio source picker to restrict playback capture to its UID. The Android screen-sharing prompt grants permission; it does not choose the audio source. Shared-UID packages cannot be separated, and missing/reinstalled selections fail closed. All permitted audio is an explicit separate choice.
 
 App audio uses Android's playback capture permission and records permitted
 media only. It does not override another application's capture policy and
@@ -48,7 +50,7 @@ Back out and refresh after processing to view the server result.
 
 ## Remaining before feature parity
 
-Cohere, Parakeet and Nemotron adapters are not in this APK. Live speakers are
+Parakeet v3 and Cohere Nano now support experimental CPU live/post transcription. Download them in Account and select the live/post engine separately. Captions finalize at speech pauses or a 12-second chunk limit. Parakeet has segment timing rather than aligned words. Nemotron provides a separate saved-meeting CPU speaker pass; it does not identify contacts. Live speakers are
 source labels, not recognized people. More language packs, voice profile sync,
 separate microphone/playback tracks, attachments added on the phone, rich
 editing, highlights, notes, live remote STT, account-synced UI preferences and
@@ -59,12 +61,29 @@ Native inference currently shares the application process. A native failure
 can interrupt recording. Recovery retains checkpointed audio, but automatic
 restart after force-stop or reboot is not implemented. Post-call refinement
 restarts from the beginning after interruption and preserves the old transcript
-until it succeeds. Model download resumes by restarting the download.
+until it succeeds. Additional model downloads resume verified range requests; TinyASR downloads restart. New engines require device memory, thermal and real-time qualification.
 
 The browser/desktop OAuth administration screen remains server-owned.
 Mobile sign-in reuses the current desktop handoff. Verified Android App Links
 are still planned. Sign-out removes the mobile token, but may leave the identity
 provider's browser session active.
+
+## Alpha 2 phone acceptance
+
+1. Select App audio, then choose the desired app in Meetily's Audio source picker.
+   Alternate audio from that app and another app. The second app must be silent
+   in the saved recording. Repeat with All permitted audio as the control.
+2. Download Parakeet or Cohere Nano in Account. Choose each independently for
+   live/post transcription. Test a short recording first, then screen lock and
+   longer speech; monitor memory, warmth and caption delay.
+3. Transcribe a saved two-speaker recording, download Nemotron and choose
+   Identify speakers before sending it to the server. Confirm text/times stay
+   intact, anonymous speakers appear, and upload retains those labels.
+4. Interrupt a model download and transfer, reopen the app and retry. Verify the
+   uploaded audio plays and originals remain on the phone.
+
+Nemotron is post-call only in this alpha. Voice-profile matching, simultaneous
+mic/app tracks and remote live transcription remain unimplemented.
 
 ## Build
 
@@ -82,10 +101,10 @@ aarch64-linux-android29-clang tool, and build the library.
 
 Then set ANDROID_HOME and JAVA_HOME and build this project.
 
-    ./gradlew -PtinyasrRoot=/absolute/path/to/tinyasr :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+    ./gradlew -PtinyasrRoot=/absolute/path/to/tinyasr -PtranscribeRoot=/absolute/path/to/transcribe -PsherpaAar=/absolute/path/to/sherpa.aar :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 
 Windows automation is in scripts/build-windows.ps1. Pass -Sdk, -Java and
--NativeSource. It checks the TinyASR revision and writes the APK/checksum/status
+-NativeSource, -TranscribeSource and -SherpaAar. Use transcribe.cpp commit fcdf11ce393741db1bf7a84c9d3b6d74c6684866 and the official sherpa-onnx 1.12.40 AAR (see the workflow for its SHA-256). It checks the TinyASR revision and writes the APK/checksum/status
 to H:/vibing/meetily/android by default. Tool caches and signing keys are local
 and must never be committed.
 

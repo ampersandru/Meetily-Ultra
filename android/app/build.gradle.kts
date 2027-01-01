@@ -7,10 +7,10 @@ android {
   applicationId = "com.ampersandru.meetily.mobile"
   minSdk = 29
   targetSdk = 35
-  versionCode = 1
-  versionName = "0.5.0-alpha.1"
+  versionCode = 2
+  versionName = "0.5.0-alpha.2"
   ndk { abiFilters += "arm64-v8a" }
-  externalNativeBuild { cmake { arguments += "-DTINYASR_ROOT=" + (providers.gradleProperty("tinyasrRoot").orNull ?: "") } }
+  externalNativeBuild { cmake { arguments += "-DTINYASR_ROOT=" + (providers.gradleProperty("tinyasrRoot").orNull ?: ""); arguments += "-DTRANSCRIBE_ROOT=" + (providers.gradleProperty("transcribeRoot").orNull ?: "") } }
  }
  buildFeatures { compose = true; buildConfig = true }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
@@ -19,6 +19,7 @@ android {
  packaging { jniLibs { useLegacyPackaging = false } }
 }
 dependencies {
+ implementation(files(providers.gradleProperty("sherpaAar").orNull ?: "missing-sherpa-runtime.aar"))
  implementation(platform("androidx.compose:compose-bom:2024.12.01"))
  implementation("androidx.activity:activity-compose:1.9.3")
  implementation("androidx.compose.material3:material3")

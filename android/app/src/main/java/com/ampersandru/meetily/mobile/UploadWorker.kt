@@ -25,9 +25,9 @@ class UploadWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
    var checkpoint=File(folder,"upload.json")
    val manifest=if(checkpoint.exists())JSONObject(checkpoint.readText())else{
     val hash=audio.inputStream().use{stream->val digest=MessageDigest.getInstance("SHA-256");val block=ByteArray(65536);while(true){val n=stream.read(block);if(n<0)break;digest.update(block,0,n)};digest.digest().joinToString(""){"%02x".format(it)}}
-    val hasTranscript=data.optJSONArray("transcripts")?.length()?.let{it>0}==true
+    val hasTranscript=data.optBoolean("transcription_complete")&&data.optJSONArray("transcripts")?.length()?.let{it>0}==true
     JSONObject().put("recording_id","android:"+id).put("title",data.getString("title")).put("created_at",data.getString("created")).put("duration_seconds",data.optLong("samples")/16000.0)
-     .put("content",JSONObject().put("transcripts",data.optJSONArray("transcripts")?:JSONArray()).put("metadata",JSONObject().put("remote_post",!hasTranscript).put("remote_summary",true).put("remote_index",true).put("source","android").put("title_manual",data.getString("title")!="New meeting").put("annotations",data.optJSONArray("annotations")?:JSONArray())).put("notes",JSONObject.NULL).put("summary",JSONObject.NULL))
+     .put("content",JSONObject().put("transcripts",data.optJSONArray("transcripts")?:JSONArray()).put("metadata",JSONObject().put("remote_post",!hasTranscript).put("remote_summary",true).put("remote_index",true).put("source","android").put("title_manual",data.getString("title")!="New meeting").put("annotations",data.optJSONArray("annotations")?:JSONArray()).put("recorded_speaker_turns",data.optJSONArray("speaker_turns")?:JSONArray())).put("notes",JSONObject.NULL).put("summary",JSONObject.NULL))
      .put("assets",JSONArray().put(JSONObject().put("key","audio").put("name","audio.wav").put("kind","audio").put("size",audio.length()).put("sha256",hash)))
      .also{val atomic=android.util.AtomicFile(checkpoint);val out=atomic.startWrite();try{out.write(it.toString().toByteArray());atomic.finishWrite(out)}catch(t:Throwable){atomic.failWrite(out);throw t}}
    }

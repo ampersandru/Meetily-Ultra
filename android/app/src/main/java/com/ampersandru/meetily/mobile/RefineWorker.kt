@@ -11,14 +11,13 @@ class RefineWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
   val folder=Store(applicationContext).folder(inputData.getString("id")?:return@withContext Result.failure())
   val store=Store(applicationContext)
   if(!NativeJobs.slot.tryAcquire())return@withContext Result.retry()
-  var handle=0L;var engine:TinyAsr?=null
+  var engine:SpeechEngine?=null
+  val engineId=inputData.getString("engine")?:"tinyasr"
   try{
    check(!RecordingService.current.value.running){"Stop recording before refining"}
    val data=store.read(folder)
    require(!data.optBoolean("uploaded")&&!File(folder,"upload.json").exists()){"Already queued for server. Refine the saved server meeting instead."}
-   val models=File(applicationContext.filesDir,"models")
-   engine=TinyAsr()
-   handle=engine!!.open(File(models,"tinyasr.tzf").path,File(models,"vad.bin").path,inputData.getString("language")?:"en")
+   engine=SpeechEngine.open(applicationContext,engineId,inputData.getString("language")?:"en")
    val rows=JSONArray()
    fun add(raw:String){
     val events=JSONArray(raw)
@@ -35,17 +34,17 @@ class RefineWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
      if(isStopped)return@withContext Result.retry()
      val n=input.read(bytes);if(n<0)break
      val pcm=FloatArray(n/2){i->((bytes[i*2].toInt() and 255) or (bytes[i*2+1].toInt() shl 8)).toShort()/32768f}
-     add(engine!!.push(handle,pcm))
+     add(engine!!.push(pcm))
      setProgress(workDataOf("message" to ("Transcribing "+100*input.filePointer/input.length()+"%")))
     }
    }
-   add(engine!!.finish(handle))
+   add(engine!!.finish())
    // Preserve the old transcript if the model rejects a later chunk.
    if(rows.length()==0)error("No speech recognized. Existing transcript kept.")
    File(folder,"transcript-before-refine.json").writeText(data.optJSONArray("transcripts")?.toString()?:"[]")
-   data.put("transcripts",rows);store.write(folder,data)
+   data.put("transcripts",rows).put("transcription_complete",true).put("engine",engineId);store.write(folder,data)
    Result.success()
   }catch(t:Throwable){Result.failure(workDataOf("message" to (t.message?:"Transcription failed")))}
-  finally{if(handle!=0L)engine?.close(handle);NativeJobs.slot.release()}
+  finally{try{engine?.close()}finally{NativeJobs.slot.release()}}
  }
 }

@@ -24,11 +24,17 @@ jobs:
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_HOME/ndk/28.0.13004108/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
           cargo generate-lockfile --offline --manifest-path "$RUNNER_TEMP/tinyasr/Cargo.toml"
           cargo build --locked --manifest-path "$RUNNER_TEMP/tinyasr/Cargo.toml" --release --features c-api --target aarch64-linux-android
+      - name: Fetch pinned additional runtimes
+        run: |
+          git clone https://github.com/handy-computer/transcribe.cpp.git "$RUNNER_TEMP/transcribe"
+          git -C "$RUNNER_TEMP/transcribe" checkout fcdf11ce393741db1bf7a84c9d3b6d74c6684866
+          curl --fail --location --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.40/sherpa-onnx-1.12.40.aar -o "$RUNNER_TEMP/sherpa.aar"
+          echo "a7699d6a2e638a38791b2459cb0099c7577e6e5fca6b8ae916742c872a618b82  $RUNNER_TEMP/sherpa.aar" | sha256sum -c -
       - name: Build and verify
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon "-PtinyasrRoot=$RUNNER_TEMP/tinyasr" :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+          ./gradlew --no-daemon "-PtinyasrRoot=$RUNNER_TEMP/tinyasr" "-PtranscribeRoot=$RUNNER_TEMP/transcribe" "-PsherpaAar=$RUNNER_TEMP/sherpa.aar" :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:

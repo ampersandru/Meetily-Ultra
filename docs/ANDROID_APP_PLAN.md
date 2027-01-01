@@ -293,3 +293,26 @@ Cohere Nano Apache-2.0 and Nemotron OpenMDW-1.1.
 The first implementation should resolve capture feasibility and TinyASR
 durability before estimating the remaining model ports. No reliable end date
 for all four engines can be assigned until those device benchmarks exist.
+
+## Alpha 2 implementation and qualification
+
+App audio now has an explicit package picker and fail-closed UID filtering in
+CaptureScope/RecordingService. Android projection consent alone is not a source
+filter. Shared UIDs remain inseparable; only visible launchable apps are listed.
+
+SpeechEngine owns TinyASR, sherpa-onnx Parakeet v3 and transcribe.cpp Cohere Nano.
+VAD chunks the latter two with absolute recording offsets and bounded queues.
+Recording never waits for inference. Partial live text no longer suppresses
+server STT unless the local pass completed successfully. EngineModels owns
+pinned hash-verified optional downloads and WorkManager retries.
+
+DiarizationWorker streams saved WAV through Nemotron's stateful CPU API and
+commits anonymous labels only after success. TurnAttribution preserves explicit
+names, text, timestamps and source provenance. Live Nemotron and server voice
+profile recognition remain open. All local inference uses one semaphore.
+
+Capture-scope and turn-attribution JVM tests cover fail-closed source selection
+and preservation of named speech. A synthetic English WAV decoded successfully
+with the pinned Parakeet and Cohere host runtimes and VAD. Nemotron streamed the same synthetic WAV and produced speaker turns. These are API/model compatibility checks, not phone benchmarks.
+New native engines, app isolation, screen-lock survival, memory and thermal
+behavior require real-device acceptance. Alpha 1 mic/playback was user-tested.

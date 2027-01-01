@@ -35,6 +35,7 @@ class MainActivity:ComponentActivity() {
   startAfterPermission=null
  }
  private var wantsLive=false
+ private var wantsEngine="tinyasr"
  private var language="en"
  private val projection=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){r->
   if(r.resultCode==Activity.RESULT_OK && r.data!=null)startRecord(true,r.data)
@@ -42,8 +43,15 @@ class MainActivity:ComponentActivity() {
  private var player:MediaPlayer?=null
  private fun startRecord(playback:Boolean,grant:Intent?=null) {
   if(RecordingService.current.value.running)return
-  val intent=Intent(this,RecordingService::class.java).putExtra("playback",playback).putExtra("transcribe",wantsLive).putExtra("language",language)
+  val intent=Intent(this,RecordingService::class.java).putExtra("playback",playback).putExtra("transcribe",wantsLive).putExtra("language",language).putExtra("engine",wantsEngine)
   if(grant!=null)intent.putExtra("projection",grant)
+  if(playback){
+   val selected=getPreferences(0).getString("capture_package",null)
+   if(selected!=null){
+    val uid=getPreferences(0).getInt("capture_uid",-1)
+    intent.putExtra("capture_package",selected).putExtra("capture_uid",uid).putExtra("capture_label",getPreferences(0).getString("capture_label",selected))
+   }
+  }
   ContextCompat.startForegroundService(this,intent)
  }
  private fun record(playback:Boolean) {
@@ -83,8 +91,39 @@ class MainActivity:ComponentActivity() {
    var query by remember{mutableStateOf("")}
    var searchMode by remember{mutableStateOf("hybrid")}
    var live by remember{mutableStateOf(false)}
+   var liveEngine by remember{mutableStateOf(getPreferences(0).getString("live_engine","tinyasr")!!)}
+   var postEngine by remember{mutableStateOf(getPreferences(0).getString("post_engine","tinyasr")!!)}
    var lang by remember{mutableStateOf("en")}
    var playback by remember{mutableStateOf(false)}
+   var sourceLabel by remember{mutableStateOf(getPreferences(0).getString("capture_label","All permitted audio")!!)}
+   var appPicker by remember{mutableStateOf(false)}
+   var availableApps by remember{mutableStateOf<List<android.content.pm.ResolveInfo>>(emptyList())}
+   var appQuery by remember{mutableStateOf("")}
+   LaunchedEffect(appPicker){
+    if(appPicker)availableApps=withContext(Dispatchers.IO){
+     packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0)
+      .filter{it.activityInfo.packageName!=packageName}.distinctBy{it.activityInfo.applicationInfo.uid}
+      .sortedBy{it.loadLabel(packageManager).toString().lowercase()}
+    }
+   }
+   if(appPicker)AlertDialog(onDismissRequest={appPicker=false},title={Text("Audio source")},text={
+    Column{
+     OutlinedTextField(appQuery,{appQuery=it},label={Text("Find app")})
+     TextButton(onClick={getPreferences(0).edit().remove("capture_package").remove("capture_uid").putString("capture_label","All permitted audio").apply();sourceLabel="All permitted audio";appPicker=false}){Text("All permitted audio")}
+     LazyColumn(Modifier.heightIn(max=350.dp)){
+      items(availableApps.filter{it.loadLabel(packageManager).toString().contains(appQuery,true)} ){app->
+       val label=app.loadLabel(packageManager).toString()
+       TextButton(onClick={
+        val info=app.activityInfo.applicationInfo
+        getPreferences(0).edit().putString("capture_package",info.packageName).putInt("capture_uid",info.uid).putString("capture_label",label).apply()
+        sourceLabel=label
+        appPicker=false
+        if((packageManager.getPackagesForUid(info.uid)?.size?:0)>1)message="Android shares this app's audio identity with another package. Both packages can be captured."
+       }){Text(label)}
+      }
+     }
+    }
+   },confirmButton={TextButton(onClick={appPicker=false}){Text("Done")}})
    var modelReady by remember{mutableStateOf(Models.ready(this@MainActivity))}
    val recording by RecordingService.current.collectAsState()
    val activity by WorkManager.getInstance(this).getWorkInfosByTagFlow("meetily").collectAsState(initial=emptyList())
@@ -142,7 +181,20 @@ class MainActivity:ComponentActivity() {
        item{Row{FilterChip(selected=!remote,onClick={remote=false;detail=null},label={Text("This phone")});Spacer(Modifier.width(10.dp));FilterChip(selected=remote,onClick={remote=true;detail=null},label={Text("Meetily Server")})}}
        item{Row{Text("Dark theme",Modifier.weight(1f));Switch(checked=dark,onCheckedChange={dark=it;getPreferences(0).edit().putBoolean("dark",it).apply()})}}
        item{Text("On-device transcription",style=MaterialTheme.typography.titleMedium)}
-       item{Text("TinyASR · English / Russian / Ukrainian\nCohere, Parakeet and Nemotron are planned for later builds.",fontSize=13.sp)}
+       item{Text("TinyASR gives streaming captions. Parakeet v3 and Cohere Nano process speech chunks after pauses. Nemotron can identify speakers in saved audio after transcription. It runs on the phone CPU.",fontSize=13.sp)}
+       item{Text("Live engine");Row{listOf("tinyasr","parakeet","cohere").forEach{id->FilterChip(selected=liveEngine==id,onClick={liveEngine=id;lang="en";getPreferences(0).edit().putString("live_engine",id).apply()},label={Text(id)})}}}
+       item{Text("Saved-audio engine");Row{listOf("tinyasr","parakeet","cohere").forEach{id->FilterChip(selected=postEngine==id,onClick={postEngine=id;lang="en";getPreferences(0).edit().putString("post_engine",id).apply()},label={Text(id)})}}}
+       item{OutlinedTextField(lang,{lang=it.trim().lowercase()},label={Text("Language code (for TinyASR / Cohere)")},supportingText={Text("TinyASR en/ru/uk. Cohere en/fr/de/es/it/pt/el/nl/pl/ar/ja/ko/zh/vi. Parakeet detects its language.")})}
+       items(listOf("parakeet","cohere","nemotron")){id->
+        val ready=Models.ready(this@MainActivity,id)
+        val modelJobs=activity.filter{it.tags.contains("model-"+id)&&!it.state.isFinished}
+        OutlinedButton(enabled=!busy&&!recording.running&&modelJobs.isEmpty(),onClick={
+         val task=OneTimeWorkRequestBuilder<ModelDownloadWorker>().addTag("meetily").addTag("model-"+id).setInputData(workDataOf("engine" to id))
+          .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
+         WorkManager.getInstance(this@MainActivity).enqueueUniqueWork("model-"+id,ExistingWorkPolicy.KEEP,task)
+         message="Model download queued. Keep at least 1.5 GB of storage free."
+        }){Text(if(ready)"Verify / download "+id else "Download "+id+if(id=="parakeet")" · 672 MB" else if(id=="cohere")" Nano · 528 MB" else " diarization · 109 MB")}
+       }
        item{Button(enabled=!busy&&!recording.running,onClick={action{withContext(Dispatchers.IO){Models.download(this@MainActivity){text->runOnUiThread{message=text}}};modelReady=Models.ready(this@MainActivity)}}){Text(if(modelReady)"Verify / download TinyASR" else "Download TinyASR · 35 MB")}}
        if(session==null){
         item{Login(busy,onPassword={address,name,password->action{
@@ -188,10 +240,15 @@ class MainActivity:ComponentActivity() {
          }}){Text(if(selected.optBoolean("uploaded"))"Verified on server" else "Send to server")}
         }}
         item{Text(selected.optString("upload_error",selected.optString("state")),fontSize=12.sp)}
-        item{OutlinedButton(enabled=modelReady&&!recording.running&&!selected.optBoolean("uploaded")&&!File(folder,"upload.json").exists(),onClick={
-         val task=OneTimeWorkRequestBuilder<RefineWorker>().addTag("meetily").setInputData(workDataOf("id" to folder.name,"language" to lang)).build()
+       item{OutlinedButton(enabled=EngineModels.ready(this@MainActivity,"nemotron")&&!recording.running&&!selected.optBoolean("uploaded")&&!File(folder,"upload.json").exists()&&jobs.isEmpty(),onClick={
+        val task=OneTimeWorkRequestBuilder<DiarizationWorker>().addTag("meetily").setInputData(workDataOf("id" to folder.name)).build()
+        WorkManager.getInstance(this@MainActivity).enqueueUniqueWork("meeting-"+folder.name,ExistingWorkPolicy.KEEP,task)
+        message="Speaker separation queued. Transcript text and timings are preserved."
+       }){Text("Identify speakers · Nemotron")}}
+        item{OutlinedButton(enabled=Models.ready(this@MainActivity,postEngine)&&!recording.running&&!selected.optBoolean("uploaded")&&!File(folder,"upload.json").exists(),onClick={
+         val task=OneTimeWorkRequestBuilder<RefineWorker>().addTag("meetily").setInputData(workDataOf("id" to folder.name,"language" to lang,"engine" to postEngine)).build()
          WorkManager.getInstance(this@MainActivity).enqueueUniqueWork("meeting-"+folder.name,ExistingWorkPolicy.KEEP,task);message="Local transcription queued"
-        }){Text("Transcribe saved audio with TinyASR")}}
+        }){Text("Transcribe saved audio · "+postEngine)}}
        }
        val rows=content.optJSONArray("transcripts")?:JSONArray()
        if(!selected.has("_contact"))item{Text("Transcript",style=MaterialTheme.typography.titleLarge)}
@@ -213,13 +270,16 @@ class MainActivity:ComponentActivity() {
      }else{
       if(!recording.running){
        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-        Button(modifier=Modifier.weight(1f),enabled=!busy,onClick={wantsLive=live;language=lang;record(playback)}){Text("● New recording")}
+        Button(modifier=Modifier.weight(1f),enabled=!busy&&(!live||Models.ready(this@MainActivity,liveEngine)),onClick={wantsLive=live;wantsEngine=liveEngine;language=lang;record(playback)}){Text("● New recording")}
         OutlinedButton(onClick={refresh++}){Text("Refresh")}
        }
-       Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Checkbox(checked=live,onCheckedChange={live=it},enabled=modelReady);Text("Live transcript · TinyASR",fontSize=13.sp)}
+       Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Checkbox(checked=live,onCheckedChange={live=it},enabled=Models.ready(this@MainActivity,liveEngine));Text("Live transcript · "+liveEngine,fontSize=13.sp)}
        Row{FilterChip(selected=!playback,onClick={playback=false},label={Text("Microphone")});Spacer(Modifier.width(8.dp));FilterChip(selected=playback,onClick={playback=true},label={Text("App audio")})}
-       if(playback)Text("Records permitted media playback. Android may block meeting and phone-call audio.",fontSize=12.sp,color=MaterialTheme.colorScheme.primary)
-       if(live)Row{listOf("en","ru","uk").forEach{l->FilterChip(selected=lang==l,onClick={lang=l},label={Text(l.uppercase())})}}
+       if(playback){
+        OutlinedButton(onClick={appPicker=true}){Text("Audio source · "+sourceLabel)}
+        Text("The Android sharing prompt grants permission. The audio source above controls which app is recorded. Apps can still block capture.",fontSize=12.sp,color=MaterialTheme.colorScheme.primary)
+       }
+       if(live)Text("Engine · "+liveEngine+" · language "+if(liveEngine=="parakeet")"auto" else lang,fontSize=12.sp)
       }
       if(groupFilter!=null)TextButton(onClick={groupFilter=null}){Text("‹ All meetings")}
       if(remote&&session==null){Text("Connect to your server in Account.");TextButton(onClick={tab="Account"}){Text("Sign in")}}
