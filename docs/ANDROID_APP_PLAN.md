@@ -1,0 +1,295 @@
+# Android app research and implementation plan
+
+Status — researched design with an initial native alpha now implemented.
+[android/README.md](../android/README.md) records exactly what the first APK includes.
+Cohere, Parakeet and Nemotron ports and physical-phone benchmarks remain open.
+Source links below are the verification baseline.
+Pin source commits, artifacts and licenses when implementation starts.
+
+## Product scope and the capture constraint
+
+Build Meetily Ultra Android as an offline-capable recorder and authenticated
+Meetily Server client. Provide local and server libraries with an explicit
+selector. The server owns saved remote meetings and shared preferences. The
+phone owns recording, local models, device preferences and unsynced work.
+
+Capture must distinguish these cases.
+
+| Source | Proposed support |
+| --- | --- |
+| Phone microphone, in-person meeting | Primary supported mode |
+| USB/external microphone | Supported when Android exposes the route, tested per device |
+| Another app's permitted media playback | Conditional support through AudioPlaybackCapture |
+| Mic plus permitted playback | Conditional dual-track mode, tested for routing and echo |
+| Cellular or another app's VoIP meeting | No general ordinary-app capture guarantee |
+| Meeting audio exported/shared by another app | Supported file import |
+| Future meeting integration providing audio | Separate partner/API integration |
+
+Android playback capture requires Android 10+, RECORD_AUDIO, MediaProjection
+consent, a compatible source usage and capture policy, and the same user profile.
+Eligible usages are MEDIA, GAME and UNKNOWN. Voice-call playback commonly falls
+outside this set. A screen-sharing grant cannot override the source policy.
+Ordinary applications also compete for microphone access during calls. Detect
+silencing and route changes instead of presenting a silent recording as healthy.
+These constraints apply to a sideloaded APK as well as a store app.
+[Android playback capture](https://developer.android.com/media/platform/av-capture),
+[sharing audio input](https://developer.android.com/media/platform/sharing-audio-input).
+
+Test Teams, Zoom, Google Meet, browser meetings and cellular calls separately on
+each target phone. A supported media player proves only that capture path.
+Speakerphone pickup may be offered as an explicitly limited acoustic recording
+when the microphone remains accessible. Import and server-side meeting
+integrations provide the dependable alternative for blocked sources.
+
+## Model feasibility and selection
+
+| Engine | Research finding | Integration decision |
+| --- | --- | --- |
+| TinyASR | Rust library with C API and explicit Android/JNI instructions | First local live and post-call engine |
+| Parakeet | sherpa-onnx publishes Android examples using TDT v2 with simulated streaming | Optional larger engine, qualify v3 independently |
+| Cohere Transcribe 2 Nano | 450M multilingual encoder-decoder with alignment support in original model | Optional local post-call engine, then qualify chunked live |
+| Cohere Transcribe 2 full | Larger member of the family | Optional advanced device experiment after Nano |
+| Nemotron 3 Diarization | 100M streaming/offline model tracking up to eight speakers | Local post-call first, live behind measured capability gate |
+
+TinyASR reports approximately 30–38 MiB compressed language packs, roughly
+120 MiB loaded memory and streaming plus a second pass. These are upstream
+figures, not Meetily phone measurements. Build its C API for arm64 Android and
+use a narrow JNI wrapper. Respect the manifest's model-version compatibility,
+download the language pack and VAD, and load optional language detection only
+when needed. [TinyASR repository](https://github.com/dkaraush/tinyasr),
+[integration contract](https://raw.githubusercontent.com/dkaraush/tinyasr/main/INTEGRATION.md).
+
+Use sherpa-onnx as the initial Parakeet mobile reference. Its Android v2 example
+combines VAD with an offline recognizer. That is chunked live transcription,
+not evidence of native streaming Parakeet v3. NVIDIA's v3 is a 600M model with
+25 European languages and timestamps. Pin v2 and v3 separately and test each
+export, tokenizer and timestamp mapping.
+[sherpa-onnx Android example](https://k2-fsa.github.io/sherpa/onnx/android/apk-simulate-streaming-asr.html),
+[NVIDIA Parakeet v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3).
+
+For Cohere Nano, compare a JNI build of the desktop's existing C++ engine with
+a mobile runtime export. Reuse preprocessing and timing tests, not the desktop
+helper executable. The original model has 14 languages, clean/verbatim modes
+and word alignment. Exported variants have different capabilities. The
+ggml-org conversion explicitly omits word alignment, while the community
+LiteRT package describes an English-focused mobile conversion with optional
+alignment. Neither should inherit the original model's complete feature list.
+[Original Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano),
+[GGUF limitations](https://huggingface.co/ggml-org/cohere-transcribe-2.0-nano-GGUF),
+[community LiteRT export](https://huggingface.co/litert-community/cohere-transcribe-2.0-nano).
+
+Nemotron accepts 16 kHz mono and produces activity probabilities for eight
+arrival-ordered speaker channels. Its latency profiles describe input buffering,
+not total phone latency. Speaker channels do not identify saved contacts.
+Preserve the stream cache across chunks, reset it between meetings and qualify
+overlap and meetings with more than eight speakers.
+[NVIDIA Nemotron model card](https://huggingface.co/nvidia/Nemotron-3-Diarization).
+
+The desktop already has Rust ONNX Sortformer code in
+frontend/src-tauri/src/diarization/sortformer and an export script at
+scripts/export_diar_sortformer.py. Extract its pure feature/cache/postprocessing
+code behind a portable interface. Replace desktop session creation with Android
+ONNX Runtime and evaluate CPU first. GPU/NPU support depends on operator coverage
+and sustained benchmarks. No CUDA assumption transfers to a phone.
+[ONNX Runtime mobile guidance](https://onnxruntime.ai/docs/tutorials/mobile/).
+
+Default proposal — TinyASR for live captions, the user's chosen engine for the
+post-call pass, and optional Nemotron post-call attribution. Offer independent
+live and post-call engine choices. No automatic engine substitution or upload
+on failure. A thermal backlog can defer refinement while recording continues.
+
+## Application architecture
+
+Use Kotlin and Jetpack Compose for the Android application, with native Rust/C++
+libraries behind JNI. Proposed minimum is Android 10/API 29 and arm64-v8a.
+Choose the current stable SDK/NDK at implementation time and qualify all native
+libraries on both 4 KiB and 16 KiB page-size devices.
+[Android native page-size requirements](https://developer.android.com/guide/practices/page-sizes).
+
+Compose should reproduce desktop themes, typography, speaker colors, transcript
+behavior and meeting structure. Share API schemas, transcript contracts, model
+catalog metadata and fixtures. The existing React views and Tauri commands are
+not directly portable to Compose. This is a proposed engineering tradeoff in
+favor of native capture, foreground execution and mobile lifecycle control.
+
+Suggested modules
+
+- app and ui — navigation, theme and accessible screens.
+- capture — AudioRecord, playback capture, route events, foreground service.
+- inference-api — engine capabilities, partial/final results and cancellation.
+- inference-tinyasr, inference-parakeet, inference-cohere, diarization-nemotron.
+- storage — Room database, journal, audio segments and model catalog.
+- server-client — typed API requests and account/session ownership.
+- sync — transfer state machine, verification and offline edit outbox.
+
+Use one recording foreground service as the owner of capture and journaling.
+Start it from visible user interaction after permissions. Declare the microphone
+and mediaProjection service types as applicable. Handle projection revocation,
+screen lock, notification stop, device changes and recording silencing.
+[Foreground service requirements](https://developer.android.com/about/versions/14/changes/fgs-types-required).
+
+Post-call work must checkpoint and yield when the OS requires it. WorkManager
+handles retryable background work, while eligible explicit long transfers can
+use Android's user-initiated transfer jobs. Do not assume unlimited foreground
+processing time. Android documents time limits for dataSync and mediaProcessing.
+[Transfer jobs](https://developer.android.com/develop/background-work/background-tasks/uidt),
+[service timeouts](https://developer.android.com/develop/background-work/services/fgs/timeout).
+
+## Recording and transcript lifecycle
+
+Capture audio to short, independently recoverable segments before running
+inference. Use a monotonic sample clock, explicit source IDs and offsets. Save
+microphone and playback separately when both are available. Resample an
+inference copy to 16 kHz mono, preserving the original channels.
+
+A bounded queue feeds the live engine. Slow inference must never block capture.
+Keep provisional text separate from finalized segments. Overload reports a
+transcription delay and resumes from the durable audio. Stop finalizes audio
+first, then resumes pending transcription and selected post-call stages.
+
+Record PCM during the initial prototype. Qualify Opus segment recording for
+production, with a user setting for bitrate/channels. Suggested speech preset is
+32 kbit/s mono. Do not downmix distinct source tracks before attribution.
+Benchmark codec timing, seeking and transcription quality before making
+compression destructive. Keep originals until processing and verification finish.
+
+Store stable transcript IDs, source, start/end samples, optional word timings,
+engine/model revision, final/provisional status and user edits. A refinement
+pass creates a new revision and remaps bookmarks/highlights with explicit
+conflict handling. Never silently overwrite corrected speaker names.
+
+Native inference should live in a separate app process where practical so a
+model fault does not kill the recording owner. Validate Binder payload limits
+and use bounded shared buffers/files for audio. Model downloads activate only
+after size/hash verification and a load test. Do not unload a pinned model or
+delete a model used by an active job.
+
+## Server integration and ownership
+
+Existing PR7 functionality that can be reused
+
+- Session/password login and authenticated user/capability lookup.
+- Paginated meetings, groups, contacts/workspace documents and attachments.
+- Checksummed chunk uploads, asset finalization and meeting finalization.
+- Selected-provider processing jobs, job status and cancellation.
+- Search, Ask AI, voice profiles and revision-checked meeting updates.
+- Shared account preferences and distinct local/server library behavior.
+
+Audit these against server/src/lib.rs, library.rs, processing.rs, workspace.rs,
+voices.rs and server-client/src/transfer.rs. Build a Kotlin client from explicit
+API schemas and contract fixtures. Calling the desktop's Tauri IPC is not a
+mobile API.
+
+Persist a UUID per recording and an immutable upload generation bound to server
+origin and user ID. Resume from acknowledged offsets. Finalize each checksum,
+then verify the server's meeting manifest and completion receipt. Only then
+offer local deletion. Confirmation means the full requested package, including
+audio, attachments, speaker mappings and annotations, is present, not merely
+that an HTTP upload returned success.
+
+Server processing must honor a per-recording plan
+
+- Live transcription is local, server or off.
+- Post-call transcription is a selected local engine, server or skipped.
+- Diarization is local, server or off.
+- Summary, title/tags, indexing and compression have explicit processing owners.
+
+Extend the server contract to accept already-complete mobile transcripts without
+unnecessarily transcribing them again. Server diarization/Nemotron needs its own
+backend support and must be capability-advertised before presenting that option.
+
+Authentication supports password and browser SSO. The current OAuth broker
+redirects desktop tickets to a loopback port. Add a mobile handoff using a
+verified HTTPS Android App Link, a one-time ticket and verifier binding. Register
+the app's signing association with the server origin. Account for self-hosted
+domains and sideload signing keys during the prototype. A loopback compatibility
+path may be tested but should not be assumed to survive background process
+death. Keep provider credentials on the server, and protect the Meetily token
+with Android Keystore-backed storage.
+
+Local recordings remain usable without a server. Account switching cannot
+retarget pending uploads. Offline remote edits use an account-scoped outbox and
+revision conflicts. Cache paginated metadata and selected media per account.
+Server preference updates are authoritative, while capture routes and downloaded
+models remain device-local. Sign-out clears credentials and private caches
+according to the selected policy while retaining recoverable unsynced recordings.
+
+## Mobile user experience
+
+Phone navigation uses Meetings, Groups, Contacts and Search, plus a prominent
+Record action. Account, server connection and settings live in a drawer.
+Tablets and foldables gain a rail and two-pane meeting view. A persistent
+Local/server selector shows the current account and sync state.
+
+New recording opens immediately without asking for a title. Show a source
+picker, input meters, capture permission/status and the live transcription
+selector. Input changes appear only for routes the OS actually exposes.
+Warn clearly when another application silences capture.
+
+During recording, display a running timer and desktop-style live transcript.
+Provide provisional/final styling, speaker colors, Hide Guest, follow-live,
+bookmark, highlight, note, attachment and speaker-name controls. Pause, Resume
+and Stop stay reachable with one hand. The ongoing notification shows recording
+state and Stop. Avoid a mandatory overlay permission.
+
+After Stop, open the saved meeting with playback, scrubbing, transcript, summary,
+actions, notes and attachments as tabs. Provide one Activity sheet for local
+and server processing, queued work, retry/cancel and upload verification.
+Remote meetings expose groups, contacts, search results with thumbnails and
+timestamps, Ask AI and revision-safe editing.
+
+Settings use conditional model controls. Choosing this phone reveals downloads
+and runtime settings. Choosing the server reveals available configured models.
+Provide Wi-Fi-only uploads, charging-only refinement, roaming controls,
+storage/free-space and retain/delete-after-verification choices.
+
+## Delivery order and acceptance gates
+
+1. Capture feasibility spike
+   Prove mic recording, permitted playback, same-device call limitations,
+   notification Stop, lock-screen behavior and source-change handling.
+   Publish a per-phone/per-meeting-app support matrix before claiming call support.
+
+2. Offline alpha
+   Kotlin/Compose recorder, journal recovery, playback, TinyASR live/post and
+   stable marks/notes. Gate on a one-hour recording with UI backgrounded,
+   no unexplained audio gaps and recovery of all checkpointed data after kill.
+
+3. Connected alpha
+   Password/browser login, remote library and resumable verified upload.
+   Gate on network loss, server restart, expired session, account switching,
+   duplicate finalization, revision conflicts and safe local cleanup.
+
+4. Additional model qualification
+   Parakeet, Cohere Nano and Nemotron adapters, model lifecycle and capability UI.
+   Test each engine alone and combined with capture. Enable live modes only
+   after sustained real-time and thermal qualification on named devices.
+
+5. Beta parity
+   Groups/contacts/search/Ask AI, attachment previews, offline outbox, settings
+   sync, accessibility, foldables, account cleanup and durable Activity status.
+   Release signed APK first for controlled testing, then evaluate store delivery.
+
+Measure cold load, download size, peak memory, audio gaps, partial/final latency,
+real-time factor, battery drain, thermal throttling, word/timestamp error and
+speaker error. Proposed live gates are sustained real-time factor below 0.7
+and a typical caption delay below 3 seconds for streaming engines. Chunked
+models must show their actual delay. These are targets, not measured results.
+
+Use Snapdragon flagship and midrange, Pixel/Tensor, and Samsung devices, with
+4/8/12+ GB memory where available. Cover Bluetooth, USB, screen lock, battery
+saver, 16 KiB pages, long meetings, silence, noise, overlaps and code switching.
+Use synthetic fixtures for CI and consented real speech for accuracy acceptance.
+
+## Decisions that remain
+
+Confirm the primary phone/SoC, minimum Android version, language priorities and
+the meeting apps most important to capture. These determine the first hardware
+matrix. Validate model/runtime licenses at pinned revisions, including the
+desktop model artifacts and any third-party conversions. The researched
+TinyASR repository currently identifies Apache-2.0, Parakeet v3 CC BY 4.0,
+Cohere Nano Apache-2.0 and Nemotron OpenMDW-1.1.
+
+The first implementation should resolve capture feasibility and TinyASR
+durability before estimating the remaining model ports. No reliable end date
+for all four engines can be assigned until those device benchmarks exist.
