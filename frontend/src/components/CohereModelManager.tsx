@@ -3,6 +3,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { invoke } from '@/lib/desktop-api';
 import { listen } from '@/lib/desktop-events';
 import { Button } from './ui/button';
+import {Cpu} from 'lucide-react';
+import {TranscriptionCardHeader} from './TranscriptionCardHeader';
 import { CohereModel, CohereProgress, cohereBusy, cohereLabel } from '@/lib/cohere';
 
 export function CohereModelManager({ selectedModel, mode, onSelect, onModelsChanged, disabled = false, active = false, activeOnly = false, allowUninstall = false, compactDownloads = false }: {
@@ -68,7 +70,7 @@ export function CohereModelManager({ selectedModel, mode, onSelect, onModelsChan
   };
   if (downloads && activeOnly && !cohereBusy(progress)) return null;
   const selected = models.find(m => m.name === selectedModel);
-  return <div className={compactDownloads&&downloads?"space-y-3":`space-y-3 rounded-xl border p-4 transition-colors ${!downloads && active
+  return <div className={compactDownloads&&downloads?"space-y-3":`space-y-4 rounded-xl border p-4 transition-colors ${!downloads && active
     ? 'border-[var(--af-accent)] bg-[var(--af-accent-soft)] ring-1 ring-af-accent/50'
     : 'border-[var(--af-border-strong)] bg-[var(--af-panel-2)]'} ${!downloads && !disabled ? 'cursor-pointer hover:border-[var(--af-accent)]' : ''}`}
     role={downloads ? undefined : 'button'} tabIndex={downloads ? undefined : 0}
@@ -76,14 +78,7 @@ export function CohereModelManager({ selectedModel, mode, onSelect, onModelsChan
     aria-pressed={downloads ? undefined : active}
     onClick={downloads ? undefined : chooseEngine}
     onKeyDown={downloads ? undefined : e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); chooseEngine(); } }}>
-    {!(downloads&&compactDownloads)&&<><div className="flex flex-wrap items-center justify-between gap-3">
-      <h4 className="font-semibold">Cohere Transcribe 2 <span className="text-xs font-normal text-af-warning">Experimental</span></h4>
-      {!downloads && <span className={active ? 'rounded-full border border-af-accent/40 bg-af-accent/10 px-2.5 py-1 text-xs text-af-accent' : 'text-xs text-muted-foreground'}>
-        {active ? `Selected for ${mode}` : 'Click to select'}
-      </span>}
-    </div>
-    <p className="text-sm text-muted-foreground">Local transcription in 14 languages with word timestamps. Nano is smaller; full favors accuracy. Live transcription processes speech chunks, rather than native streaming. Vocabulary hints are not supported.</p>
-    </>}
+    {!(downloads&&compactDownloads)&&<TranscriptionCardHeader title="Cohere Transcribe 2" description="Local transcription in 14 languages with word timestamps. Nano is smaller; full favors accuracy. Live speech is processed in chunks. Vocabulary hints are not supported." icon={Cpu} badges={['Experimental']} active={active&&!downloads} available={models.some(m=>m.status==='Available')} mode={mode}/>}
     {!downloads && active && selected && <p className="text-xs text-muted-foreground">Using {cohereLabel(selected)}{selected.status !== 'Available' ? ' · download required' : ''}</p>}
     {runtime === false && (active || downloads) && <p role="alert" className="text-sm text-af-warning">The Cohere runtime is missing from this build. Model downloads alone cannot enable transcription.</p>}
     {(active || downloads) && <div className="space-y-3" onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>

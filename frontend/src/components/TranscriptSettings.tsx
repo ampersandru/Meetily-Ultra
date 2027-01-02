@@ -1,3 +1,4 @@
+import {TranscriptionCardHeader} from './TranscriptionCardHeader';
 import {TinyAsrModelManager} from './TinyAsrModelManager';
 import {TranscriptDisplaySettings} from './TranscriptDisplaySettings';
 import {LiveGuestFilterSetting} from '@/components/LiveGuestFilterSetting';
@@ -346,38 +347,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                         }
                     }}
                 >
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="flex min-w-0 items-start gap-3">
-                            <Zap className="mt-0.5 h-5 w-5 shrink-0 text-af-warning" />
-                            <div>
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <h4 className="font-semibold">Parakeet</h4>
-                                    <span className="rounded-full bg-af-success/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-af-success">
-                                        Recommended for live
-                                    </span>
-                                    {labs.parakeetGpu && (
-                                        <span className="rounded-full border border-af-accent/30 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-af-accent">
-                                            GPU · Labs
-                                        </span>
-                                    )}
-                                </div>
-                                <p className="mt-1 text-sm text-[var(--af-text-2)]">
-                                    Best for live meetings: lower latency, lighter resource use, strong real-time accuracy, and contextual vocabulary hints.
-                                </p>
-                            </div>
-                        </div>
-                        {uiProvider === 'parakeet' ? (
-                            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-af-accent/40 bg-af-accent/10 px-2.5 py-1 text-xs font-medium text-af-accent">
-                                <CheckCircle2 className="h-3.5 w-3.5" /> Selected for live
-                            </span>
-                        ) : installedParakeetModel ? (
-                            <span className="rounded-full border border-[var(--af-border-strong)] px-2.5 py-1 text-xs font-medium text-[var(--af-text-2)]">
-                                Click to select
-                            </span>
-                        ) : (
-                            <span className="text-xs text-[var(--af-text-3)]">Download below</span>
-                        )}
-                    </div>
+                    <TranscriptionCardHeader title="Parakeet" description="Best for live meetings: lower latency, lighter resource use, real-time accuracy and contextual vocabulary hints." icon={Zap} badges={['Recommended for live', ...(labs.parakeetGpu?['GPU · Labs']:[])]} active={uiProvider === 'parakeet'} available={!!installedParakeetModel} mode="live"/>
                     <div className={isSavingLive ? 'pointer-events-none opacity-70' : ''} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
                         {uiProvider === 'parakeet' && <ParakeetModelManager
                             selectedModel={uiProvider === 'parakeet' ? transcriptModelConfig.model : undefined}
@@ -406,36 +376,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                         }
                     }}
                 >
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="flex min-w-0 items-start gap-3">
-                            <Languages className="mt-0.5 h-5 w-5 shrink-0 text-af-accent" />
-                            <div>
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <h4 className="font-semibold">Whisper</h4>
-                                    <span className="rounded-full bg-af-accent/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-af-accent">
-                                        Better for post-call
-                                    </span>
-                                    {labs.whisperSilenceGuard && (
-                                        <span className="rounded-full border border-af-accent/30 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-af-accent">
-                                            Silence guard · Labs
-                                        </span>
-                                    )}
-                                </div>
-                                <p className="mt-1 text-sm text-[var(--af-text-2)]">
-                                    Best as a post-call second pass. Whisper is slower and heavier during live meetings, but supports manual language selection and broad multilingual transcription.
-                                </p>
-                            </div>
-                        </div>
-                        {uiProvider === 'localWhisper' ? (
-                            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-af-accent/40 bg-af-accent/10 px-2.5 py-1 text-xs font-medium text-af-accent">
-                                <CheckCircle2 className="h-3.5 w-3.5" /> Selected for live
-                            </span>
-                        ) : liveWhisperModel ? (
-                            <span className="rounded-full border border-[var(--af-border-strong)] px-2.5 py-1 text-xs font-medium text-[var(--af-text-2)]">
-                                Click to select
-                            </span>
-                        ) : null}
-                    </div>
+                    <TranscriptionCardHeader title="Whisper" description="A post-call second pass with manual language selection and broad multilingual coverage. Slower and heavier during live meetings." icon={Languages} badges={['Better for post-call', ...(labs.whisperSilenceGuard?['Silence guard · Labs']:[])]} active={uiProvider === 'localWhisper'} available={!!liveWhisperModel} mode="live"/>
                     {liveWhisperModel ? (
                         <p className="text-xs text-[var(--af-text-3)]">
                             Uses Whisper: {liveWhisperModel.name}. Change the installed model under Manage Whisper models below.
@@ -488,7 +429,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                 </div>
 
                 <div
-                    className={`space-y-3 rounded-xl border p-4 transition-colors ${postCallWhisperModel && !isLoadingPostCall && !isSavingPostCall ? 'cursor-pointer hover:border-[var(--af-accent)]' : ''} ${effectivePostCallProvider === 'whisper'
+                    className={`space-y-4 rounded-xl border p-4 transition-colors ${postCallWhisperModel && !isLoadingPostCall && !isSavingPostCall ? 'cursor-pointer hover:border-[var(--af-accent)]' : ''} ${effectivePostCallProvider === 'whisper'
                     ? 'border-[var(--af-accent)] bg-[var(--af-accent-soft)] ring-1 ring-af-accent/50'
                     : 'border-[var(--af-border-strong)] bg-[var(--af-panel-2)]'}`}
                     role={postCallWhisperModel ? 'button' : undefined}
@@ -506,39 +447,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                         }
                     }}
                 >
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="flex min-w-0 items-start gap-3">
-                            <Languages className="mt-0.5 h-5 w-5 shrink-0 text-af-accent" />
-                            <div>
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <h4 className="font-semibold">Whisper</h4>
-                                    <span className="rounded-full bg-af-accent/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-af-accent">
-                                        Recommended for post-call
-                                    </span>
-                                        <span className="rounded-full bg-af-accent/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-af-accent">
-                                            Prompt-based hints
-                                    </span>
-                                    {labs.whisperSilenceGuard && (
-                                        <span className="rounded-full border border-af-accent/30 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-af-accent">
-                                            Silence guard · Labs
-                                        </span>
-                                    )}
-                                </div>
-                                <p className="mt-1 text-sm text-[var(--af-text-2)]">
-                                    Whisper is slower and uses more resources, but offers a different post-call pass for difficult audio and manual language control. It uses your global vocabulary as an initial prompt.
-                                </p>
-                            </div>
-                        </div>
-                        {effectivePostCallProvider === 'whisper' ? (
-                            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-af-accent/40 bg-af-accent/10 px-2.5 py-1 text-xs font-medium text-af-accent">
-                                <CheckCircle2 className="h-3.5 w-3.5" /> Selected for post-call
-                            </span>
-                        ) : postCallWhisperModel ? (
-                            <span className="rounded-full border border-[var(--af-border-strong)] px-2.5 py-1 text-xs font-medium text-[var(--af-text-2)]">
-                                Click to select
-                            </span>
-                        ) : null}
-                    </div>
+                    <TranscriptionCardHeader title="Whisper" description="A different post-call pass for difficult audio and manual language control. Applies global vocabulary as an initial prompt." icon={Languages} badges={['Recommended for post-call','Prompt-based hints', ...(labs.whisperSilenceGuard?['Silence guard · Labs']:[])]} active={effectivePostCallProvider === 'whisper'} available={!!postCallWhisperModel} mode="post-call"/>
                     {isWhisperDownloading ? (
                         <div className="space-y-2 border-t border-af-border pt-3">
                             <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium">
@@ -564,7 +473,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                 </div>
 
                 <div
-                    className={`space-y-3 rounded-xl border p-4 transition-colors ${installedParakeetModel && !isLoadingPostCall && !isSavingPostCall ? 'cursor-pointer hover:border-[var(--af-accent)]' : ''} ${effectivePostCallProvider === 'parakeet'
+                    className={`space-y-4 rounded-xl border p-4 transition-colors ${installedParakeetModel && !isLoadingPostCall && !isSavingPostCall ? 'cursor-pointer hover:border-[var(--af-accent)]' : ''} ${effectivePostCallProvider === 'parakeet'
                     ? 'border-[var(--af-accent)] bg-[var(--af-accent-soft)] ring-1 ring-af-accent/50'
                     : 'border-[var(--af-border-strong)] bg-[var(--af-panel-2)]'}`}
                     role={installedParakeetModel ? 'button' : undefined}
@@ -582,38 +491,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                         }
                     }}
                 >
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="flex min-w-0 items-start gap-3">
-                            <Zap className="mt-0.5 h-5 w-5 shrink-0 text-af-warning" />
-                            <div>
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <h4 className="font-semibold">Parakeet</h4>
-                                    <span className="rounded-full bg-af-success/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-af-success">
-                                        Fast and accurate
-                                    </span>
-                                    {labs.parakeetGpu && (
-                                        <span className="rounded-full border border-af-accent/30 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-af-accent">
-                                            GPU · Labs
-                                        </span>
-                                    )}
-                                </div>
-                                <p className="mt-1 text-sm text-[var(--af-text-2)]">
-                                    Finishes post-call enhancement sooner and uses fewer resources while maintaining strong accuracy. It applies global and meeting vocabulary through contextual biasing.
-                                </p>
-                            </div>
-                        </div>
-                        {effectivePostCallProvider === 'parakeet' ? (
-                            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-af-accent/40 bg-af-accent/10 px-2.5 py-1 text-xs font-medium text-af-accent">
-                                <CheckCircle2 className="h-3.5 w-3.5" /> Selected for post-call
-                            </span>
-                        ) : installedParakeetModel ? (
-                            <span className="rounded-full border border-[var(--af-border-strong)] px-2.5 py-1 text-xs font-medium text-[var(--af-text-2)]">
-                                Click to select
-                            </span>
-                        ) : (
-                            <span className="text-xs text-[var(--af-text-3)]">Install Parakeet above</span>
-                        )}
-                    </div>
+                    <TranscriptionCardHeader title="Parakeet" description="Fast post-call enhancement with global and meeting vocabulary through contextual biasing." icon={Zap} badges={['Fast and accurate', ...(labs.parakeetGpu?['GPU · Labs']:[])]} active={effectivePostCallProvider === 'parakeet'} available={!!installedParakeetModel} mode="post-call"/>
                 </div>
 
                 <div className="min-h-5 text-xs">
@@ -626,7 +504,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                     ) : null}
                 </div>
 
-                <TinyAsrModelManager active={effectivePostCallProvider==='tinyasr'} onSelect={()=>savePostCallConfig({provider:'tinyasr',model:'tinyasr-en-ru-uk'})} disabled={isSavingPostCall||isLoadingPostCall}/>
+                <TinyAsrModelManager mode="post-call" active={effectivePostCallProvider==='tinyasr'} onSelect={()=>savePostCallConfig({provider:'tinyasr',model:'tinyasr-en-ru-uk'})} disabled={isSavingPostCall||isLoadingPostCall}/>
                 <CohereModelManager active={effectivePostCallProvider === 'cohere'} mode="post-call" selectedModel={effectivePostCallProvider === 'cohere' ? effectivePostCallModel : undefined}
                     onSelect={name => savePostCallConfig({ provider: 'cohere', model: name })} onModelsChanged={refreshInstalledModels} disabled={isSavingPostCall || isLoadingPostCall} />
 

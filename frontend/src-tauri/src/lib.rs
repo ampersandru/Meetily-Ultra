@@ -802,6 +802,7 @@ pub fn run() {
             cohere::live::get_live_cohere_status,
             cohere::live::restart_live_cohere,
             tinyasr::tinyasr_ready,
+            tinyasr::tinyasr_prepare_model,
             tinyasr::tinyasr_download,
             cohere::cohere_get_available_models,
             cohere::cohere_download_model,

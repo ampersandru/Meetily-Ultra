@@ -75,3 +75,9 @@ pub async fn tinyasr_download() -> Result<(), String> {
     .await
     .map_err(|e| e.to_string())?
 }
+
+#[tauri::command]
+pub async fn tinyasr_prepare_model(model:String)->Result<(),String>{
+ meetily_tinyasr::language(crate::get_language_preference_internal().as_deref().unwrap_or("en"))?;
+ let _validated=prepare(&model).await?;Ok(())
+}

@@ -40,3 +40,22 @@ frontend download/discovery tests and desktop/server compile checks. A synthetic
 16kHz English WAV was decoded with the actual shared engine and verified pack.
 Windows was checked with Rust 1.98.1; Linux/macOS packaging and sustained desktop
 capture remain acceptance work. No private recording/model binary is committed.
+
+## Record-start readiness and consistent selection cards
+
+The record-start hook explicitly invokes tinyasr_prepare_model for TinyASR.
+Previously its non-Parakeet branch incorrectly tested Whisper readiness and
+blocked recording when Whisper was absent. The new command validates the selected
+TinyASR model and language on a blocking worker, without substituting another
+engine. Capture's independent VAD runtime requirement still applies.
+
+TranscriptionCardHeader owns the common icon/title, capability badges,
+description and selection state for Parakeet, Whisper, TinyASR and Cohere in
+both live and post-call settings. Engine-specific controls appear within that
+card. TinyASR download remains separate from activation.
+
+Qualification: five isolated recording-start tests (including TinyASR with no
+Whisper and explicit preparation failure), two TinyASR model-card tests, four
+Cohere card tests and three download/settings tests passed. Windows native
+compile checking and the Next production build passed. Sustained TinyASR capture
+on the rebuilt installed application remains a manual acceptance check.

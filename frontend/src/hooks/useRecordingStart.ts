@@ -100,6 +100,10 @@ export function useRecordingStart(
     const preferParakeet = provider === 'parakeet' || provider.includes('parakeet');
 
     try {
+      if (provider === 'tinyasr') {
+        try { await invoke('tinyasr_prepare_model', { model: transcriptModelConfig.model }); return true; }
+        catch(error){runtimeErrorRef.current=String(error);toast.error('TinyASR transcription unavailable',{description:String(error)});return false;}
+      }
       if (provider === 'cohere') {
         try {
           await invoke('cohere_prepare_model', { name: transcriptModelConfig.model });
