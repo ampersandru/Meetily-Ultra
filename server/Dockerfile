@@ -10,6 +10,7 @@ FROM rust:1.98-bookworm AS builder
 WORKDIR /src
 COPY server/ server/
 COPY server-client/ server-client/
+COPY speech/ speech/
 COPY frontend/src-tauri/src/diarization/dsp.rs frontend/src-tauri/src/diarization/dsp.rs
 COPY frontend/src-tauri/src/embeddings/ranking.rs frontend/src-tauri/src/embeddings/ranking.rs
 COPY frontend/src-tauri/src/embeddings/formatting.rs frontend/src-tauri/src/embeddings/formatting.rs
@@ -22,6 +23,7 @@ ENV ORT_DYLIB_PATH=/opt/ort/lib/python3.11/site-packages/onnxruntime/capi/libonn
 RUN groupadd --gid 10001 meetily && useradd --uid 10001 --gid meetily --no-create-home meetily \
     && mkdir -p /data/sqlite-tmp && chown -R meetily:meetily /data
 COPY --from=builder /src/server/target/release/meetily-server /usr/local/bin/meetily-server
+COPY --from=builder /src/speech/tinyasr/LICENSE-TinyASR.txt /usr/share/doc/meetily/TinyASR-LICENSE.txt
 COPY --from=web /web-src/out /web
 USER 10001:10001
 ENV MEETILY_DATA_DIR=/data MEETILY_SQLITE_TMPDIR=/data/sqlite-tmp SQLITE_TMPDIR=/data/sqlite-tmp MEETILY_BIND=0.0.0.0:8179 MEETILY_WEB_DIR=/web

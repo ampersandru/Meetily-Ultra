@@ -1,3 +1,4 @@
+mod tinyasr;
 mod oauth;
 mod model_catalog;
 mod admin_policy;

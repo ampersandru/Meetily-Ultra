@@ -89,6 +89,10 @@ pub async fn validate_transcription_model_ready<R: Runtime>(app: &AppHandle<R>) 
 
     // Validate based on provider
     match config.provider.as_str() {
+        "tinyasr" => {
+         if config.model!=meetily_tinyasr::MODEL||!crate::tinyasr::tinyasr_ready(){return Err("Download and select TinyASR first".into())}
+         meetily_tinyasr::language(crate::get_language_preference_internal().as_deref().unwrap_or("en"))?;Ok(())
+        },
         "cohere" => {
             crate::cohere::validate_language(crate::get_language_preference_internal().as_deref())?;
             crate::cohere::prepare(&config.model).await?;
@@ -219,6 +223,7 @@ pub async fn get_or_init_transcription_engine<R: Runtime>(
                 }
             }
         }
+        "tinyasr" => Ok(TranscriptionEngine::Provider(crate::tinyasr::prepare(&config.model).await?)),
         "cohere" => Ok(TranscriptionEngine::Provider(crate::cohere::prepare(&config.model).await?)),
         "localWhisper" => {
             info!("🎤 Initializing Whisper transcription engine");

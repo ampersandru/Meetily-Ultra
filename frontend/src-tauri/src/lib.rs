@@ -52,6 +52,7 @@ mod server_transfer_cleanup;
 mod server_options;
 mod server_host;
 pub mod cohere;
+pub mod tinyasr;
 pub mod console_utils;
 pub mod crash_report;
 pub mod database;
@@ -800,6 +801,8 @@ pub fn run() {
             diarization::voice_profiles::reject_live_voice_candidate,
             cohere::live::get_live_cohere_status,
             cohere::live::restart_live_cohere,
+            tinyasr::tinyasr_ready,
+            tinyasr::tinyasr_download,
             cohere::cohere_get_available_models,
             cohere::cohere_download_model,
             cohere::cohere_remove_model,

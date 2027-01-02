@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "speech/tinyasr",
     "server-client",
     "frontend/src-tauri",
     "llama-helper",

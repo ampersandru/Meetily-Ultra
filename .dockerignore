@@ -28,3 +28,11 @@
 !frontend/src-tauri/src/embeddings/
 !frontend/src-tauri/src/embeddings/ranking.rs
 !frontend/src-tauri/src/embeddings/formatting.rs
+
+!speech/
+!speech/tinyasr/
+!speech/tinyasr/Cargo.toml
+!speech/tinyasr/LICENSE-TinyASR.txt
+!speech/tinyasr/NOTICE.md
+!speech/tinyasr/src/
+!speech/tinyasr/src/**

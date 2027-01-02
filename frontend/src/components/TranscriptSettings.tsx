@@ -1,3 +1,4 @@
+import {TinyAsrModelManager} from './TinyAsrModelManager';
 import {TranscriptDisplaySettings} from './TranscriptDisplaySettings';
 import {LiveGuestFilterSetting} from '@/components/LiveGuestFilterSetting';
 import { CohereModelManager } from './CohereModelManager';
@@ -22,7 +23,7 @@ import { isVisibleParakeetModel } from '@/lib/parakeet';
 import { useLabs } from '@/hooks/useLabs';
 
 export interface TranscriptModelProps {
-    provider: 'localWhisper' | 'parakeet' | 'cohere' | 'deepgram' | 'elevenLabs' | 'groq' | 'openai';
+    provider: 'localWhisper' | 'parakeet' | 'cohere' | 'tinyasr' | 'deepgram' | 'elevenLabs' | 'groq' | 'openai';
     model: string;
     apiKey?: string | null;
 }
@@ -42,12 +43,12 @@ interface VocabularyConfig {
 }
 
 interface PostCallTranscriptConfig {
-    provider: 'live' | 'whisper' | 'parakeet' | 'cohere';
+    provider: 'live' | 'whisper' | 'parakeet' | 'cohere' | 'tinyasr';
     model: string;
 }
 
 interface InstalledModel {
-    provider: 'whisper' | 'parakeet' | 'cohere';
+    provider: 'whisper' | 'parakeet' | 'cohere' | 'tinyasr';
     name: string;
 }
 
@@ -181,7 +182,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
             });
     }, []);
 
-    const saveLiveConfig = async (provider: 'localWhisper' | 'parakeet' | 'cohere', model: string): Promise<boolean> => {
+    const saveLiveConfig = async (provider: 'localWhisper' | 'parakeet' | 'cohere' | 'tinyasr', model: string): Promise<boolean> => {
         if (liveSaveInFlightRef.current) return false;
         liveSaveInFlightRef.current = true;
         setIsSavingLive(true);
@@ -449,6 +450,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                     )}
                 </div>
 
+                <TinyAsrModelManager active={uiProvider==='tinyasr'} onSelect={()=>saveLiveConfig('tinyasr','tinyasr-en-ru-uk')} disabled={isSavingLive}/>
                 <CohereModelManager active={uiProvider === 'cohere'} mode="live" selectedModel={uiProvider === 'cohere' ? transcriptModelConfig.model : undefined}
                     onSelect={name => saveLiveConfig('cohere', name)} onModelsChanged={refreshInstalledModels} disabled={isSavingLive} />
 
@@ -624,6 +626,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                     ) : null}
                 </div>
 
+                <TinyAsrModelManager active={effectivePostCallProvider==='tinyasr'} onSelect={()=>savePostCallConfig({provider:'tinyasr',model:'tinyasr-en-ru-uk'})} disabled={isSavingPostCall||isLoadingPostCall}/>
                 <CohereModelManager active={effectivePostCallProvider === 'cohere'} mode="post-call" selectedModel={effectivePostCallProvider === 'cohere' ? effectivePostCallModel : undefined}
                     onSelect={name => savePostCallConfig({ provider: 'cohere', model: name })} onModelsChanged={refreshInstalledModels} disabled={isSavingPostCall || isLoadingPostCall} />
 

@@ -100,6 +100,10 @@ async fn live(
         .acquire(&p)
         .await
         .map_err(|_| ApiError(StatusCode::BAD_GATEWAY, "selected_runtime_unavailable"))?;
+    if p.protocol=="tinyasr"{
+     let value=crate::tinyasr::run(&app,&p,bytes.to_vec()).await.map_err(|e|{eprintln!("TinyASR live failed: {e}");ApiError(StatusCode::BAD_GATEWAY,"tinyasr_failed")})?;
+     return Ok(Json(json!({"text":value["text"]})));
+    }
     let client = http().map_err(internal)?;
     let part = reqwest::multipart::Part::bytes(bytes.to_vec()).file_name("live.wav");
     let form = stt_form(&p, part, false);
@@ -170,6 +174,10 @@ async fn providers(
 // secret to a changed address, and never follow a provider redirect.
 async fn test_provider(State(app):State<App>,headers:HeaderMap,Json(mut p):Json<Provider>)->Result<Json<Value>,ApiError>{
  app.admin(&headers).await?;
+ if p.protocol=="tinyasr"{
+  if p.kind!="stt"||p.model!=meetily_tinyasr::MODEL{return Err(invalid())}
+  return Ok(Json(json!({"models":[meetily_tinyasr::MODEL],"inferenceTested":false,"downloaded":meetily_tinyasr::ready(&crate::tinyasr::root(&app))})));
+ }
  let url=reqwest::Url::parse(&p.base_url).map_err(|_|invalid())?;
  if !["http","https"].contains(&url.scheme())||url.host_str().is_none()||!url.username().is_empty()||url.password().is_some()||url.query().is_some()||url.fragment().is_some()||p.api_key.as_ref().is_some_and(|s|s.len()>4096){return Err(invalid())}
  p.base_url=p.base_url.trim_end_matches('/').into();
@@ -214,6 +222,7 @@ async fn save_provider(
         if exists { return Err(ApiError(StatusCode::CONFLICT,"provider_id_already_exists")); }
     }
 
+    if p.protocol=="tinyasr"{p.base_url="http://127.0.0.1".into();p.api_key=None;}
     validate_options(&p)?;
     if !p.request.is_null() {
         return Err(invalid());
@@ -243,6 +252,7 @@ async fn save_provider(
             "ollama",
             "whisper_cpp",
             "audio_cpp",
+            "tinyasr",
             "voice_embed",
             "voice_local",
         ]
@@ -252,7 +262,8 @@ async fn save_provider(
                 && ["voice_embed","voice_local"].contains(&p.protocol.as_str())
                 && p.model == crate::voices::MODEL))
         || (p.protocol == "ollama" && !["summary", "embed"].contains(&p.kind.as_str()))
-        || (["whisper_cpp", "audio_cpp"].contains(&p.protocol.as_str()) && p.kind != "stt")
+        || (["whisper_cpp", "audio_cpp","tinyasr"].contains(&p.protocol.as_str()) && p.kind != "stt")
+        || (p.protocol=="tinyasr" && p.model!=meetily_tinyasr::MODEL)
     {
         return Err(invalid());
     }
@@ -959,14 +970,14 @@ async fn infer(
                 } else {
                     "audio/transcriptions"
                 };
-                let result = json_response(
+                let result = if p.protocol=="tinyasr"{crate::tinyasr::file(app,p,&prepared.path).await?}else{json_response(
                     request(&client, p, path)
                         .multipart(form)
                         .send()
                         .await
                         .map_err(|_| "selected_stt_provider_unreachable")?,
                 )
-                .await?;
+                .await?};
                 let segments = stt_segments(&result)?;
                 if segments.is_empty() {
                     let text = result["text"].as_str().ok_or("stt_response_missing_text")?;
@@ -1403,6 +1414,12 @@ async fn runtime_unload(
 }
 
 fn validate_options(p: &Provider) -> Result<(), ApiError> {
+    if p.protocol=="tinyasr"{
+     if p.kind!="stt"||p.model!=meetily_tinyasr::MODEL{return Err(invalid())}
+     if let Some(options)=p.options.as_object(){if options.iter().any(|(key,value)|key!="language"||value.as_str().is_none()){return Err(invalid())}}
+     else if !p.options.is_null(){return Err(invalid())}
+     return meetily_tinyasr::language(p.options["language"].as_str().unwrap_or("en")).map(|_|()).map_err(|_|invalid());
+    }
     if p.options.is_null() {
         return Ok(());
     }
@@ -1528,6 +1545,13 @@ fn stt_words(result: &Value, start: f64, end: f64, offset: f64) -> Result<Vec<Va
 #[cfg(test)]
 mod contract_tests {
     use super::*;
+    #[test]
+    fn tinyasr_only_accepts_its_pack_and_explicit_supported_language(){
+     let mut provider:Provider=serde_json::from_value(json!({"id":"tiny","kind":"stt","protocol":"tinyasr","base_url":"http://127.0.0.1","model":meetily_tinyasr::MODEL,"options":{"language":"en"}})).unwrap();
+     assert!(validate_options(&provider).is_ok());
+     for options in [json!({"language":"es"}),json!({"language":123}),json!({"unknown":true}),json!([])]{provider.options=options;assert!(validate_options(&provider).is_err());}
+     provider.options=json!({});provider.kind="summary".into();assert!(validate_options(&provider).is_err());
+    }
     #[test]
     fn cohere_endpoint_options_are_bounded_and_task_specific() {
         let mut provider:Provider=serde_json::from_value(json!({"id":"stt","kind":"stt","protocol":"audio_cpp","base_url":"http://localhost/v1","model":"nano","options":{"return_timestamps":true,"audio_chunk_duration_sec":35,"audio_chunk_mode":"vad","transcript_mode":"verbatim"}})).unwrap();

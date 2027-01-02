@@ -119,6 +119,7 @@
             "resources/ocr/*",
             "resources/youtube/*",
             "resources/document-indexing/*",
+            "resources/licenses/*",
             "runtime-deps/*",
             "installer-variants/*"
         ],

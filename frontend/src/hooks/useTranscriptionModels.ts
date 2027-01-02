@@ -9,7 +9,7 @@ export interface RawModelInfo {
 }
 
 export interface ModelOption {
-  provider: 'whisper' | 'parakeet' | 'cohere';
+  provider: 'whisper' | 'parakeet' | 'cohere' | 'tinyasr';
   name: string;
   displayName: string;
   size_mb: number;
@@ -91,6 +91,7 @@ export function useTranscriptionModels(transcriptModelConfig: TranscriptModelCon
       })));
     } catch (err) { console.error('Failed to fetch Cohere models:', err); }
 
+    try{if(await invoke<boolean>('tinyasr_ready')===true)allModels.push({provider:'tinyasr',name:'tinyasr-en-ru-uk',displayName:'TinyASR (CPU)',size_mb:35});}catch{}
     setAvailableModels(allModels);
 
     // Set default model based on user's saved configuration
@@ -103,12 +104,12 @@ export function useTranscriptionModels(transcriptModelConfig: TranscriptModelCon
     const configuredMatch = allModels.find(
       (m) =>
         ((configuredProvider === 'localWhisper' || configuredProvider === 'whisper') && m.provider === 'whisper' && m.name === configuredModel) ||
-        ((configuredProvider === 'parakeet' || configuredProvider === 'cohere') && m.provider === configuredProvider && m.name === configuredModel)
+        ((configuredProvider === 'parakeet' || configuredProvider === 'cohere' || configuredProvider === 'tinyasr') && m.provider === configuredProvider && m.name === configuredModel)
     );
     const normalizedProvider = configuredProvider === 'localWhisper' ? 'whisper' : configuredProvider;
     const configuredProviderMatch = allModels.find((model) => model.provider === normalizedProvider);
 
-    if (!userSelectedRef.current && configuredProvider === 'cohere' && !configuredMatch) {
+    if (!userSelectedRef.current && (configuredProvider === 'cohere' || configuredProvider === 'tinyasr') && !configuredMatch) {
       setSelectedModelKey('');
       setLoadingModels(false);
       return;

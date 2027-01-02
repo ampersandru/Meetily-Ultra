@@ -302,11 +302,12 @@ async fn run_retranscription<R: Runtime>(
     // Determine which provider to use (default to whisper)
     let use_parakeet = provider.as_deref() == Some("parakeet");
     let use_cohere = provider.as_deref() == Some("cohere");
+    let use_tinyasr = provider.as_deref() == Some("tinyasr");
     let cohere_labs = crate::cohere::labs::snapshot();
     let cohere_window_ms = cohere_labs.window_ms();
     let cohere_short_context = use_cohere && cohere_labs.short_context;
     let cohere_words = cohere_labs.capture_words();
-    if cohere_labs.align_whisper && !use_cohere && !use_parakeet {
+    if cohere_labs.align_whisper && !use_cohere && !use_parakeet && !use_tinyasr {
         crate::cohere::labs::validate_alignment(&cohere_labs).map_err(anyhow::Error::msg)?;
         crate::cohere::validate_language(language.as_deref()).map_err(anyhow::Error::msg)?;
     }
@@ -473,7 +474,8 @@ async fn run_retranscription<R: Runtime>(
     } else { None };
 
     // Initialize the appropriate engine once (not per-segment)
-    let whisper_engine = if !use_parakeet && !use_cohere {
+    let tiny_engine=if use_tinyasr {Some(crate::tinyasr::prepare(model.as_deref().unwrap_or(meetily_tinyasr::MODEL)).await.map_err(anyhow::Error::msg)?)}else{None};
+    let whisper_engine = if !use_parakeet && !use_cohere && !use_tinyasr {
         Some(get_or_init_whisper(&app, model.as_deref()).await?)
     } else {
         None
@@ -578,6 +580,11 @@ async fn run_retranscription<R: Runtime>(
             let mut result = cohere_pending.remove(&i).ok_or_else(||anyhow!("Missing Cohere result for window {i}"))?;
             crate::cohere::offset_words(&mut result.words, chunk_start_sec);
             (result.text, 0.0f32, result.words)
+        } else if let Some(engine)=&tiny_engine {
+            use crate::audio::transcription::TranscriptionProvider;
+            let mut result=engine.transcribe(segment.samples.clone(),language.clone(),None).await.map_err(|e|anyhow!(e.to_string()))?;
+            crate::cohere::offset_words(&mut result.words,chunk_start_sec);
+            (result.text,0.0,result.words)
         } else if use_parakeet {
             let engine = parakeet_engine.as_ref().unwrap();
             if crate::audio::word_timestamps::enabled() {
@@ -631,7 +638,7 @@ async fn run_retranscription<R: Runtime>(
         }
     }
 
-    if cohere_labs.align_whisper && !use_cohere && !use_parakeet && !all_transcripts.is_empty() {
+    if cohere_labs.align_whisper && !use_cohere && !use_parakeet && !use_tinyasr && !all_transcripts.is_empty() {
         let aligner = crate::cohere::prepare(&cohere_labs.alignment_model).await.map_err(anyhow::Error::msg)?;
         let count=all_transcripts.len();
         for (index, (text, start, end, words)) in all_transcripts.iter_mut().enumerate() {

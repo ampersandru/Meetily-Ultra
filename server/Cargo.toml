@@ -8,6 +8,7 @@ publish = false
 [workspace]
 
 [dependencies]
+meetily-tinyasr = { path = "../speech/tinyasr" }
 anyhow = "1.0"
 base64 = "0.22"
 quick-xml = "=0.39.4"

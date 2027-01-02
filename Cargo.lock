@@ -4018,6 +4018,7 @@ dependencies = [
  "libloading 0.8.9",
  "log",
  "meetily-server-client",
+ "meetily-tinyasr",
  "memory-stats",
  "ndarray",
  "nnnoiseless",
@@ -4089,6 +4090,20 @@ dependencies = [
  "tokio",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "meetily-tinyasr"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "hex",
+ "hound",
+ "reqwest 0.11.27",
+ "serde",
+ "sha2",
+ "tinyasr",
+ "tokio",
 ]
 
 [[package]]
@@ -7878,6 +7893,11 @@ dependencies = [
  "num-conv",
  "time-core",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
+source = "git+https://github.com/dkaraush/tinyasr?rev=82df8aaa266baacd80f54f80459028dd24e55b31#82df8aaa266baacd80f54f80459028dd24e55b31"
 
 [[package]]
 name = "tinystr"
