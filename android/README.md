@@ -1,7 +1,7 @@
 # Meetily Ultra Android alpha
 
 Native Kotlin/Compose test application for Android 10+ ARM64 phones.
-Version 0.5.0-alpha.3 is an initial implementation of the Android plan.
+Version 0.5.0-alpha.4 is an initial implementation of the Android plan.
 
 ## Try the APK
 
@@ -39,8 +39,8 @@ Back out and refresh after processing to view the server result.
 - Foreground mic or permitted playback capture, ongoing Stop notification.
 - 16 kHz mono PCM WAV with atomic JSON checkpoints and interrupted-file recovery.
 - Native TinyASR streaming partial/final text and a saved-audio pass.
-- A bounded inference queue that never blocks file capture. Overflow stops new
-  live decoding so subsequent timestamps cannot shift across dropped input.
+- A bounded-memory WAV follower: slow inference accumulates visible disk-backed
+  lag without dropping callback audio or shifting transcript timestamps.
 - One local inference owner, verified/pinned model downloads and native license.
 - Local meeting playback/title editing, live bookmarks and server bookmark export.
 - Keystore-encrypted remembered sessions and password/browser login/logout.
@@ -67,7 +67,7 @@ Mobile sign-in reuses the current desktop handoff. Verified Android App Links
 are still planned. Sign-out removes the mobile token, but may leave the identity
 provider's browser session active.
 
-## Alpha 3 phone acceptance
+## Alpha 4 phone acceptance
 
 1. Enable Live speakers with TinyASR/Cohere and record a two-speaker conversation.
    Confirm labels update before Stop, final words are retained, and audio has no
@@ -90,9 +90,7 @@ provider's browser session active.
 
 Enable Live speakers on the dedicated Recording tab to run the low-latency
 Nemotron preset alongside transcription. This is opt-in CPU processing. Turns
-appear while recording and provisional anonymous labels may revise. A bounded
-shared inference queue reports overload and stops live feeding without blocking
-audio writes; use saved-audio processing if that happens. Speaker names are not
+appear while recording and provisional anonymous labels may revise. A bounded-buffer reader follows the saved WAV and reports backlog time rather than permanently pausing when inference is slow. Stop drains captured audio before finalizing. Buffered speaker labels (~30 s algorithmic lookahead) are the default; Fast (~1 s) remains optional and may cost more CPU. Speaker names are not
 recognized from voice profiles yet.
 
 Recording is no longer repeated across library sections. The call screen follows
@@ -112,6 +110,10 @@ and Ask AI can use an explicitly configured OpenAI-compatible endpoint; the API
 key is encrypted and is not carried to a different endpoint URL. This sends
 transcript context to that endpoint. On-device LLM inference/downloads remain
 open. Server views continue to use the server library and configured AI.
+
+The library selector does not choose processing locations. In Transcription, select live and post-call processing independently. In Summaries, select Meetily Server or the phone's AI endpoint. For phone STT + server LLM, choose This phone for both transcription phases and Meetily Server for summaries, then Send to server after processing.
+
+Server contacts now use their names/details and show related meetings/actions. Groups have dashboards with recent meetings/actions; action completion uses revision checks. Android Back returns through previous screens before exiting at the library root.
 
 Local groups/contacts are phone-owned in this alpha and are not yet migrated as
 server workspace entities. Meeting speaker names, summaries, bookmarks and photo

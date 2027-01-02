@@ -5,7 +5,7 @@
 #include <sstream>
 struct Diarizer { transcribe_model* model=nullptr; transcribe_diarize_session* session=nullptr; };
 static void fail(JNIEnv* e,transcribe_status status){e->ThrowNew(e->FindClass("java/lang/IllegalStateException"),transcribe_status_string(status));}
-extern "C" JNIEXPORT jlong JNICALL Java_com_ampersandru_meetily_mobile_NemotronNative_open(JNIEnv* e,jobject,jstring path,jboolean live){
+extern "C" JNIEXPORT jlong JNICALL Java_com_ampersandru_meetily_mobile_NemotronNative_open(JNIEnv* e,jobject,jstring path,jboolean live,jboolean fast){
  auto state=new Diarizer;
  const char* file=e->GetStringUTFChars(path,0);
  auto status=transcribe_init_backends_default();
@@ -15,7 +15,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_ampersandru_meetily_mobile_NemotronN
  transcribe_diarize_session_params params;transcribe_diarize_session_params_init(&params);params.n_threads=2;
  if(status==TRANSCRIBE_OK)status=transcribe_diarize_session_init(state->model,&params,&state->session);
  transcribe_nemotron3_diar_diarize_ext family;transcribe_nemotron3_diar_diarize_ext_init(&family);
- family.preset=TRANSCRIBE_NEMOTRON3_DIAR_PRESET_LOW_LATENCY;
+ family.preset=fast?TRANSCRIBE_NEMOTRON3_DIAR_PRESET_LOW_LATENCY:TRANSCRIBE_NEMOTRON3_DIAR_PRESET_VERY_HIGH_LATENCY;
  transcribe_diarize_params run;transcribe_diarize_params_init(&run);run.family=&family.ext;
  if(status==TRANSCRIBE_OK)status=transcribe_diarize_stream_begin(state->session,live?&run:nullptr);
  if(status!=TRANSCRIBE_OK){transcribe_diarize_session_free(state->session);transcribe_model_free(state->model);delete state;fail(e,status);return 0;}

@@ -10,7 +10,7 @@ import java.io.RandomAccessFile
 
 class NemotronNative {
  companion object{init{System.loadLibrary("meetily_cohere")}}
- external fun open(path:String,live:Boolean=false):Long
+ external fun open(path:String,live:Boolean=false,fast:Boolean=false):Long
  external fun snapshot(handle:Long):String
  external fun feed(handle:Long,pcm:FloatArray)
  external fun finish(handle:Long):String

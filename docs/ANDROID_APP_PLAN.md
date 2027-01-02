@@ -354,3 +354,39 @@ turns before flush. It establishes native API compatibility, not mobile latency,
 battery or speaker accuracy. Camera, follow-scroll, live Nemotron plus STT, and
 photo/server round trips still require real-phone acceptance. The user confirmed
 alpha 2 Cohere and Nemotron post-call operation on their phone.
+
+## Alpha 4: slow-consumer recovery and task routing
+
+RecordingService no longer enqueues every callback into a six-second native work
+queue. Capture publishes the written WAV sample count; WavTail reads only those
+samples with one bounded PCM buffer and a continuous sample cursor. Native
+processing follows the saved audio and reports backlog seconds, then drains
+after Stop. It cannot lose audio merely because inference is slow. This does not
+guarantee real-time performance on every phone. Captured audio is retained for
+interrupted-job recovery. A synthetic slow-consumer test covers a 20-second
+backlog, complete sample order and the published-byte boundary.
+
+Live Nemotron defaults to its buffered (~30.4-second algorithmic lookahead)
+preset. The fast (~1.04-second) preset remains an explicit option and may be more
+expensive on mobile CPUs. An extended synthetic host fixture produced turns before
+flush with the buffered preset. Phone latency/thermal acceptance remains open.
+
+ServerRows normalizes data.displayName and legacy names, preserving contact IDs
+and details. Contact views load action items and up to 2,000 recent meetings;
+explicit participant IDs take precedence and name-only matching requires a unique
+contact name. Group dashboards show recent meetings and owner-scoped actions.
+Action completion fetches the latest meeting and uses a revision-checked update.
+BackHandler maintains a bounded navigation history and clears it on account/library
+changes; root exit behavior remains standard Android behavior.
+
+Library location is now labelled separately from live/post transcription and
+summary targets. Each task has independent phone/server choices (summary phone
+mode uses its explicit compatible endpoint). Phone STT plus server summaries is
+supported without server retranscription when local transcription completed.
+Server live STT uses bounded WAV windows through the existing authenticated API.
+Manual saved-audio transcription/summarization routes through the selected target;
+server processing starts after verified transfer. No automatic deletion is added.
+
+Camera/photos and the new navigation, server contact/action views, live backlog
+behavior and mixed task routing still need real-phone/server acceptance. The APK
+does not claim on-device LLM, server voice-profile matching or full desktop parity.

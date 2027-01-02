@@ -15,6 +15,7 @@ import org.json.*
 import java.io.*
 import java.util.concurrent.*
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 data class LiveRow(val id:String,val text:String,val speaker:String,val start:Double)
 
@@ -68,8 +69,9 @@ class RecordingService:Service() {
   val store=Store(this);val folder=store.create();val data=store.read(folder)
   var engine:SpeechEngine?=null
   var diarizer:NemotronNative?=null;var diarizerHandle=0L;var diarizedSamples=0L;var diarizationComplete=false
-  var speakerTurns=emptyList<SpeakerTurn>();var lastTurnsJson=""
+  var speakerTurns=emptyList<SpeakerTurn>();var lastTurnsJson="";var processingError:String?=null
   val wantsSpeakers=intent.getBooleanExtra("diarize",false)
+  val fastSpeakers=intent.getBooleanExtra("fast_speakers",false)
   fun publishRows(rows:JSONArray){
    current.update{it.copy(rows=(0 until rows.length()).map{val row=rows.getJSONObject(it);LiveRow(row.optString("id"),row.optString("transcript"),row.optString("speaker"),row.optDouble("audio_start_time"))})}
   }
@@ -89,7 +91,12 @@ class RecordingService:Service() {
   var ownsEngine=false
   // Inference sessions and transcript mutations belong to this executor. Stop
   // transfers ownership only after drain/join; capture never runs native inference.
-  val asr=ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,ArrayBlockingQueue<Runnable>(32))
+  val asr=Executors.newSingleThreadExecutor()
+  val available=AtomicLong(0)
+  val captureDone=AtomicBoolean(false)
+  val spool=File(folder,"audio.wav")
+  val wantsTranscript=intent.getBooleanExtra("transcribe",false)
+  var consumed=0L
   val words=JSONArray()
   var samples=0L
   val liveAccepting=AtomicBoolean(true)
@@ -121,21 +128,39 @@ class RecordingService:Service() {
   }
   current.value=RecordingState(folder.name,true,message="Recording")
   try {
-   synchronized(data){data.put("source",if(playback)"Device audio" else "Microphone").put("engine",engineId).put("transcription_complete",false);store.write(folder,data)}
-   if(intent.getBooleanExtra("transcribe",false)||wantsSpeakers){
+   synchronized(data){data.put("source",if(playback)"Device audio" else "Microphone").put("engine",if(intent.getStringExtra("transcription_target")=="server")"server" else engineId).put("transcription_target",intent.getStringExtra("transcription_target")?:"phone").put("transcription_complete",false).put("post_target",intent.getStringExtra("post_target")?:"phone").put("summary_target",intent.getStringExtra("summary_target")?:"server");store.write(folder,data)}
+   if(wantsTranscript||wantsSpeakers){
     asr.execute{
      try {
       check(NativeJobs.slot.tryAcquire()){"Another local model is running"}
       ownsEngine=true
-      if(intent.getBooleanExtra("transcribe",false))try{
-       engine=SpeechEngine.open(this,engineId,intent.getStringExtra("language")?:"en")
-      }catch(t:Throwable){current.update{it.copy(message="Transcription unavailable: "+t.message)}}
+      if(wantsTranscript)try{
+       engine=if(intent.getStringExtra("transcription_target")=="server")RemoteSpeech(Vault(this).load()?:error("Sign in for server transcription"))else SpeechEngine.open(this,engineId,intent.getStringExtra("language")?:"en")
+      }catch(t:Throwable){processingError="Transcription unavailable: "+t.message;current.update{it.copy(message=processingError!!)}}
       if(wantsSpeakers)try{
        check(EngineModels.ready(this,"nemotron")){"Download Nemotron first"}
-       diarizer=NemotronNative();diarizerHandle=diarizer!!.open(File(filesDir,"models/nemotron/model.gguf").path,true)
-       current.update{it.copy(speakerStatus="Live Nemotron · CPU · labels may revise")}
+       diarizer=NemotronNative();diarizerHandle=diarizer!!.open(File(filesDir,"models/nemotron/model.gguf").path,true,fastSpeakers)
+       current.update{it.copy(speakerStatus=if(fastSpeakers)"Live Nemotron · fast labels · CPU" else "Live Nemotron · buffered labels (~30 s) · CPU")}
       }catch(t:Throwable){current.update{it.copy(speakerStatus="Speaker matching unavailable: "+t.message)}}
       if(engine==null&&diarizerHandle==0L)liveAccepting.set(false)
+      // One disk cursor owns continuous audio. Slow inference increases visible
+      // latency, never a bounded-queue overflow or a compressed/gapped timeline.
+      while(!captureDone.get()||consumed<available.get()){
+       val count=minOf(16000L,available.get()-consumed).toInt()
+       if(count<=0){Thread.sleep(30);continue}
+       val pcm=WavTail.read(spool,consumed,available.get())
+       if(engine!=null)try{events(engine!!.push(pcm))}catch(t:Throwable){
+        try{engine?.close()}finally{engine=null};liveAccepting.set(false);processingError="Transcription failed: "+t.message;current.update{it.copy(message=processingError!!)}
+       }
+       if(diarizerHandle!=0L)try{
+        diarizer!!.feed(diarizerHandle,pcm);diarizedSamples+=pcm.size
+        if(diarizedSamples>=48000){applySpeakers(diarizer!!.snapshot(diarizerHandle));diarizedSamples=0}
+       }catch(t:Throwable){try{diarizer?.close(diarizerHandle)}finally{diarizerHandle=0};current.update{it.copy(speakerStatus="Speaker processing failed: "+t.message)}}
+       consumed+=pcm.size
+       val lag=(available.get()-consumed)/16000.0
+       current.update{it.copy(message=if(processingError!=null)processingError!!+" · audio retained" else if(lag>=2)"Processing "+mobileTime(lag)+" behind · audio recording is safe" else if(captureDone.get())"Finishing processing" else "Recording")}
+      }
+
      }catch(t:Throwable){liveAccepting.set(false);current.update{it.copy(message=t.message?:"Model unavailable")}}
     }
    }
@@ -159,7 +184,7 @@ class RecordingService:Service() {
      if(configs.any{it.isClientSilenced})current.update{it.copy(message="Android silenced this recording. Check the other app.")}
     }
    })
-   val audio=File(folder,"audio.wav");Wav.header(audio,0)
+   val audio=spool;Wav.header(audio,0)
    RandomAccessFile(audio,"rw").use{file->
     file.seek(44);capture!!.startRecording()
     val pcm=ShortArray(3200)
@@ -180,17 +205,7 @@ class RecordingService:Service() {
      }
      current.update{it.copy(seconds=samples/16000.0,level=(pcm.take(n).maxOfOrNull{kotlin.math.abs(it.toInt())}?:0)/32768f)}
      if(samples-savedAt>=32000){file.fd.sync();synchronized(data){data.put("samples",samples);store.write(folder,data)};savedAt=samples}
-     if((intent.getBooleanExtra("transcribe",false)||wantsSpeakers)&&liveAccepting.get()){
-      val floats=FloatArray(n){pcm[it]/32768f}
-      try{asr.execute{if(liveAccepting.get()){
-       if(engine!=null)try{events(engine!!.push(floats))}catch(t:Throwable){try{engine?.close()}finally{engine=null};current.update{it.copy(message="Transcription failed. Audio is saved: "+t.message)}}
-       if(diarizerHandle!=0L)try{
-        diarizer!!.feed(diarizerHandle,floats);diarizedSamples+=floats.size
-        if(diarizedSamples>=32000){applySpeakers(diarizer!!.snapshot(diarizerHandle));diarizedSamples=0}
-       }catch(t:Throwable){try{diarizer?.close(diarizerHandle)}finally{diarizerHandle=0};current.update{it.copy(speakerStatus="Live speakers stopped: "+t.message)}}
-      }}}
-      catch(_:RejectedExecutionException){liveAccepting.set(false);current.update{it.copy(message="Live processing fell behind. Audio is saved; run saved-audio processing after stopping.",speakerStatus="Live speakers paused")}}
-     }
+     available.set(samples)
     }
     file.fd.sync()
    }
@@ -202,6 +217,7 @@ class RecordingService:Service() {
    Wav.header(audio,samples*2)
    synchronized(data){data.put("samples",samples).put("state","finishing");store.write(folder,data)}
   }catch(t:Throwable){
+   liveAccepting.set(false)
    synchronized(data){data.put("samples",samples).put("state","interrupted").put("error",t.message);store.write(folder,data)}
    current.update{it.copy(message=t.message?:"Recording interrupted")}
    File(folder,"audio.wav").takeIf{it.length()>=44}?.let{Wav.header(it,it.length()-44)}
@@ -210,6 +226,7 @@ class RecordingService:Service() {
    projection?.stop()
    current.update{it.copy(message="Finishing transcription")}
    // Drain accepted work, flush the final sentence and only then publish completion.
+   captureDone.set(true)
    asr.shutdown()
    asr.awaitTermination(90,TimeUnit.SECONDS)
    if(!asr.isTerminated){
@@ -227,7 +244,7 @@ class RecordingService:Service() {
      try{applySpeakers(diarizer!!.finish(diarizerHandle));diarizationComplete=liveAccepting.get()}catch(t:Throwable){current.update{it.copy(speakerStatus="Speaker flush failed: "+t.message)}}
      finally{try{diarizer?.close(diarizerHandle)}finally{diarizerHandle=0}}
     }
-    synchronized(data){data.put("transcription_complete",engine!=null&&liveAccepting.get()).put("live_diarization",wantsSpeakers).put("diarization_complete",diarizationComplete);store.write(folder,data)}
+    synchronized(data){data.put("transcription_complete",engine!=null&&liveAccepting.get()).put("live_diarization",wantsSpeakers).put("diarization_complete",diarizationComplete).put("live_error",processingError);store.write(folder,data)}
     if(ownsEngine){NativeJobs.slot.release();ownsEngine=false}
     synchronized(data){if(data.optString("state")!="interrupted")data.put("state","saved");store.write(folder,data)}
     current.update{it.copy(running=false,message="Saved on this phone")}

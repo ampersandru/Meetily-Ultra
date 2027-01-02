@@ -7,8 +7,8 @@ android {
   applicationId = "com.ampersandru.meetily.mobile"
   minSdk = 29
   targetSdk = 35
-  versionCode = 3
-  versionName = "0.5.0-alpha.3"
+  versionCode = 4
+  versionName = "0.5.0-alpha.4"
   ndk { abiFilters += "arm64-v8a" }
   externalNativeBuild { cmake { arguments += "-DTINYASR_ROOT=" + (providers.gradleProperty("tinyasrRoot").orNull ?: ""); arguments += "-DTRANSCRIBE_ROOT=" + (providers.gradleProperty("transcribeRoot").orNull ?: "") } }
  }
@@ -29,5 +29,6 @@ dependencies {
  implementation("androidx.core:core-ktx:1.15.0")
  implementation("com.squareup.okhttp3:okhttp:4.12.0")
  testImplementation("junit:junit:4.13.2")
+ testImplementation("org.json:json:20240303")
  testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }
