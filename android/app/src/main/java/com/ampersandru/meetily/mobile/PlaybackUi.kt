@@ -1,5 +1,6 @@
 package com.ampersandru.meetily.mobile
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -8,6 +9,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
@@ -32,13 +36,18 @@ import org.json.JSONObject
  }
 }
 @Composable fun TimedTranscript(row:JSONObject,positionMs:Long?=null,onSeek:(Long)->Unit){
- val highlight=MaterialTheme.colorScheme.primaryContainer;val highlightText=MaterialTheme.colorScheme.onPrimaryContainer
+ val light=MaterialTheme.colorScheme.surface.luminance()>0.5
+ val highlight=if(light)Color(0xFFDBEAFE)else Color(0xFF1E3A5F);val highlightText=if(light)Color(0xFF1D4ED8)else Color(0xFF93C5FD)
  val text=row.optString("transcript",row.optString("text"));val tokens=remember(row.toString()){TimedWords.tokens(row)}
  if(tokens.isEmpty()){
-  TextButton(onClick={onSeek((row.optDouble("audio_start_time",0.0)*1000).toLong())}){Text("Play from "+mobileTime(row.optDouble("audio_start_time",0.0)))}
-  Text(text)
+  val start=row.optDouble("audio_start_time",Double.NaN)
+  val end=row.optDouble("audio_end_time",Double.NaN)
+  val active=positionMs!=null&&start.isFinite()&&end.isFinite()&&positionMs>=start*1000&&positionMs<end*1000
+  TextButton(enabled=start.isFinite(),onClick={onSeek((start*1000).toLong())}){Text(if(start.isFinite())"Play segment · "+mobileTime(start)else "Timing unavailable")}
+  Text(text,modifier=if(active)Modifier.background(highlight)else Modifier,color=if(active)highlightText else MaterialTheme.colorScheme.onSurface,fontWeight=if(active)FontWeight.Bold else FontWeight.Normal)
+  Text("Word timing unavailable for this segment",style=MaterialTheme.typography.labelSmall)
  }else ClickableText(buildAnnotatedString{
   append(text);val active=TimedWords.active(tokens,positionMs)
-  if(active!=null)addStyle(SpanStyle(background=highlight,color=highlightText),active.from,active.until)
+  if(active!=null)addStyle(SpanStyle(background=highlight,color=highlightText,fontWeight=FontWeight.Bold),active.from,active.until)
  },style=LocalTextStyle.current.copy(color=MaterialTheme.colorScheme.onSurface),onClick={offset->tokens.firstOrNull{offset in it.from until it.until}?.let{onSeek(it.startMs)}})
 }

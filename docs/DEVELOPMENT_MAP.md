@@ -35,7 +35,7 @@ compatibility paths are owned by [SERVER_SHARED_UI.md](SERVER_SHARED_UI.md). [SE
 records the larger product scope; [SERVER_AUTH_FOUNDATION.md](SERVER_AUTH_FOUNDATION.md)
 records the original bootstrap procedure. [OAuth sign-in](SERVER_OAUTH.md) covers browser and native SSO.
 
-[ANDROID_APP_PLAN.md](ANDROID_APP_PLAN.md) records Android capture, local models, transcript-only summaries, canonical server refresh, constrained transfers, short-sample/live cluster voice matching, independent ASR/Nemotron workers, paged meeting filters, Markdown and shared mobile playback ownership. The native Android alpha, UID-filtered capture, speech adapters, live/saved speaker passes, timestamped photos, phone library/settings, build steps and remaining device acceptance gates are documented in [android/README.md](../android/README.md).
+[ANDROID_APP_PLAN.md](ANDROID_APP_PLAN.md) records Android capture, local models, transcript-only summaries, canonical server refresh, constrained transfers, short-sample/live cluster voice matching, independent ASR/Nemotron workers, paged meeting filters, Markdown, legacy desktop word timing, multi-app/microphone capture, cancellable Ask AI, receipt-verified phone cleanup and shared mobile playback ownership. The native Android alpha, UID-filtered capture, speech adapters, live/saved speaker passes, timestamped photos, phone library/settings, build steps and remaining device acceptance gates are documented in [android/README.md](../android/README.md).
 
 Local-to-server migration, conflict-safe replacement, verified local cleanup,
 Opus maintenance and media preview/search contracts are owned by

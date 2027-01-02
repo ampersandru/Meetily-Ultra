@@ -25,7 +25,9 @@ class RefineWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
      val e=events.getJSONObject(i);if(e.optString("type")!="commit")continue
      val words=e.optJSONArray("words")?:continue
      if(words.length()==0)continue
-     rows.put(JSONObject().put("id",java.util.UUID.randomUUID().toString()).put("speaker",data.optString("source","Microphone")).put("transcript",(0 until words.length()).joinToString(" "){words.getJSONObject(it).optString("text")}).put("audio_start_time",words.getJSONObject(0).optDouble("start")).put("audio_end_time",words.getJSONObject(words.length()-1).optDouble("end")).put("words",words))
+     val row=JSONObject().put("id",java.util.UUID.randomUUID().toString()).put("speaker",data.optString("source","Microphone")).put("transcript",(0 until words.length()).joinToString(" "){words.getJSONObject(it).optString("text")}).put("audio_start_time",words.getJSONObject(0).optDouble("start")).put("audio_end_time",words.getJSONObject(words.length()-1).optDouble("end")).put("words",words)
+     if(data.optBoolean("include_mic"))row.put("source",SourceAudio.source(data.optJSONArray("source_activity")?:JSONArray(),row.optDouble("audio_start_time"),row.optDouble("audio_end_time")))
+     rows.put(row)
     }
    }
    RandomAccessFile(File(folder,"audio.wav"),"r").use{input->

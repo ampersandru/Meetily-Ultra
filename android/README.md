@@ -184,3 +184,22 @@ word highlighting while playing, paused and seeking. All meetings shows twenty
 newest meetings per page with group/tag/title filters and sorting. Check phone
 and server libraries independently. Try a long call, screen lock, loss of network,
 a speaker-mode transition and Stop while both model workers are behind.
+
+## Alpha 7 testing
+
+In Recording, choose Microphone or App audio; the last choice is saved. Audio
+sources supports selecting several apps, and app audio can include the microphone.
+Android 14+ requests default-display permission, while capture still records only
+the selected permitted audio. Android's consent prompt cannot be removed.
+Live transcription, live Nemotron and name matching are in Transcription settings.
+
+Enable Keep screen on in the live view or General. Stop should open the current
+meeting with completion progress, then follow its server title/summary after
+upload. Check older desktop meetings' word clicks/highlights as well as new phone
+meetings. Segments without real word times use segment playback and say so.
+
+Transfers contains opt-in verified local audio/attachment deletion and cleanup of
+previously uploaded meetings. Test with disposable meetings first: check server
+playback/photos, local storage reclaimed, metadata retained, interrupted retry and
+account isolation. Ask AI has a scrollable Markdown sheet with progress and Stop.
+The same alpha 6 server API is used; this update adds no server routes.

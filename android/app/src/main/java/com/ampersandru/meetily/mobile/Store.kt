@@ -32,6 +32,7 @@ class Store(val context:Context) {
    if(data.optString("state") in listOf("recording","finishing") && RecordingService.current.value.id!=folder.name){
     val audio=File(folder,"audio.wav")
     if(audio.length()>=44){Wav.header(audio,audio.length()-44);data.put("samples",(audio.length()-44)/2)}
+    for(name in listOf("system.wav","microphone.wav"))File(folder,name).takeIf{it.length()>=44}?.let{Wav.header(it,it.length()-44)}
     data.put("state","interrupted");write(folder,data)
    }
   }
@@ -44,6 +45,6 @@ object Wav {
   val h=ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
   h.put("RIFF".toByteArray()).putInt((bytes+36).toInt()).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1)
    .putInt(16000).putInt(32000).putShort(2).putShort(16).put("data".toByteArray()).putInt(bytes.toInt())
-  RandomAccessFile(file,"rw").use{it.write(h.array())}
+  RandomAccessFile(file,"rw").use{it.write(h.array());it.fd.sync()}
  }
 }

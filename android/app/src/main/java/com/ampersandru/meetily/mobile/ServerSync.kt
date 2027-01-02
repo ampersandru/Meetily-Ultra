@@ -8,6 +8,10 @@ object ServerSync{
  fun scope(session:Session)=session.address+"|"+session.user
  fun merge(local:JSONObject,server:JSONObject):JSONObject{
   val next=JSONObject(local.toString());val content=server.optJSONObject("content")?:JSONObject()
+  val metadata=next.optJSONObject("metadata")?:JSONObject()
+  val remote=content.optJSONObject("metadata")?:JSONObject()
+  for(key in listOf("summary_preview","generated_title","action_items"))if(remote.has(key))metadata.put(key,remote.get(key))
+  next.put("metadata",metadata)
   next.put("title",server.optString("title",local.optString("title"))).put("summary",content.opt("summary")?:JSONObject.NULL).put("server_snapshot",server).put("server_revision",server.optLong("revision"))
   return next
  }

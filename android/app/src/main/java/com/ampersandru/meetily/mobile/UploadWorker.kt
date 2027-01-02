@@ -28,8 +28,12 @@ class UploadWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
     val hash=audio.inputStream().use{stream->val digest=MessageDigest.getInstance("SHA-256");val block=ByteArray(65536);while(true){val n=stream.read(block);if(n<0)break;digest.update(block,0,n)};digest.digest().joinToString(""){"%02x".format(it)}}
     val hasTranscript=data.optBoolean("transcription_complete")&&data.optJSONArray("transcripts")?.length()?.let{it>0}==true
     JSONObject().put("recording_id","android:"+id).put("title",data.getString("title")).put("created_at",data.getString("created")).put("duration_seconds",data.optLong("samples")/16000.0)
-     .put("content",JSONObject().put("transcripts",TimedWords.normalize(data.optJSONArray("transcripts")?:JSONArray())).put("metadata",JSONObject((data.optJSONObject("metadata")?:JSONObject()).toString()).put("remote_post",data.optString("post_target")=="server"||!hasTranscript).put("remote_summary",data.optString("summary_target","server")=="server").put("remote_index",true).put("source","android").put("title_manual",data.getString("title")!="New meeting").put("annotations",data.optJSONArray("annotations")?:JSONArray()).put("recorded_speaker_turns",data.optJSONArray("speaker_turns")?:JSONArray())).put("notes",JSONObject.NULL).put("summary",data.opt("summary")?:JSONObject.NULL))
+     .put("content",JSONObject().put("transcripts",TimedWords.normalize(data.optJSONArray("transcripts")?:JSONArray())).put("metadata",JSONObject((data.optJSONObject("metadata")?:JSONObject()).toString()).put("remote_post",data.optString("post_target")=="server"||!hasTranscript).put("remote_summary",data.optString("summary_target","server")=="server").put("remote_index",true).put("source","android").put("title_manual",data.getString("title")!="New meeting").put("annotations",data.optJSONArray("annotations")?:JSONArray()).put("recorded_speaker_turns",data.optJSONArray("speaker_turns")?:JSONArray()).put("source_activity",data.optJSONArray("source_activity")?:JSONArray()).put("include_mic",data.optBoolean("include_mic")).put("mic_gap_samples",data.optLong("mic_gap_samples"))).put("notes",JSONObject.NULL).put("summary",data.opt("summary")?:JSONObject.NULL))
      .put("assets",JSONArray().put(JSONObject().put("key","audio").put("name","audio.wav").put("kind","audio").put("size",audio.length()).put("sha256",hash)).also{assets->
+      if(data.optBoolean("include_mic"))for((key,name)in listOf("system" to "system.wav","microphone" to "microphone.wav")){
+       val track=File(folder,name);require(track.isFile&&track.length()>=44){"Missing source track"}
+       assets.put(JSONObject().put("key",key).put("name",name).put("kind",key).put("size",track.length()).put("sha256",MediaCleanup.digest(track)))
+      }
       val photos=MeetingPhotos.list(folder)
       for(i in 0 until photos.length()){
        val photo=JSONObject(photos.getJSONObject(i).toString());val file=File(folder,photo.getString("name"))
@@ -64,11 +68,10 @@ class UploadWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
     }
    }
    val savedMeeting=api.json("api/v1/meetings/$remote/finalize","POST")
-   val saved=savedMeeting.getJSONArray("assets")
-   fun receipts(rows:JSONArray,completed:Boolean)=(0 until rows.length()).map{val row=rows.getJSONObject(it);TransferReceipt(row.getString("key"),row.getLong("size"),row.getString("sha256"),completed||row.optBoolean("complete"))}
-   TransferChecks.verify(receipts(plans,true),receipts(saved,false))
+   MediaCleanup.verify(manifest,savedMeeting)
    store.update(folder){val next=ServerSync.merge(it,savedMeeting);next.put("remote",remote).put("uploaded",true).remove("upload_error");next}
    ServerSync.queue(applicationContext,id)
+   CleanupWorker.queue(applicationContext,id,Transfers.deleteAudio(applicationContext),Transfers.deleteAttachments(applicationContext),true)
    Result.success(workDataOf("message" to "Verified on server"))
   }catch(t:Throwable){
    try{val data=store.read(folder);data.put("upload_error",t.message?:"Upload failed");store.write(folder,data)}catch(_:Throwable){}

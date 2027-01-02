@@ -70,5 +70,11 @@ class Api(val session:Session) {
    source.readUtf8()
   }
  }
+ suspend fun jsonCancellable(path:String,value:JSONObject):JSONObject{
+  require(path.startsWith("api/v1/")&&!path.contains("..")&&!path.contains("\\")&&!path.contains("#")&&!path.contains("\r")&&!path.contains("\n"))
+  val request=Request.Builder().url(session.address+path).header("Authorization","Bearer "+session.token).post(value.toString().toRequestBody("application/json".toMediaType())).build()
+  val raw=HttpAwait.body(client.newCall(request))
+  return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){JSONObject(raw)}
+ }
  fun json(path:String,method:String="GET",value:JSONObject?=null)=JSONObject(raw(path,method,value))
 }

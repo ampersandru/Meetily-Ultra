@@ -7,8 +7,8 @@ android {
   applicationId = "com.ampersandru.meetily.mobile"
   minSdk = 29
   targetSdk = 35
-  versionCode = 6
-  versionName = "0.5.0-alpha.6"
+  versionCode = 7
+  versionName = "0.5.0-alpha.7"
   ndk { abiFilters += "arm64-v8a" }
   externalNativeBuild { cmake { arguments += "-DTINYASR_ROOT=" + (providers.gradleProperty("tinyasrRoot").orNull ?: ""); arguments += "-DTRANSCRIBE_ROOT=" + (providers.gradleProperty("transcribeRoot").orNull ?: "") } }
  }

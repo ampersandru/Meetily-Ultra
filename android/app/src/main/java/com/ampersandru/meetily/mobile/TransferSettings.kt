@@ -9,8 +9,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.work.*
 import java.io.File
+import kotlinx.coroutines.*
 object Transfers{
  private fun prefs(context:Context)=context.getSharedPreferences("automatic-transfers",0)
+ fun deleteAudio(context:Context)=prefs(context).getBoolean("delete_audio",false)
+ fun deleteAttachments(context:Context)=prefs(context).getBoolean("delete_attachments",false)
  fun enabled(context:Context)=prefs(context).getBoolean("enabled",false)
  fun wifi(context:Context)=prefs(context).getBoolean("wifi",true)
  fun connectedWifi(context:Context):Boolean{
@@ -40,13 +43,39 @@ object Transfers{
  }
  @Composable fun Settings(context:Context){
   val prefs=remember{prefs(context)}
+  val scope=rememberCoroutineScope()
+  var cleanupBusy by remember{mutableStateOf(false)}
   Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
    Text("Automatic server transfers",style=MaterialTheme.typography.titleLarge)
-   Text("Send completed phone meetings to the signed-in server after phone post-processing. Originals remain on the phone. Manual Send now is independent of these conditions.")
+   Text("Send completed phone meetings to the signed-in server after phone post-processing. Media remains on the phone unless you enable verified cleanup below. Manual Send now is independent of these conditions.")
    for((key,label,default)in listOf(Triple("enabled","Automatically send after processing",false),Triple("wifi","Only over Wi-Fi (unmetered)",true),Triple("charging","Only while charging",false),Triple("battery","Wait when battery is low",true))){
     var checked by remember(key){mutableStateOf(prefs.getBoolean(key,default))}
     Row{Text(label,Modifier.weight(1f));Switch(checked,{checked=it;prefs.edit().putBoolean(key,it).apply()})}
    }
+   HorizontalDivider()
+   Text("Verified local cleanup",style=MaterialTheme.typography.titleMedium)
+   Text("After every uploaded asset is verified, remove only the selected local media. Transcripts and transfer receipts remain. Server copies are not deleted.")
+   for((key,label)in listOf("delete_audio" to "Delete local audio after verified upload","delete_attachments" to "Delete local attachments after verified upload")){
+    var checked by remember(key){mutableStateOf(prefs.getBoolean(key,false))}
+    Row{Text(label,Modifier.weight(1f));Switch(checked,{checked=it;prefs.edit().putBoolean(key,it).apply()})}
+   }
+   var cleanupMessage by remember{mutableStateOf("")}
+   OutlinedButton(enabled=!cleanupBusy,onClick={scope.launch{
+    cleanupBusy=true
+    try{
+    val session=Vault(context).load()
+    if(session==null||!deleteAudio(context)&&!deleteAttachments(context))cleanupMessage="Sign in and select which media to remove first"
+    else{
+     val count=withContext(Dispatchers.IO){
+      var count=0;val store=Store(context)
+      for(folder in store.folders()){val data=store.read(folder);if(data.optBoolean("uploaded")&&data.optString("destination")==ServerSync.scope(session)){CleanupWorker.queue(context,folder.name,deleteAudio(context),deleteAttachments(context));count++}}
+      count
+     }
+     cleanupMessage="Queued verification for "+count+" meetings"
+    }
+    }catch(t:Throwable){cleanupMessage=t.message?:"Cleanup could not be queued"}finally{cleanupBusy=false}
+   }}){Text("Clean up already uploaded media")}
+   if(cleanupMessage.isNotBlank())Text(cleanupMessage)
   }
  }
 }

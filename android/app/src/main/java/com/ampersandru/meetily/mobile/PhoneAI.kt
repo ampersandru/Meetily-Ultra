@@ -17,6 +17,13 @@ import java.io.File
 
 object PhoneAI {
  fun config(context:Context)=Vault(context,"phone-summary-endpoint").load()
+ suspend fun completeCancellable(config:Session,prompt:String):String{
+  val body=JSONObject().put("model",config.user).put("messages",JSONArray().put(JSONObject().put("role","user").put("content",prompt))).put("max_tokens",1600).toString()
+  val request=Request.Builder().url(config.address+"chat/completions").post(body.toRequestBody("application/json".toMediaType()))
+  if(config.token.isNotBlank())request.header("Authorization","Bearer "+config.token)
+  val raw=HttpAwait.body(Api.client.newCall(request.build()))
+  return withContext(Dispatchers.Default){JSONObject(raw).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")}
+ }
  fun complete(config:Session,prompt:String):String{
   val body=JSONObject().put("model",config.user).put("messages",JSONArray().put(JSONObject().put("role","user").put("content",prompt))).put("max_tokens",1600).toString()
   val request=Request.Builder().url(config.address+"chat/completions").post(body.toRequestBody("application/json".toMediaType()))

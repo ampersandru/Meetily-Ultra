@@ -505,3 +505,78 @@ synthetic PCM and two account fixtures; summary privacy and 25-meeting paging/
 filtering passed. Seven server voice contracts passed, including partial-match
 recovery, conflicting identities, source preference and Guest isolation. No new
 real-voice model inference fixture or physical-phone live acceptance ran here.
+
+## Alpha 7: capture controls, legacy playback and verified phone cleanup
+
+TimedWords accepts native desktop JSON-string word arrays as well as arrays and
+explicit snake/camel millisecond fields. Android start/end seconds are converted
+once. Canonical text, punctuation and saved timings remain unchanged; invalid or
+unalignable data has segment seeking rather than fabricated word times. Current
+words use light-blue highlighting and bold blue text. SpeakerHeading shares bold
+names and the desktop's unsigned name-color hash/palette, with separate timestamp
+styling in live and saved views. Unknown speaker numbers use color slots.
+
+Recording controls persist microphone/app-audio selection and optional microphone
+inclusion. CaptureSources stores up to 32 package/UID selections, upgrades the old
+single-source preference, and revalidates each UID before capture. A missing or
+changed package fails rather than broadening recording to every app. Android 14+
+requests createConfigForDefaultDisplay; the OS permission prompt remains required.
+No virtual display/video capture is created. Sources still obey Android's capture
+policies and shared-UID restrictions.
+References: https://developer.android.com/media/platform/av-capture and
+https://developer.android.com/reference/android/media/projection/MediaProjectionConfig.
+
+Combined capture owns a playback AudioRecord and a nonblocking microphone reader.
+It writes independent system.wav/microphone.wav plus the mixed audio.wav. Missing
+microphone samples are explicitly padded and counted; silencing/gaps are reported
+separately. Source energy intervals distinguish clear single-source speech from
+mixed/unknown speech without assigning identity from a channel number. Sorted
+interval lookup is logarithmic before scanning overlaps, and silence does not
+become a false source. Original source tracks are uploaded as the existing server
+system/microphone assets; server STT can process them independently. This is not
+per-app source separation. Device clock drift, Android routing/thermal behavior
+and simultaneous capture acceptance require a physical phone.
+
+Transcription, Nemotron mode and server name matching controls live in
+Transcription settings. Choice chips have explicit filled/checkmarked selections.
+The optional keep-screen-on flag belongs only to the visible live meeting window;
+it clears when leaving that screen or stopping. Stop opens that meeting while
+native workers retain ownership and finish. Account-bound verified transfer
+follows the canonical server copy, which continues polling for server processing.
+ServerSync also mirrors generated preview/action metadata without discarding the
+original phone transcript. Prior local media can play through its verified server
+copy after local cleanup.
+
+Transfers exposes separate opt-in audio/attachment cleanup and an explicit batch
+action for already uploaded phone meetings. CleanupWorker waits for any upload
+worker to finish, authenticates the original destination, reloads current server
+receipts and verifies every manifest asset. Verified server Opus lineage may map
+the current compressed hash/size to its original receipt. MediaCleanup checks
+selected local files' canonical paths, exact sizes and hashes before any removal.
+A durable receipt-bound checkpoint permits interrupted deletion to resume.
+Transcripts, transfer journals, photo indexes, models and original gallery images
+are retained. Automatic cleanup rechecks enabled preferences; account changes,
+changed files or unverified/incomplete remote assets keep remaining files intact.
+This path removes private copies only, never server assets.
+
+Interactive Ask AI now has adjacent Search/Ask AI buttons and a scrollable
+Markdown answer sheet with waiting state and Stop. HttpAwait cancels the actual
+OkHttp call when the UI job is cancelled, closed or changes accounts/libraries.
+Upstream inference providers may still finish accepted work. Response sizes and
+redirect behavior remain bounded; private server error bodies are never displayed.
+No new server endpoint or desktop build is required beyond the alpha 6 server.
+
+Remaining acceptance: real devices, source silencing, long-call drift, screen
+locking and screen-on behavior, upload interruption/Opus/cleanup on phone storage,
+and OEM permission-dialog overrides. Full desktop/mobile feature parity is still
+open; no physical-device acceptance is implied by host JVM tests.
+
+Alpha 7 qualification: assembly and all 42 JVM tests passed; lint reported zero
+errors and 39 warnings. New fixtures cover desktop JSON-string/snake-case timings,
+corrupt/missing alignment, multiple UID validation, source-buffer mixing and
+10,000-interval lookup, cleanup integrity/path/Opus/interruption guards, and
+cancellation of a real pending MockWebServer HTTP call. APK v2 signature, ZIP
+alignment, ARM64 machine type and all seven native libraries' 16 KiB load
+alignment passed. No new model inference, simultaneous hardware capture,
+screen-on or permission-dialog device test ran; those remain phone acceptance.
+Server and desktop source are unchanged in this slice.

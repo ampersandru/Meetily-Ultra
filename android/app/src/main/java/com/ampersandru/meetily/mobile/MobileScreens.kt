@@ -25,7 +25,7 @@ import java.io.File
   }
   LazyColumn(state=list,modifier=Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
    items(rows,key={it.id}){row->Card(Modifier.fillMaxWidth()){
-    Column(Modifier.padding(12.dp)){Text(row.speaker+" · "+mobileTime(row.start),modifier=Modifier.clickable{onSpeaker(row.speaker)},color=MaterialTheme.colorScheme.primary);Text(row.text)}
+    Column(Modifier.padding(12.dp)){SpeakerHeading(row.speaker,row.start){onSpeaker(row.speaker)};Text(row.text)}
    }}
    item{Text(state.partial.ifBlank{if(rows.isEmpty())"Speech will appear here…" else ""},color=MaterialTheme.colorScheme.primary)}
   }
