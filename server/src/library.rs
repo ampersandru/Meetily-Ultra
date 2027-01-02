@@ -90,7 +90,7 @@ pub(crate) async fn owned(app: &App, owner: &str, id: &str) -> Result<Meeting, A
         revision: row.get("revision"),
         group_id: row.get("group_id"),
         status: row.get("status"),
-        content: serde_json::from_str(row.get("content")).map_err(internal)?,
+        content: {let mut content=serde_json::from_str(row.get("content")).map_err(internal)?;crate::post_call::normalize_mobile_words(&mut content);content},
         assets: assets.iter().map(asset).collect(),
     })
 }

@@ -1,4 +1,5 @@
 mod tinyasr;
+mod mobile;
 mod oauth;
 mod model_catalog;
 mod admin_policy;
@@ -306,7 +307,7 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/users/{id}/enable", post(enable_user))
         .route("/api/v1/users/{id}/password", post(reset_password))
         .route("/api/v1/me/password", post(change_password))
-        .merge(library::routes())
+        .merge(library::routes()).merge(mobile::routes())
         .merge(processing::routes())
         .merge(audio_compression::routes())
         .merge(meeting_status::routes())

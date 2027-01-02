@@ -37,6 +37,7 @@ pub fn validate(profile: &Value) -> bool {
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/v1/voice-profiles", get(list))
+        .route("/api/v1/mobile/voice-match",post(mobile_match).layer(axum::extract::DefaultBodyLimit::max(512000)))
         .route("/api/v1/voice-profiles/admit", post(admit_enroll))
         .route("/api/v1/voice-runtime",get(crate::voice_runtime::status).post(crate::voice_runtime::prepare))
 }
@@ -233,6 +234,20 @@ fn match_windows(vectors: &[Vec<f64>], profiles: &[Value]) -> Option<Value> {
     }
     winner
 }
+fn matching_asset(meeting:&meetily_server_client::library::Meeting)->Option<&meetily_server_client::library::Asset>{
+ if let Some(asset)=meeting.assets.iter().find(|a|a.complete&&a.kind=="system"){return Some(asset)}
+ if meeting.assets.iter().any(|a|["microphone","system"].contains(&a.kind.as_str())){return None}
+ let mut audio=meeting.assets.iter().filter(|a|a.complete&&a.kind=="audio");
+ let candidate=audio.next()?;if audio.next().is_some(){return None}Some(candidate)
+}
+fn eligible_turn(row:&Value,single_track:bool)->bool{
+ if row["speaker_assignment"]=="manual"||row["person_id"].as_str().is_some_and(|s|!s.is_empty())||row["personId"].as_str().is_some_and(|s|!s.is_empty()){return false}
+ let label=row["speaker"].as_str().unwrap_or("Guest");
+ if single_track{
+  let Some(number)=label.strip_prefix("Speaker ") else{return false};
+  !number.is_empty()&&number.bytes().all(|v|v.is_ascii_digit())
+ }else{row["source"]=="system"&&(label=="Guest"||label.starts_with("Speaker ")&&!label.contains(['+','&','/']))}
+}
 pub async fn infer(
     app: &App,
     meeting: &meetily_server_client::library::Meeting,
@@ -245,13 +260,10 @@ pub async fn infer(
     if profiles.is_empty() {
         return Err("publish_voice_profiles_before_server_matching".into());
     }
-    let Some(asset) = meeting
-        .assets
-        .iter()
-        .find(|a| a.complete && a.kind == "system")
-    else {
-        return Err("server_matching_requires_separate_system_track".into());
+    let Some(asset) = matching_asset(meeting) else {
+        return Err("server_matching_requires_diarized_audio".into());
     };
+    let single_track=asset.kind!="system";
     let began = std::time::Instant::now();
     let mut content = meeting.content.clone();
     if !content.metadata.is_object() {
@@ -265,8 +277,7 @@ pub async fn infer(
     let mut attempted = 0;
     for index in 0..content.transcripts.len() {
         let row = &content.transcripts[index];
-        let label = row["speaker"].as_str().unwrap_or("Guest");
-        if row["source"] != "system" || !(label == "Guest" || label.starts_with("Speaker ")) {
+        if !eligible_turn(row,single_track) {
             continue;
         }
         let (Some(a), Some(b)) = (
@@ -284,7 +295,7 @@ pub async fn infer(
         // Reject overlapping source turns instead of learning/matching a mixed interval.
         if content.transcripts.iter().enumerate().any(|(i, t)| {
             i != index
-                && t["source"] == "system"
+                && (single_track || t["source"] == "system")
                 && t["audio_start_time"]
                     .as_f64()
                     .zip(t["audio_end_time"].as_f64())
@@ -576,4 +587,45 @@ pub async fn enroll(
     }
     content.metadata["pending_voice_profile"] = json!({"person_id":person,"name":name,"embedding":total,"samples":count,"model":MODEL,"source_shares":shares,"expected_revision":expected_revision});
     Ok(content)
+}
+
+/// Short, explicitly selected single-speaker samples. Profiles remain account-owned
+/// on the server; only a conservative identity result returns to the phone.
+async fn mobile_match(State(app):State<App>,headers:HeaderMap,bytes:axum::body::Bytes)->Result<Json<Value>,ApiError>{
+ let(user,_)=app.authenticate(&headers).await?;
+ let pcm=meetily_tinyasr::pcm_wav(&bytes).map_err(|_|ApiError(StatusCode::BAD_REQUEST,"voice_sample_requires_pcm16_mono_16khz"))?;
+ if !(64000..=240000).contains(&pcm.len()){return Err(ApiError(StatusCode::BAD_REQUEST,"voice_sample_must_be_4_to_15_seconds"))}
+ let _permit=crate::processing::acquire_inference(&app,true).await?;
+ let profiles=profiles(&app,&user.id).await?;
+ if profiles.is_empty(){return Ok(Json(json!({"matched":false,"reason":"no_voice_profiles"})))}
+ let raw:Option<String>=sqlx::query_scalar("SELECT config FROM model_providers WHERE kind='voice' ORDER BY (id=(SELECT provider_id FROM model_defaults WHERE kind='voice')) DESC,id LIMIT 1").fetch_optional(&app.db).await.map_err(internal)?;
+ let p:crate::processing::Provider=serde_json::from_str(&raw.ok_or(ApiError(StatusCode::CONFLICT,"voice_provider_not_configured"))?).map_err(internal)?;
+ let id=uuid::Uuid::new_v4().to_string();let path=app.media.join(&id);
+ struct Sample(std::path::PathBuf);impl Drop for Sample{fn drop(&mut self){let _=std::fs::remove_file(&self.0);}}
+ let _sample=Sample(path.clone());tokio::fs::write(&path,&bytes).await.map_err(internal)?;
+ let asset=meetily_server_client::library::Asset{id,key:"mobile-sample".into(),name:"speech.wav".into(),kind:"audio".into(),size:bytes.len()as u64,sha256:String::new(),offset:bytes.len()as u64,complete:true,audio_time:None};
+ let vectors=audio_vectors(&app,&asset,0.,pcm.len()as f64/16000.,&p,&crate::processing::http().map_err(internal)?,std::time::Instant::now()).await.map_err(|e|{eprintln!("Mobile voice inference failed: {e}");ApiError(StatusCode::BAD_GATEWAY,"mobile_voice_inference_failed")})?;
+ Ok(Json(match match_windows(&vectors,&profiles){
+  Some(person)=>json!({"matched":true,"person_id":person["person_id"],"name":person["name"],"model":MODEL}),
+  None=>json!({"matched":false,"reason":"ambiguous_or_unknown_voice"})
+ }))
+}
+
+#[cfg(test)]mod mobile_contract_tests{
+ use super::*;
+ fn meeting(assets:Value)->meetily_server_client::library::Meeting{
+  serde_json::from_value(json!({"id":"m","title":"Synthetic","created_at":"now","duration_seconds":10,"revision":1,"group_id":null,"status":"ready","content":{"transcripts":[],"notes":null,"summary":null,"metadata":{}},"assets":assets})).unwrap()
+ }
+ fn asset(kind:&str,complete:bool)->Value{json!({"id":kind,"key":kind,"name":"audio.wav","kind":kind,"size":1,"sha256":"hash","offset":1,"complete":complete,"audio_time":null})}
+ #[test]fn single_track_requires_unambiguous_speaker_ranges(){
+  assert!(eligible_turn(&json!({"speaker":"Speaker 1","source":"Device audio"}),true));
+  for speaker in ["Guest","You","Alice","Speaker 1 + Speaker 2"]{assert!(!eligible_turn(&json!({"speaker":speaker}),true));}
+  assert!(!eligible_turn(&json!({"speaker":"Speaker 1","person_id":"confirmed"}),true));
+ }
+ #[test]fn separate_tracks_are_preferred_and_pending_sources_never_fall_back_to_a_mix(){
+  assert_eq!(matching_asset(&meeting(json!([asset("audio",true)]))).unwrap().kind,"audio");
+  assert_eq!(matching_asset(&meeting(json!([asset("audio",true),asset("system",true)]))).unwrap().kind,"system");
+  assert!(matching_asset(&meeting(json!([asset("audio",true),asset("system",false)]))).is_none());
+  assert!(!eligible_turn(&json!({"speaker":"Speaker 1","source":"microphone"}),false));
+ }
 }

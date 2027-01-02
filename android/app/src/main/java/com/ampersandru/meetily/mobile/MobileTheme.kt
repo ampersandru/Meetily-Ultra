@@ -1,0 +1,12 @@
+package com.ampersandru.meetily.mobile
+import androidx.compose.material3.*
+import androidx.compose.ui.graphics.Color
+fun mobileColors(theme:String):ColorScheme{
+ val light=theme=="vanilla"
+ val bg=Color(if(light)0xFFEFE8DC else if(theme=="charcoal")0xFF141211 else 0xFF0A0C10)
+ val panel=Color(if(light)0xFFFAF6EF else if(theme=="charcoal")0xFF1B1917 else 0xFF0F1218)
+ val raised=Color(if(light)0xFFE8DFD0 else if(theme=="charcoal")0xFF262321 else 0xFF181D27)
+ val ink=Color(if(light)0xFF2A2319 else if(theme=="charcoal")0xFFF0EDE9 else 0xFFE6EDF5)
+ val accent=Color(if(light)0xFF2F5ECF else if(theme=="charcoal")0xFFDE8462 else if(theme=="deep-night")0xFF79ABF8 else 0xFF3B7CF0)
+ return (if(light)lightColorScheme()else darkColorScheme()).copy(primary=accent,secondary=accent,background=bg,onBackground=ink,surface=panel,onSurface=ink,surfaceVariant=raised,onSurfaceVariant=ink,primaryContainer=raised,onPrimaryContainer=accent,secondaryContainer=raised,onSecondaryContainer=accent,tertiaryContainer=raised,surfaceContainer=panel,surfaceContainerHighest=raised,surfaceContainerHigh=raised,surfaceContainerLow=panel,surfaceContainerLowest=bg)
+}

@@ -12,7 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-@Composable fun LiveTranscript(state:RecordingState,modifier:Modifier=Modifier){
+@Composable fun LiveTranscript(state:RecordingState,modifier:Modifier=Modifier,onSpeaker:(String)->Unit={}){
  val list=rememberLazyListState()
  var follow by remember{mutableStateOf(true)}
  LaunchedEffect(state.rows.size,state.partial,state.rows.lastOrNull()?.speaker,follow){
@@ -24,7 +24,7 @@ import java.io.File
   }
   LazyColumn(state=list,modifier=Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
    items(state.rows,key={it.id}){row->Card(Modifier.fillMaxWidth()){
-    Column(Modifier.padding(12.dp)){Text(row.speaker+" · "+mobileTime(row.start),color=MaterialTheme.colorScheme.primary);Text(row.text)}
+    Column(Modifier.padding(12.dp)){Text(row.speaker+" · "+mobileTime(row.start),modifier=Modifier.clickable{onSpeaker(row.speaker)},color=MaterialTheme.colorScheme.primary);Text(row.text)}
    }}
    item{Text(state.partial.ifBlank{if(state.rows.isEmpty())"Speech will appear here…" else ""},color=MaterialTheme.colorScheme.primary)}
   }

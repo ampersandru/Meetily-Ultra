@@ -42,6 +42,7 @@ class RefineWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
    // Preserve the old transcript if the model rejects a later chunk.
    if(rows.length()==0)error("No speech recognized. Existing transcript kept.")
    File(folder,"transcript-before-refine.json").writeText(data.optJSONArray("transcripts")?.toString()?:"[]")
+   SpeakerNames.project(rows,data.optJSONArray("transcripts")?:JSONArray())
    data.put("transcripts",rows).put("transcription_complete",true).put("engine",engineId);store.write(folder,data)
    Result.success()
   }catch(t:Throwable){Result.failure(workDataOf("message" to (t.message?:"Transcription failed")))}

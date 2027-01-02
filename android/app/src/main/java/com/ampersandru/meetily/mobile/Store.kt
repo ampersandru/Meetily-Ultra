@@ -11,14 +11,16 @@ import java.nio.ByteOrder
 import java.util.UUID
 
 class Store(val context:Context) {
+ companion object{private val journalLock=Any()}
  val root=File(context.filesDir,"meetings").apply{mkdirs()}
  fun create():File {
   val folder=File(root,UUID.randomUUID().toString()).apply{mkdir()}
   write(folder,JSONObject().put("id",folder.name).put("title","New meeting").put("created",java.time.Instant.now().toString()).put("state","recording").put("samples",0).put("transcripts",JSONArray()))
   return folder
  }
- fun read(folder:File)=AtomicFile(File(folder,"meeting.json")).openRead().bufferedReader().use{JSONObject(it.readText())}
- @Synchronized fun write(folder:File,data:JSONObject) {
+ fun read(folder:File)=synchronized(journalLock){AtomicFile(File(folder,"meeting.json")).openRead().bufferedReader().use{JSONObject(it.readText())}}
+ fun update(folder:File,change:(JSONObject)->JSONObject)=synchronized(journalLock){val next=change(read(folder));write(folder,next);next}
+ fun write(folder:File,data:JSONObject)=synchronized(journalLock) {
   val file=AtomicFile(File(folder,"meeting.json"))
   val output=file.startWrite()
   try {output.write(data.toString().toByteArray());file.finishWrite(output)}catch(t:Throwable){file.failWrite(output);throw t}

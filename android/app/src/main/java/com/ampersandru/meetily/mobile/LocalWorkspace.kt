@@ -16,9 +16,11 @@ class LocalWorkspace(private val context:Context){
   try{out.write(value.toString().toByteArray());atomic.finishWrite(out)}catch(t:Throwable){atomic.failWrite(out);throw t}
  }
  fun groups():List<JSONObject> = synchronized(lock){val rows=read().getJSONArray("groups");(0 until rows.length()).map{rows.getJSONObject(it)}}
- fun create(kind:String,name:String){
+ fun create(kind:String,name:String):String{
+  val id=UUID.randomUUID().toString()
   require(kind in listOf("groups","contacts")&&name.isNotBlank())
-  mutate{data->data.getJSONArray(kind).put(JSONObject().put("id",UUID.randomUUID().toString()).put("name",name.trim()).put("data",JSONObject().put("display_name",name.trim())).put("meeting_ids",JSONArray()))}
+  mutate{data->data.getJSONArray(kind).put(JSONObject().put("id",id).put("name",name.trim()).put("data",JSONObject().put("display_name",name.trim())).put("meeting_ids",JSONArray()))}
+  return id
  }
  fun assign(groupId:String,meeting:String){
   mutate{data->val rows=data.getJSONArray("groups");for(i in 0 until rows.length()){val row=rows.getJSONObject(i);if(row.getString("id")==groupId){val ids=row.getJSONArray("meeting_ids");if((0 until ids.length()).none{ids.getString(it)==meeting})ids.put(meeting)}}}

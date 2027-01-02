@@ -390,3 +390,57 @@ server processing starts after verified transfer. No automatic deletion is added
 Camera/photos and the new navigation, server contact/action views, live backlog
 behavior and mixed task routing still need real-phone/server acceptance. The APK
 does not claim on-device LLM, server voice-profile matching or full desktop parity.
+
+## Alpha 5: transcript-only summaries, canonical copies and mobile playback
+
+ServerSummaryWorker sends transcript/metadata to authenticated POST
+/api/v1/mobile/summary. The server reuses its selected summary LLM and contact/
+action parsing, returns a source hash, summary and generated metadata, and creates
+no library meeting or assets. The phone commits only if the account and transcript
+snapshot still match. Partial transcripts require saved-audio completion first.
+A server lacking this route reports an update requirement; it never falls back
+to uploading audio. PhoneAI's direct endpoint worker also checks the transcript
+snapshot before committing. This requires an updated server image.
+
+Verified transfers schedule account-bound ServerSyncWorker refreshes. Opening a
+transferred phone source follows its editable canonical server meeting; that view
+polls while foregrounded for server title/summary changes. Offline fetch errors
+retain the phone source and report an error. Original audio is retained.
+
+Automatic transfers are opt-in. WorkManager owns post-call refinement followed
+by verified transfer, bound to the original server account. Charging, unmetered
+Wi-Fi and battery-not-low conditions apply to automatic upload only; manual Send
+now remains available. No automatic deletion or live server profile matching is
+claimed.
+
+Playback owns one Activity-scoped MediaPlayer, audio focus and a 200 ms state
+ticker. The shared bottom player provides seek, play/pause, ten-second skips and
+speed while browsing sections. Release occurs on Activity destruction/account
+change. Background notification/MediaSession playback is still open. TimedWords
+projects phone seconds into native milliseconds once and aligns clicks to the
+canonical text without rewriting it. Missing/segment-only alignment falls back
+to segment seeking. New uploads carry native word timing; legacy Android server
+meetings receive an idempotent read projection.
+
+SpeakerPicker selects existing account contacts or creates a contact. Explicit
+assignments preserve capture provenance, words and timestamps and survive later
+speaker projection where the temporal assignment is unambiguous. Live assignment
+is queued to the recording inference owner, never the capture callback.
+
+Phone VoiceMatchWorker sends at most three short non-overlapping speech samples
+per anonymous speaker to authenticated POST /api/v1/mobile/voice-match.
+The account's profiles and model remain on the server; no vectors return to the
+phone. Existing consistency/margin checks apply, manual identities are protected,
+and ambiguous matches remain anonymous. Server inference also accepts a sole
+completed diarized audio track when independent source tracks do not exist; it
+never falls back from pending independent tracks to a mixture.
+
+Qualification: 20 JVM tests passed, including synthetic timing, stale summary,
+contact provenance and canonical mirror tests; Android assembly and lint passed.
+The server HTTP test used an isolated database, local mock LLM and synthetic PCM
+WAV: authentication, transcript-only summary/no library import, and no-profile
+voice response passed. Three synthetic server contracts cover single-track
+eligibility/source precedence and legacy word timing. These do not establish
+real voice recognition quality, phone audio-focus behavior, OEM background
+survival or thermal performance. Accept those on a physical phone and updated
+server. The app remains an alpha, not full desktop parity.

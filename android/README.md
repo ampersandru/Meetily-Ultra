@@ -154,3 +154,18 @@ No connected Android device was available during initial implementation.
 Test mic permission, recording with screen locked, Stop from notification,
 source silencing, playback, model download/recognition, network loss and
 same-account upload recovery on an actual phone before relying on recordings.
+
+## Alpha 5 testing
+
+Generate summary now sends only transcript context to the configured Meetily
+server LLM; it does not require audio transfer. Deploy the matching server source
+first. Transfers are a separate manual or opt-in automatic action in Settings.
+Automatic upload can wait for charging, unmetered Wi-Fi and sufficient battery.
+Transferred meetings open the editable server copy and refresh its generated
+title/summary.
+
+The bottom player supports ten-second skips, speed and timestamp/word seeking.
+Transcript, Summary, Files and Actions have separate panels. Speaker labels open
+contact selection; the saved-phone voice action sends short speech samples to
+server-owned profiles. See docs/ANDROID_APP_PLAN.md for contracts, privacy/data
+flow, test evidence and remaining physical-device acceptance.

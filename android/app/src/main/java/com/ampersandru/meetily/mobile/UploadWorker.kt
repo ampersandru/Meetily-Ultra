@@ -16,6 +16,7 @@ class UploadWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
   val id=inputData.getString("id")?:return@withContext Result.failure()
   val store=Store(applicationContext);val folder=store.folder(id)
   try {
+   if(inputData.getBoolean("automatic",false)&&Transfers.wifi(applicationContext)&&!Transfers.connectedWifi(applicationContext))return@withContext Result.retry()
    val session=Vault(applicationContext).load()?:error("Sign in to resume upload")
    val data=store.read(folder)
    val api=Api(session)
@@ -27,7 +28,7 @@ class UploadWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
     val hash=audio.inputStream().use{stream->val digest=MessageDigest.getInstance("SHA-256");val block=ByteArray(65536);while(true){val n=stream.read(block);if(n<0)break;digest.update(block,0,n)};digest.digest().joinToString(""){"%02x".format(it)}}
     val hasTranscript=data.optBoolean("transcription_complete")&&data.optJSONArray("transcripts")?.length()?.let{it>0}==true
     JSONObject().put("recording_id","android:"+id).put("title",data.getString("title")).put("created_at",data.getString("created")).put("duration_seconds",data.optLong("samples")/16000.0)
-     .put("content",JSONObject().put("transcripts",data.optJSONArray("transcripts")?:JSONArray()).put("metadata",JSONObject().put("remote_post",data.optString("post_target")=="server"||!hasTranscript).put("remote_summary",data.optString("summary_target","server")=="server").put("remote_index",true).put("source","android").put("title_manual",data.getString("title")!="New meeting").put("annotations",data.optJSONArray("annotations")?:JSONArray()).put("recorded_speaker_turns",data.optJSONArray("speaker_turns")?:JSONArray())).put("notes",JSONObject.NULL).put("summary",data.opt("summary")?:JSONObject.NULL))
+     .put("content",JSONObject().put("transcripts",TimedWords.normalize(data.optJSONArray("transcripts")?:JSONArray())).put("metadata",JSONObject((data.optJSONObject("metadata")?:JSONObject()).toString()).put("remote_post",data.optString("post_target")=="server"||!hasTranscript).put("remote_summary",data.optString("summary_target","server")=="server").put("remote_index",true).put("source","android").put("title_manual",data.getString("title")!="New meeting").put("annotations",data.optJSONArray("annotations")?:JSONArray()).put("recorded_speaker_turns",data.optJSONArray("speaker_turns")?:JSONArray())).put("notes",JSONObject.NULL).put("summary",data.opt("summary")?:JSONObject.NULL))
      .put("assets",JSONArray().put(JSONObject().put("key","audio").put("name","audio.wav").put("kind","audio").put("size",audio.length()).put("sha256",hash)).also{assets->
       val photos=MeetingPhotos.list(folder)
       for(i in 0 until photos.length()){
@@ -62,10 +63,12 @@ class UploadWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
      api.json("api/v1/assets/$aid/finalize","POST")
     }
    }
-   val saved=api.json("api/v1/meetings/$remote/finalize","POST").getJSONArray("assets")
+   val savedMeeting=api.json("api/v1/meetings/$remote/finalize","POST")
+   val saved=savedMeeting.getJSONArray("assets")
    fun receipts(rows:JSONArray,completed:Boolean)=(0 until rows.length()).map{val row=rows.getJSONObject(it);TransferReceipt(row.getString("key"),row.getLong("size"),row.getString("sha256"),completed||row.optBoolean("complete"))}
    TransferChecks.verify(receipts(plans,true),receipts(saved,false))
-   data.put("remote",remote).put("uploaded",true).remove("upload_error");store.write(folder,data)
+   store.update(folder){val next=ServerSync.merge(it,savedMeeting);next.put("remote",remote).put("uploaded",true).remove("upload_error");next}
+   ServerSync.queue(applicationContext,id)
    Result.success(workDataOf("message" to "Verified on server"))
   }catch(t:Throwable){
    try{val data=store.read(folder);data.put("upload_error",t.message?:"Upload failed");store.write(folder,data)}catch(_:Throwable){}

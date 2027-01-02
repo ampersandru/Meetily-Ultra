@@ -26,15 +26,18 @@ class RecordingService:Service() {
   val current=MutableStateFlow(RecordingState())
   const val STOP="stop"
   const val BOOKMARK="bookmark"
+  const val ASSIGN_SPEAKER="assign-speaker"
  }
  private val stopping=AtomicBoolean(false)
  private var thread:Thread?=null
  private val markers=ConcurrentLinkedQueue<Double>()
+ private val assignments=ConcurrentLinkedQueue<Triple<String,String,String?>>()
  private var projection:MediaProjection?=null
  private var capture:AudioRecord?=null
  private var wake:PowerManager.WakeLock?=null
  override fun onBind(intent:Intent?)=null
  override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
+  if(intent?.action==ASSIGN_SPEAKER){assignments.add(Triple(intent.getStringExtra("speaker")?:"",intent.getStringExtra("name")?:"",intent.getStringExtra("person_id")));return START_NOT_STICKY}
   if(intent?.action==BOOKMARK){markers.add(current.value.seconds);return START_NOT_STICKY}
   if(intent?.action==STOP){stopping.set(true);return START_NOT_STICKY}
   if(thread!=null)return START_NOT_STICKY
@@ -70,6 +73,7 @@ class RecordingService:Service() {
   var engine:SpeechEngine?=null
   var diarizer:NemotronNative?=null;var diarizerHandle=0L;var diarizedSamples=0L;var diarizationComplete=false
   var speakerTurns=emptyList<SpeakerTurn>();var lastTurnsJson="";var processingError:String?=null
+  val manualNames=mutableMapOf<String,Pair<String,String?>>()
   val wantsSpeakers=intent.getBooleanExtra("diarize",false)
   val fastSpeakers=intent.getBooleanExtra("fast_speakers",false)
   fun publishRows(rows:JSONArray){
@@ -113,6 +117,7 @@ class RecordingService:Service() {
       val row=JSONObject().put("id",java.util.UUID.randomUUID().toString()).put("transcript",body).put("speaker",if(playback)"Device audio" else "Microphone").put("audio_start_time",w.getJSONObject(0).optDouble("start",0.0)).put("audio_end_time",w.getJSONObject(w.length()-1).optDouble("end",0.0)).put("words",w)
       row.put("source",if(playback)"Device audio" else "Microphone")
       row.put("speaker",TurnAttribution.label(row.optDouble("audio_start_time"),row.optDouble("audio_end_time"),row.getString("speaker"),speakerTurns))
+      manualNames[row.optString("speaker")]?.let{(name,id)->row.put("speaker",name).put("speaker_assignment","manual");if(id!=null)row.put("person_id",id)}
       synchronized(data){words.put(row);data.put("transcripts",words);store.write(folder,data)}
       publishRows(words)
       current.update{it.copy(partial="")}
@@ -128,7 +133,7 @@ class RecordingService:Service() {
   }
   current.value=RecordingState(folder.name,true,message="Recording")
   try {
-   synchronized(data){data.put("source",if(playback)"Device audio" else "Microphone").put("engine",if(intent.getStringExtra("transcription_target")=="server")"server" else engineId).put("transcription_target",intent.getStringExtra("transcription_target")?:"phone").put("transcription_complete",false).put("post_target",intent.getStringExtra("post_target")?:"phone").put("summary_target",intent.getStringExtra("summary_target")?:"server");store.write(folder,data)}
+   synchronized(data){data.put("source",if(playback)"Device audio" else "Microphone").put("engine",if(intent.getStringExtra("transcription_target")=="server")"server" else engineId).put("transcription_target",intent.getStringExtra("transcription_target")?:"phone").put("transcription_complete",false).put("post_target",intent.getStringExtra("post_target")?:"phone").put("summary_target",intent.getStringExtra("summary_target")?:"server").put("post_engine",intent.getStringExtra("post_engine")?:"tinyasr").put("language",intent.getStringExtra("language")?:"en");store.write(folder,data)}
    if(wantsTranscript||wantsSpeakers){
     asr.execute{
      try {
@@ -146,6 +151,12 @@ class RecordingService:Service() {
       // One disk cursor owns continuous audio. Slow inference increases visible
       // latency, never a bounded-queue overflow or a compressed/gapped timeline.
       while(!captureDone.get()||consumed<available.get()){
+       while(true){
+        val command=assignments.poll()?:break
+        for(key in manualNames.keys.toList())if(manualNames[key]?.first==command.first)manualNames[key]=command.second to command.third
+        manualNames[command.first]=command.second to command.third
+        synchronized(data){SpeakerNames.assign(data,command.first,command.second,command.third);store.write(folder,data);publishRows(data.optJSONArray("transcripts")?:JSONArray())}
+       }
        val count=minOf(16000L,available.get()-consumed).toInt()
        if(count<=0){Thread.sleep(30);continue}
        val pcm=WavTail.read(spool,consumed,available.get())
@@ -248,6 +259,7 @@ class RecordingService:Service() {
     if(ownsEngine){NativeJobs.slot.release();ownsEngine=false}
     synchronized(data){if(data.optString("state")!="interrupted")data.put("state","saved");store.write(folder,data)}
     current.update{it.copy(running=false,message="Saved on this phone")}
+    runCatching{Transfers.afterProcessing(this,folder.name)}.onFailure{current.update{state->state.copy(message="Saved; automatic transfer could not be queued")}}
    }finally{
     if(ownsEngine){NativeJobs.slot.release();ownsEngine=false}
     wake?.let{if(it.isHeld)it.release()}

@@ -974,3 +974,33 @@ mod owner_shape_tests {
   }app.close().await;
  }
 }
+
+/// Known Android alpha schema used seconds; native/web clients expect milliseconds.
+/// Project it at read time as well as on new uploads, without changing any text.
+pub fn normalize_mobile_words(content:&mut Content){
+ if content.metadata["source"]!="android"{return}
+ for row in &mut content.transcripts{
+  let row_id=row["id"].as_str().unwrap_or("android").to_owned();
+  let Some(words)=row["words"].as_array_mut()else{continue};
+  for(index,word)in words.iter_mut().enumerate(){
+   if word.get("startTime").is_some(){continue}
+   if let Some((start,end))=word["start"].as_f64().zip(word["end"].as_f64()).filter(|(a,b)|a.is_finite()&&b.is_finite()&&*a>=0.&&b>=a){
+    word["startTime"]=json!((start*1000.).round());word["endTime"]=json!((end*1000.).round());
+    if word["wordID"].is_null(){word["wordID"]=json!(format!("{row_id}:word:{index}"));}
+   }
+  }
+ }
+}
+
+#[cfg(test)]
+mod mobile_word_contract {
+ use super::*;
+ #[test] fn legacy_android_words_project_once_and_preserve_text_and_source() {
+  let mut content=Content{transcripts:vec![json!({"id":"t","source":"Device audio","transcript":"Hello, world!","words":[{"text":"Hello,","start":1.2,"end":1.8}]})],notes:Value::Null,summary:Value::Null,metadata:json!({"source":"android"})};
+  normalize_mobile_words(&mut content);
+  assert_eq!(content.transcripts[0]["words"][0]["startTime"],1200.);
+  assert_eq!(content.transcripts[0]["transcript"],"Hello, world!");
+  assert_eq!(content.transcripts[0]["source"],"Device audio");
+  let once=content.transcripts.clone();normalize_mobile_words(&mut content);assert_eq!(content.transcripts,once);
+ }
+}
