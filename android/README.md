@@ -169,3 +169,18 @@ Transcript, Summary, Files and Actions have separate panels. Speaker labels open
 contact selection; the saved-phone voice action sends short speech samples to
 server-owned profiles. See docs/ANDROID_APP_PLAN.md for contracts, privacy/data
 flow, test evidence and remaining physical-device acceptance.
+
+## Alpha 6 acceptance
+
+Deploy the matching PR7 server image before testing the new meeting browser.
+In Transcription, enable Live Nemotron and Match names with server profiles;
+choose fast mode to exercise automatic buffered recovery. Saved server profiles
+and its voice model must be configured. Brief/overlapping speech alone is not
+enough to identify someone. After a clear matched turn, the same anonymous
+cluster's shorter turns should receive the name. Manual labels must remain intact.
+
+Check Summary for formatted Markdown and explicit links, and Transcript for
+word highlighting while playing, paused and seeking. All meetings shows twenty
+newest meetings per page with group/tag/title filters and sorting. Check phone
+and server libraries independently. Try a long call, screen lock, loss of network,
+a speaker-mode transition and Stop while both model workers are behind.

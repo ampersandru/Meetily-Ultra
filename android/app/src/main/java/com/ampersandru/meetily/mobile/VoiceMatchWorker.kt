@@ -16,7 +16,7 @@ class VoiceMatchWorker(context:Context,params:WorkerParameters):CoroutineWorker(
    require(!File(folder,"upload.json").exists()){"Open the server meeting to match transferred audio"}
    val rows=data.optJSONArray("transcripts")?:error("Transcribe and diarize first");val hash=TranscriptSnapshot.hash(rows)
    val names=(0 until rows.length()).map{rows.getJSONObject(it).optString("speaker")}.filter{it.matches(Regex("Speaker [1-8]"))}.distinct()
-   val matched=mutableMapOf<String,JSONObject>()
+   val matched=mutableMapOf<String,JSONObject>();val labels=VoiceLabels()
    for(name in names){
     val candidates=(0 until rows.length()).map{rows.getJSONObject(it)}.filter{r->
      val a=r.optDouble("audio_start_time",Double.NaN);val b=r.optDouble("audio_end_time",Double.NaN)
@@ -35,13 +35,12 @@ class VoiceMatchWorker(context:Context,params:WorkerParameters):CoroutineWorker(
       results.add(result)
      }finally{clip.delete()}
     }
-    if(results.isNotEmpty()&&results.all{it.optBoolean("matched")}&&results.map{it.optString("person_id")}.distinct().size==1)matched[name]=results.first()
+    if(results.isNotEmpty()&&results.all{it.optBoolean("matched")}&&results.map{it.optString("person_id")}.distinct().size==1){matched[name]=results.first();labels.vote(name,results.first())}
    }
    require(Vault(applicationContext).load()?.let{ServerSync.scope(it)}==ServerSync.scope(session)){"Account changed"}
    store.update(folder){current->
     require(TranscriptSnapshot.hash(current.optJSONArray("transcripts")?:JSONArray())==hash){"Transcript changed. Match voices again."}
-    val transcripts=current.getJSONArray("transcripts")
-    for(i in 0 until transcripts.length()){val row=transcripts.getJSONObject(i);if(row.optString("speaker_assignment").startsWith("manual")||row.optString("person_id").isNotBlank()||row.optString("personId").isNotBlank())continue;matched[row.optString("speaker")]?.let{person->row.put("speaker",person.getString("name")).put("person_id",person.getString("person_id")).put("speaker_assignment","server_voice_match_unconfirmed")}}
+    labels.apply(current.getJSONArray("transcripts"))
     current
    }
    Result.success(workDataOf("message" to ("Matched "+matched.size+" speakers · profiles stayed on server")))

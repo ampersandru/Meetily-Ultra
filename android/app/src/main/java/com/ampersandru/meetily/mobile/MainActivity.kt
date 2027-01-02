@@ -80,7 +80,7 @@ class MainActivity:ComponentActivity() {
  private val verifiedDownloads=mutableMapOf<String,Pair<String,Long>>()
  private fun startRecord(playback:Boolean,grant:Intent?=null) {
   if(RecordingService.current.value.running)return
-  val intent=Intent(this,RecordingService::class.java).putExtra("playback",playback).putExtra("transcribe",getPreferences(0).getBoolean("pending_live",false)).putExtra("language",getPreferences(0).getString("pending_language","en")).putExtra("engine",getPreferences(0).getString("pending_engine","tinyasr")).putExtra("diarize",getPreferences(0).getBoolean("live_speakers",false)).putExtra("fast_speakers",getPreferences(0).getBoolean("fast_speakers",false)).putExtra("transcription_target",getPreferences(0).getString("live_target","phone")).putExtra("post_engine",getPreferences(0).getString("post_engine","tinyasr")).putExtra("post_target",getPreferences(0).getString("post_target","phone")).putExtra("summary_target",getPreferences(0).getString("summary_target","server"))
+  val intent=Intent(this,RecordingService::class.java).putExtra("playback",playback).putExtra("transcribe",getPreferences(0).getBoolean("pending_live",false)).putExtra("language",getPreferences(0).getString("pending_language","en")).putExtra("engine",getPreferences(0).getString("pending_engine","tinyasr")).putExtra("diarize",getPreferences(0).getBoolean("live_speakers",false)).putExtra("fast_speakers",getPreferences(0).getBoolean("fast_speakers",false)).putExtra("server_voice_matching",getPreferences(0).getBoolean("server_voice_matching",false)).putExtra("transcription_target",getPreferences(0).getString("live_target","phone")).putExtra("post_engine",getPreferences(0).getString("post_engine","tinyasr")).putExtra("post_target",getPreferences(0).getString("post_target","phone")).putExtra("summary_target",getPreferences(0).getString("summary_target","server"))
   if(grant!=null)intent.putExtra("projection",grant)
   if(playback){
    val selected=getPreferences(0).getString("capture_package",null)
@@ -114,14 +114,24 @@ class MainActivity:ComponentActivity() {
  @Composable fun App() {
   var theme by remember{mutableStateOf(getPreferences(0).getString("theme",if(getPreferences(0).getBoolean("dark",false))"midnight" else "vanilla")!!)}
   val colors=mobileColors(theme)
-  MaterialTheme(colorScheme=colors,shapes=Shapes(small=RoundedCornerShape(8.dp),medium=RoundedCornerShape(12.dp),large=RoundedCornerShape(16.dp))){
+  MaterialTheme(colorScheme=colors,typography=mobileTypography(),shapes=Shapes(small=RoundedCornerShape(8.dp),medium=RoundedCornerShape(12.dp),large=RoundedCornerShape(16.dp))){
    val scope=rememberCoroutineScope()
    var session by remember{mutableStateOf(Vault(this@MainActivity).load())}
    var tab by remember{mutableStateOf(if(RecordingService.current.value.running)"Recording" else "Meetings")}
    var settingsTab by remember{mutableStateOf("Server connection")}
    var remote by remember{mutableStateOf(session!=null)}
    var groupFilter by remember{mutableStateOf<String?>(null)}
-   var nextPage by remember{mutableStateOf<String?>(null)}
+   var meetingPage by remember{mutableIntStateOf(0)}
+   var meetingTotal by remember{mutableIntStateOf(0)}
+   var meetingSort by remember{mutableStateOf("latest")}
+   var meetingQuery by remember{mutableStateOf("")}
+   var meetingTag by remember{mutableStateOf("")}
+   var filterOpen by remember{mutableStateOf(false)}
+   var meetingGroups by remember{mutableStateOf<List<JSONObject>>(emptyList())}
+   var serverVoiceMatching by remember{mutableStateOf(getPreferences(0).getBoolean("server_voice_matching",false))}
+   var highlightWords by remember{mutableStateOf(getPreferences(0).getBoolean("highlight_words",true))}
+   var hideGuest by remember{mutableStateOf(getPreferences(0).getBoolean("hide_guest",false))}
+   LaunchedEffect(session,remote){meetingPage=0;meetingGroups=withContext(Dispatchers.IO){try{if(remote&&session!=null){val data=JSONArray(Api(session!!).raw("api/v1/groups"));(0 until data.length()).map{data.getJSONObject(it)}}else LocalWorkspace(this@MainActivity).groups()}catch(_:Throwable){emptyList()}}}
    var message by remember{mutableStateOf("")}
    var busy by remember{mutableStateOf(false)}
    var items by remember{mutableStateOf<List<JSONObject>>(emptyList())}
@@ -212,9 +222,9 @@ class MainActivity:ComponentActivity() {
    },onDismiss={renameFrom=null})
    var createKind by remember{mutableStateOf<String?>(null)}
    var createName by remember{mutableStateOf("")}
-   if(createKind!=null)AlertDialog(onDismissRequest={createKind=null},title={Text("New "+if(createKind=="groups")"group" else "contact")},text={OutlinedTextField(createName,{createName=it},label={Text("Name")})},confirmButton={TextButton(onClick={
+   if(createKind!=null)AlertDialog(onDismissRequest={createKind=null},title={Text("New "+if(createKind=="groups")"group" else "contact")},text={OutlinedTextField(createName,{createName=it},label={Text("Name")})},confirmButton={TextButton(shape=RoundedCornerShape(12.dp),onClick={
     try{LocalWorkspace(this@MainActivity).create(createKind!!,createName);createKind=null;createName="";refresh++}catch(t:Throwable){message=t.message?:"Cannot save"}
-   }){Text("Create")}},dismissButton={TextButton(onClick={createKind=null}){Text("Cancel")}})
+   }){Text("Create")}},dismissButton={TextButton(shape=RoundedCornerShape(12.dp),onClick={createKind=null}){Text("Cancel")}})
 
    LaunchedEffect(appPicker){
     if(appPicker)availableApps=withContext(Dispatchers.IO){
@@ -226,11 +236,11 @@ class MainActivity:ComponentActivity() {
    if(appPicker)AlertDialog(onDismissRequest={appPicker=false},title={Text("Audio source")},text={
     Column{
      OutlinedTextField(appQuery,{appQuery=it},label={Text("Find app")})
-     TextButton(onClick={getPreferences(0).edit().remove("capture_package").remove("capture_uid").putString("capture_label","All permitted audio").apply();sourceLabel="All permitted audio";appPicker=false}){Text("All permitted audio")}
+     TextButton(shape=RoundedCornerShape(12.dp),onClick={getPreferences(0).edit().remove("capture_package").remove("capture_uid").putString("capture_label","All permitted audio").apply();sourceLabel="All permitted audio";appPicker=false}){Text("All permitted audio")}
      LazyColumn(Modifier.heightIn(max=350.dp)){
       items(availableApps.filter{it.loadLabel(packageManager).toString().contains(appQuery,true)} ){app->
        val label=app.loadLabel(packageManager).toString()
-       TextButton(onClick={
+       TextButton(shape=RoundedCornerShape(12.dp),onClick={
         val info=app.activityInfo.applicationInfo
         getPreferences(0).edit().putString("capture_package",info.packageName).putInt("capture_uid",info.uid).putString("capture_label",label).apply()
         sourceLabel=label
@@ -240,7 +250,7 @@ class MainActivity:ComponentActivity() {
       }
      }
     }
-   },confirmButton={TextButton(onClick={appPicker=false}){Text("Done")}})
+   },confirmButton={TextButton(shape=RoundedCornerShape(12.dp),onClick={appPicker=false}){Text("Done")}})
    var modelReady by remember{mutableStateOf(Models.ready(this@MainActivity))}
    val recording by RecordingService.current.collectAsState()
    val photoMessage by photoStatus.collectAsState()
@@ -252,7 +262,7 @@ class MainActivity:ComponentActivity() {
    var showActivity by remember{mutableStateOf(false)}
    if(showActivity)ModalBottomSheet(onDismissRequest={showActivity=false}){
     Column(Modifier.padding(16.dp)){
-     Row{Text("Activity",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge);TextButton(onClick={WorkManager.getInstance(this@MainActivity).pruneWork()}){Text("Clear finished")}}
+     Row{Text("Activity",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge);TextButton(shape=RoundedCornerShape(12.dp),onClick={WorkManager.getInstance(this@MainActivity).pruneWork()}){Text("Clear finished")}}
      LazyColumn(Modifier.heightIn(max=420.dp)){items(activity.sortedBy{it.state.isFinished},key={it.id}){work->
       ListItem(headlineContent={Text(work.progress.getString("message")?:work.outputData.getString("message")?:"Meeting processing")},supportingContent={Text(work.state.name.lowercase())},trailingContent={if(!work.state.isFinished)IconButton(onClick={WorkManager.getInstance(this@MainActivity).cancelWorkById(work.id)}){Icon(Icons.Outlined.Close,"Cancel task")}})
      }}
@@ -265,7 +275,7 @@ class MainActivity:ComponentActivity() {
      val api=Api(session!!)
      val data=withContext(Dispatchers.IO){
       when(tab){
-       "Meetings"->{val page=api.json("api/v1/meetings"+(groupFilter?.let{"?group="+URLEncoder.encode(it,"UTF-8")}?:""));nextPage=page.optString("next").takeIf{it.isNotBlank()&&it!="null"};page.getJSONArray("meetings")}
+       "Meetings"->{val page=api.json("api/v1/mobile/meetings?page="+meetingPage+"&sort="+meetingSort+"&q="+URLEncoder.encode(meetingQuery,"UTF-8")+"&tag="+URLEncoder.encode(meetingTag,"UTF-8")+(groupFilter?.let{"&group="+URLEncoder.encode(it,"UTF-8")} ?:""));if(session==owner&&remote)meetingTotal=page.getInt("total");page.getJSONArray("meetings")}
        "Groups"->JSONArray(api.raw("api/v1/groups"))
        "Contacts"->JSONArray(api.raw("api/v1/workspace/contacts"))
        "Search"->if(query.isBlank())JSONArray()else JSONArray(api.raw("api/v1/search","POST",JSONObject().put("query",query).put("mode",searchMode).put("includeUngrouped",true)))
@@ -275,7 +285,7 @@ class MainActivity:ComponentActivity() {
      if(session==owner&&remote)items=(0 until data.length()).map{data.getJSONObject(it)}
     }else items=withContext(Dispatchers.IO){
      val workspace=LocalWorkspace(this@MainActivity)
-     when(tab){"Meetings"->workspace.meetings(groupFilter);"Groups"->workspace.groups();"Contacts"->workspace.contacts();"Search"->workspace.search(query);else->emptyList()}
+     when(tab){"Meetings"->{val selected=MeetingBrowser.local(workspace.meetings(groupFilter),meetingQuery,meetingTag,meetingSort);meetingTotal=selected.size;selected.drop(meetingPage*20).take(20)};"Groups"->workspace.groups();"Contacts"->workspace.contacts();"Search"->workspace.search(query);else->emptyList()}
     }
    }
    LaunchedEffect(activity,localId,session){
@@ -302,48 +312,49 @@ class MainActivity:ComponentActivity() {
      }
     }
    }
-   LaunchedEffect(tab,remote,session,refresh,recording.running,groupFilter){items=emptyList();try{load()}catch(t:Throwable){message=t.message?:"Cannot load library"}}
+   LaunchedEffect(tab,remote,session,refresh,recording.running,groupFilter,meetingPage,meetingSort,meetingQuery,meetingTag){if(tab=="Meetings")delay(250);items=emptyList();try{load()}catch(t:Throwable){message=t.message?:"Cannot load library"}}
    Scaffold(
     containerColor=MaterialTheme.colorScheme.background,
     topBar={TopAppBar(title={Column{Text("Meetily Ultra",fontSize=21.sp);Text(if(remote)session?.username?:"Server" else "On this phone",fontSize=12.sp)}},actions={
-     TextButton(onClick={tab="Account";settingsTab="Server connection";detail=null;localId=null}){Text(if(remote)"Server · "+(session?.username?:"Connect") else "This phone")}
-     TextButton(onClick={tab="Account";detail=null;localId=null}){Text("Settings")}
+     TextButton(shape=RoundedCornerShape(12.dp),onClick={tab="Account";settingsTab="Server connection";detail=null;localId=null}){Text(if(remote)"Server · "+(session?.username?:"Connect") else "This phone")}
+     TextButton(shape=RoundedCornerShape(12.dp),onClick={tab="Account";detail=null;localId=null}){Text("Settings")}
     })},
     bottomBar={Column{MiniPlayer(playbackState,playbackController);NavigationBar{
      listOf("Recording","Meetings","Groups","Contacts","Search").forEach{label->NavigationBarItem(selected=tab==label,onClick={tab=label;detail=null;localId=null;groupFilter=null},icon={Icon(when(label){"Recording"->Icons.Outlined.Mic;"Meetings"->Icons.Outlined.LibraryBooks;"Groups"->Icons.Outlined.Folder;"Contacts"->Icons.Outlined.People;else->Icons.Outlined.Search},contentDescription=label)},label={Text(label)})}
     }}}
    ){padding->
     Column(Modifier.padding(padding).fillMaxSize().padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-     if(message.isNotBlank())Card(Modifier.fillMaxWidth()){Text(message,Modifier.padding(12.dp));TextButton(onClick={message=""}){Text("Dismiss")}}
+     if(message.isNotBlank())Card(Modifier.fillMaxWidth()){Text(message,Modifier.padding(12.dp));TextButton(shape=RoundedCornerShape(12.dp),onClick={message=""}){Text("Dismiss")}}
      val jobs=activity.filter{!it.state.isFinished}
-     if(activity.isNotEmpty())TextButton(onClick={showActivity=true}){Text("Activity · "+jobs.size+" active"+(jobs.firstOrNull()?.progress?.getString("message")?.let{" · "+it}.orEmpty()),maxLines=1)}
-     if(recording.running&&tab!="Recording")OutlinedButton(onClick={tab="Recording";detail=null;localId=null}){Text("● Return to call · "+formatTime(recording.seconds))}
+     if(jobs.isNotEmpty())TextButton(shape=RoundedCornerShape(12.dp),onClick={showActivity=true}){Text("Activity · "+jobs.size+" active"+(jobs.firstOrNull()?.progress?.getString("message")?.let{" · "+it}.orEmpty()),maxLines=1)}
+     if(recording.running&&tab!="Recording")OutlinedButton(shape=RoundedCornerShape(12.dp),onClick={tab="Recording";detail=null;localId=null}){Text("● Return to call · "+formatTime(recording.seconds))}
      if(tab=="Recording"){
       if(recording.running){
        Row{Text("● Recording · "+formatTime(recording.seconds),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-        TextButton(onClick={startService(Intent(this@MainActivity,RecordingService::class.java).setAction(RecordingService.STOP))}){Text("Stop")}}
+        TextButton(shape=RoundedCornerShape(12.dp),onClick={startService(Intent(this@MainActivity,RecordingService::class.java).setAction(RecordingService.STOP))}){Text("Stop")}}
        LinearProgressIndicator(progress={recording.level.coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth())
        Text(recording.message)
        if(recording.speakerStatus.isNotBlank())Text(recording.speakerStatus,style=MaterialTheme.typography.labelMedium)
        Row(Modifier.horizontalScroll(rememberScrollState())){
-        OutlinedButton(onClick={startService(Intent(this@MainActivity,RecordingService::class.java).setAction(RecordingService.BOOKMARK))}){Text("Bookmark")}
-        OutlinedButton(onClick={choosePhoto(true,recording.id,recording.seconds)}){Text("Camera")}
-        OutlinedButton(onClick={choosePhoto(false,recording.id,recording.seconds)}){Text("Add photo")}
+        OutlinedButton(shape=RoundedCornerShape(12.dp),onClick={startService(Intent(this@MainActivity,RecordingService::class.java).setAction(RecordingService.BOOKMARK))}){Text("Bookmark")}
+        OutlinedButton(shape=RoundedCornerShape(12.dp),onClick={choosePhoto(true,recording.id,recording.seconds)}){Text("Camera")}
+        OutlinedButton(shape=RoundedCornerShape(12.dp),onClick={choosePhoto(false,recording.id,recording.seconds)}){Text("Add photo")}
        }
        val photos=remember(recording.id,photoMessage){MeetingPhotos.list(Store(this@MainActivity).folder(recording.id))}
        if(photos.length()>0)Row(Modifier.horizontalScroll(rememberScrollState())){
-        for(i in 0 until photos.length()){val photo=photos.getJSONObject(i);TextButton(onClick={
+        for(i in 0 until photos.length()){val photo=photos.getJSONObject(i);TextButton(shape=RoundedCornerShape(12.dp),onClick={
          val file=File(Store(this@MainActivity).folder(recording.id),photo.getString("name"));val uri=androidx.core.content.FileProvider.getUriForFile(this@MainActivity,packageName+".files",file)
          startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"image/jpeg").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         }){Text("Photo · "+mobileTime(photo.optDouble("audio_time")))}}
        }
-       LiveTranscript(recording,Modifier.weight(1f),onSpeaker={renameFrom=it})
+       if(recording.voiceStatus.isNotBlank())Text(recording.voiceStatus,style=MaterialTheme.typography.bodySmall)
+       LiveTranscript(recording,Modifier.weight(1f),hideGuest=hideGuest,onSpeaker={renameFrom=it})
       }else{
        Text("New recording",style=MaterialTheme.typography.headlineMedium)
        Text("Capture audio, follow the transcript and save moments from your meeting.")
        Row{FilterChip(selected=!playback,onClick={playback=false},label={Text("Microphone")});Spacer(Modifier.width(8.dp));FilterChip(selected=playback,onClick={playback=true},label={Text("App audio")})}
        if(playback){
-        OutlinedButton(onClick={appPicker=true}){Text("Audio source · "+sourceLabel)}
+        OutlinedButton(shape=RoundedCornerShape(12.dp),onClick={appPicker=true}){Text("Audio source · "+sourceLabel)}
         Text("Android sharing grants permission. Choose the app above to filter audio. Apps may block capture.")
        }
        Row{Checkbox(checked=live,onCheckedChange={live=it;getPreferences(0).edit().putBoolean("live_transcript",it).apply()});Text("Live transcript · "+if(liveTarget=="server")"Server" else liveEngine)}
@@ -352,9 +363,17 @@ class MainActivity:ComponentActivity() {
         Row{FilterChip(selected=!fastSpeakers,onClick={fastSpeakers=false;getPreferences(0).edit().putBoolean("fast_speakers",false).apply()},label={Text("Buffered · ~30 s")});FilterChip(selected=fastSpeakers,onClick={fastSpeakers=true;getPreferences(0).edit().putBoolean("fast_speakers",true).apply()},label={Text("Fast · ~1 s")})}
         Text("Buffered labels reduce CPU work. Fast mode may increase processing delay and heat. Audio remains saved.",style=MaterialTheme.typography.bodySmall)
        }
-       Button(enabled=!busy&&(!live||if(liveTarget=="server")session!=null else Models.ready(this@MainActivity,liveEngine))&&!recording.message.startsWith("Finishing"),onClick={wantsLive=live;wantsEngine=liveEngine;language=lang;record(playback)}){Text("● Start recording")}
-       TextButton(onClick={tab="Account";settingsTab="Transcription"}){Text("Transcription & model settings")}
-       if(recording.id.isNotBlank())OutlinedButton(onClick={localId=recording.id;detail=Store(this@MainActivity).read(Store(this@MainActivity).folder(recording.id));tab="Meetings";remote=false}){Text("Open saved meeting")}
+       if(liveSpeakers)Row{Switch(checked=serverVoiceMatching,enabled=session!=null,onCheckedChange={serverVoiceMatching=it;getPreferences(0).edit().putBoolean("server_voice_matching",it).apply()});Text("Match names using server voice profiles")}
+       if(serverVoiceMatching)Text("Short clear speech samples go to your signed-in server. Voice profiles stay there.",style=MaterialTheme.typography.bodySmall)
+       OutlinedCard(Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp)){
+        Row(Modifier.padding(12.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+         FilledIconButton(modifier=Modifier.size(56.dp),colors=IconButtonDefaults.filledIconButtonColors(containerColor=Color(0xFFEF4444),contentColor=Color.White),enabled=!busy&&(!live||if(liveTarget=="server")session!=null else Models.ready(this@MainActivity,liveEngine))&&!recording.message.startsWith("Finishing"),onClick={wantsLive=live;wantsEngine=liveEngine;language=lang;record(playback)}){Icon(Icons.Outlined.Mic,"Start recording")}
+         Column(Modifier.weight(1f)){Text("Start recording",style=MaterialTheme.typography.titleMedium);Text(if(playback)sourceLabel else "Microphone",style=MaterialTheme.typography.labelSmall,maxLines=1)}
+         IconButton(onClick={tab="Account";settingsTab="Transcription"}){Icon(Icons.Outlined.Tune,"Recording settings")}
+        }
+       }
+       TextButton(shape=RoundedCornerShape(12.dp),onClick={tab="Account";settingsTab="Transcription"}){Text("Transcription & model settings")}
+       if(recording.id.isNotBlank())OutlinedButton(shape=RoundedCornerShape(12.dp),onClick={localId=recording.id;detail=Store(this@MainActivity).read(Store(this@MainActivity).folder(recording.id));tab="Meetings";remote=false}){Text("Open saved meeting")}
       }
      }else if(tab=="Account"){
 
@@ -364,6 +383,7 @@ class MainActivity:ComponentActivity() {
 
        if(settingsTab=="Server connection")item{Row{FilterChip(selected=!remote,onClick={remote=false;detail=null},label={Text("Library: This phone")});Spacer(Modifier.width(10.dp));FilterChip(selected=remote,onClick={remote=true;detail=null},label={Text("Library: Meetily Server")})}}
        if(settingsTab=="General"){
+        item{TextButton(shape=RoundedCornerShape(12.dp),onClick={showActivity=true}){Icon(Icons.Outlined.History,null);Text("Processing history")}}
         item{Text("Theme",style=MaterialTheme.typography.titleMedium);Row(Modifier.horizontalScroll(rememberScrollState())){listOf("midnight","vanilla","charcoal","deep-night").forEach{id->FilterChip(selected=theme==id,onClick={theme=id;getPreferences(0).edit().putString("theme",id).apply()},label={Text(id.replace('-',' '))})}}}
         item{
          var name by remember{mutableStateOf(getPreferences(0).getString("your_name","")!!)}
@@ -377,6 +397,14 @@ class MainActivity:ComponentActivity() {
          Text(used)
         }
        }
+       if(settingsTab=="General")item{OutlinedCard{
+        Column(Modifier.padding(12.dp)){
+         Text("Transcript display",style=MaterialTheme.typography.titleMedium)
+         Row{Text("Highlight words during playback",Modifier.weight(1f));Switch(highlightWords,{highlightWords=it;getPreferences(0).edit().putBoolean("highlight_words",it).apply()})}
+         Row{Text("Hide Guest segments",Modifier.weight(1f));Switch(hideGuest,{hideGuest=it;getPreferences(0).edit().putBoolean("hide_guest",it).apply()})}
+         Text("Guest lines are unassigned speech and may include brief background or overlapping speech. Hiding changes display only.",style=MaterialTheme.typography.bodySmall)
+        }
+       }}
        if(settingsTab=="Transcription"){
        item{Text("Processing location is independent of the library shown. Choose phone transcription and server summaries below if desired.")}
        item{Text("Live transcription");Row{listOf("phone","server").forEach{target->FilterChip(selected=liveTarget==target,onClick={liveTarget=target;getPreferences(0).edit().putString("live_target",target).apply()},label={Text(if(target=="phone")"This phone" else "Meetily Server")})}}}
@@ -389,18 +417,27 @@ class MainActivity:ComponentActivity() {
        item{OutlinedTextField(lang,{lang=it.trim().lowercase()},label={Text("Language code (for TinyASR / Cohere)")},supportingText={Text("TinyASR en/ru/uk. Cohere en/fr/de/es/it/pt/el/nl/pl/ar/ja/ko/zh/vi. Parakeet detects its language.")})}
        }
        }
+       if(settingsTab=="Transcription")item{OutlinedCard{
+        Column(Modifier.padding(12.dp)){
+         Text("Speaker identification",style=MaterialTheme.typography.titleMedium)
+         Row{Text("Live Nemotron on this phone",Modifier.weight(1f));Switch(liveSpeakers,{liveSpeakers=it;getPreferences(0).edit().putBoolean("live_speakers",it).apply()},enabled=EngineModels.ready(this@MainActivity,"nemotron"))}
+         Row{Text("Fast mode (auto-switches to buffered if behind)",Modifier.weight(1f));Switch(fastSpeakers,{fastSpeakers=it;getPreferences(0).edit().putBoolean("fast_speakers",it).apply()})}
+         Row{Text("Match names with server profiles",Modifier.weight(1f));Switch(serverVoiceMatching,{serverVoiceMatching=it;getPreferences(0).edit().putBoolean("server_voice_matching",it).apply()},enabled=session!=null)}
+         Text("Transcription and Nemotron have independent workers. Server name matching sends bounded speech samples; it never downloads your profiles. It requires a configured server voice model, saved profiles and at least four seconds of clear single-speaker speech.",style=MaterialTheme.typography.bodySmall)
+        }
+       }}
        if(settingsTab=="Local models"){
        items(listOf("parakeet","cohere","nemotron")){id->
         val ready=Models.ready(this@MainActivity,id)
         val modelJobs=activity.filter{it.tags.contains("model-"+id)&&!it.state.isFinished}
-        OutlinedButton(enabled=!busy&&!recording.running&&modelJobs.isEmpty(),onClick={
+        OutlinedButton(shape=RoundedCornerShape(12.dp),enabled=!busy&&!recording.running&&modelJobs.isEmpty(),onClick={
          val task=OneTimeWorkRequestBuilder<ModelDownloadWorker>().addTag("meetily").addTag("model-"+id).setInputData(workDataOf("engine" to id))
           .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
          WorkManager.getInstance(this@MainActivity).enqueueUniqueWork("model-"+id,ExistingWorkPolicy.KEEP,task)
          message="Model download queued. Keep at least 1.5 GB of storage free."
         }){Text(if(ready)"Verify / download "+id else "Download "+id+if(id=="parakeet")" · 672 MB" else if(id=="cohere")" Nano · 528 MB" else " diarization · 109 MB")}
        }
-       item{Button(enabled=!busy&&!recording.running,onClick={action{withContext(Dispatchers.IO){Models.download(this@MainActivity){text->runOnUiThread{message=text}}};modelReady=Models.ready(this@MainActivity)}}){Text(if(modelReady)"Verify / download TinyASR" else "Download TinyASR · 35 MB")}}
+       item{Button(shape=RoundedCornerShape(12.dp),enabled=!busy&&!recording.running,onClick={action{withContext(Dispatchers.IO){Models.download(this@MainActivity){text->runOnUiThread{message=text}}};modelReady=Models.ready(this@MainActivity)}}){Text(if(modelReady)"Verify / download TinyASR" else "Download TinyASR · 35 MB")}}
        }
        if(settingsTab=="Server connection"){
        if(session==null){
@@ -409,7 +446,7 @@ class MainActivity:ComponentActivity() {
         }},onBrowser={address->action{session=withContext(Dispatchers.IO){BrowserLogin.signIn(this@MainActivity,address)};Vault(this@MainActivity).save(session);remote=true;message="Connected"}})}
        }else{
         item{Text("Signed in as "+session!!.username+"\n"+session!!.address)}
-        item{Button(enabled=!busy&&!recording.running,onClick={action{
+        item{Button(shape=RoundedCornerShape(12.dp),enabled=!busy&&!recording.running,onClick={action{
          try{withContext(Dispatchers.IO){Api(session!!).raw("api/v1/session","DELETE")}}finally{Vault(this@MainActivity).save(null);session=null;remote=false;items=emptyList();detail=null;message="Signed out"}
         }}){Text("Sign out")}}
        }
@@ -427,8 +464,10 @@ class MainActivity:ComponentActivity() {
       val selected=detail!!
       val folder=localId?.let{Store(this@MainActivity).folder(it)}
       val content=if(folder!=null)selected else selected.optJSONObject("content")?:JSONObject()
-      LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)){
-       item{TextButton(onClick={detail=null;localId=null}){Text("‹ Back")};Text(selected.optString("title","Meeting"),style=MaterialTheme.typography.headlineSmall)}
+      val detailList=rememberLazyListState()
+      LaunchedEffect(selected.optString("id"),meetingPanel){detailList.scrollToItem(0)}
+      LazyColumn(state=detailList,verticalArrangement=Arrangement.spacedBy(10.dp)){
+       item{TextButton(shape=RoundedCornerShape(12.dp),onClick={detail=null;localId=null}){Text("‹ Back")};Text(selected.optString("title","Meeting"),style=MaterialTheme.typography.headlineSmall)}
        if(selected.has("_contact"))item{
         val contact=selected.getJSONObject("_contact")
         for(key in listOf("display_name","name","email","phone","company","role","jobTitle","notes")){
@@ -440,43 +479,43 @@ class MainActivity:ComponentActivity() {
         val name=selected.getJSONObject("_contact").optString("display_name")
         val related=LocalWorkspace(this@MainActivity).meetings().filter{m->val rows=m.optJSONArray("transcripts")?:JSONArray();(0 until rows.length()).any{rows.getJSONObject(it).optString("speaker").equals(name,true)}}
         item{Text("Meetings together · "+related.size,style=MaterialTheme.typography.titleMedium)}
-        items(related){meeting->TextButton(onClick={localId=meeting.getString("id");detail=meeting;tab="Meetings"}){Text(meeting.optString("title"))}}
+        items(related){meeting->TextButton(shape=RoundedCornerShape(12.dp),onClick={localId=meeting.getString("id");detail=meeting;tab="Meetings"}){Text(meeting.optString("title"))}}
        }
        val groupMeetings=selected.optJSONArray("_meetings")?:JSONArray()
        if(selected.has("_group")||selected.has("_contact")&&remote){
         item{Text((if(selected.has("_contact"))"Meetings together · " else "Group dashboard · ")+groupMeetings.length()+" recent meetings",style=MaterialTheme.typography.titleMedium)}
-        items(groupMeetings.length()){i->val meeting=groupMeetings.getJSONObject(i);TextButton(onClick={action{detail=withContext(Dispatchers.IO){Api(session!!).json("api/v1/meetings/"+meeting.getString("id"))}}}){Text(meeting.optString("title"))}}
-        if(selected.has("_group"))item{OutlinedButton(onClick={groupFilter=selected.getString("_group");tab="Meetings";detail=null}){Text("View all group meetings")}}
+        items(groupMeetings.length()){i->val meeting=groupMeetings.getJSONObject(i);TextButton(shape=RoundedCornerShape(12.dp),onClick={action{detail=withContext(Dispatchers.IO){Api(session!!).json("api/v1/meetings/"+meeting.getString("id"))}}}){Text(meeting.optString("title"))}}
+        if(selected.has("_group"))item{OutlinedButton(shape=RoundedCornerShape(12.dp),onClick={groupFilter=selected.getString("_group");tab="Meetings";detail=null}){Text("View all group meetings")}}
        }
        val actions=selected.optJSONArray("_actions")?:JSONArray()
        if(actions.length()>0)item{Text("Action items",style=MaterialTheme.typography.titleLarge)}
        items(actions.length()){i->val actionItem=actions.getJSONObject(i);Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Text(actionItem.optString("text",actionItem.optString("title")));Text(actionItem.optString("personName",actionItem.optString("ownerLabel"))+" · "+actionItem.optString("meetingTitle"),style=MaterialTheme.typography.labelMedium)
-        if(remote)Row{TextButton(enabled=!busy,onClick={action{withContext(Dispatchers.IO){RemoteLibrary.toggleAction(Api(session!!),actionItem)};actionItem.put("done",!actionItem.optBoolean("done"));detail=JSONObject(selected.toString())}}){Text(if(actionItem.optBoolean("done"))"Reopen" else "Mark complete")}
-        TextButton(onClick={action{detail=withContext(Dispatchers.IO){Api(session!!).json("api/v1/meetings/"+actionItem.getString("meetingId"))};localId=null}}){Text("Open meeting")}}}}}
+        if(remote)Row{TextButton(shape=RoundedCornerShape(12.dp),enabled=!busy,onClick={action{withContext(Dispatchers.IO){RemoteLibrary.toggleAction(Api(session!!),actionItem)};actionItem.put("done",!actionItem.optBoolean("done"));detail=JSONObject(selected.toString())}}){Text(if(actionItem.optBoolean("done"))"Reopen" else "Mark complete")}
+        TextButton(shape=RoundedCornerShape(12.dp),onClick={action{detail=withContext(Dispatchers.IO){Api(session!!).json("api/v1/meetings/"+actionItem.getString("meetingId"))};localId=null}}){Text("Open meeting")}}}}}
        if(selected.has("content")||folder!=null)item{Row(Modifier.horizontalScroll(rememberScrollState())){for(section in listOf("Transcript","Summary","Files","Actions"))FilterChip(selected=meetingPanel==section,onClick={meetingPanel=section},label={Text(section)})}}
        if(!selected.has("_contact")&&!selected.has("_group"))item{Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-        Button(enabled=!busy,onClick={action{
+        Button(shape=RoundedCornerShape(12.dp),enabled=!busy,onClick={action{
          val audio=if(folder!=null)File(folder,"audio.wav")else withContext(Dispatchers.IO){downloadAudio(Api(session!!),selected)}
          playbackController.open(audio,selected.optString("title"),(if(folder!=null)"phone:" else session?.let{ServerSync.scope(it)}+":")+selected.optString("id"))
         }}){Text("Play audio")}
-        OutlinedButton(onClick={playbackController.pause()}){Text("Pause")}
+
        }}
        if(folder==null&&selected.has("content")&&meetingPanel=="Actions"){
         item{
          var title by remember(selected.optString("id"),selected.optLong("revision")){mutableStateOf(selected.optString("title"))}
          OutlinedTextField(title,{title=it},label={Text("Meeting title")},modifier=Modifier.fillMaxWidth())
-         if(title!=selected.optString("title"))TextButton(enabled=!busy,onClick={action{
+         if(title!=selected.optString("title"))TextButton(shape=RoundedCornerShape(12.dp),enabled=!busy,onClick={action{
           detail=withContext(Dispatchers.IO){Api(session!!).json("api/v1/meetings/"+selected.getString("id"),"PUT",JSONObject().put("revision",selected.getLong("revision")).put("title",title).put("group_id",selected.opt("group_id")?:JSONObject.NULL).put("content",selected.getJSONObject("content")))}
          }}){Text("Save title")}
         }
         item{Row(Modifier.horizontalScroll(rememberScrollState())){for((kind,label)in listOf("summary" to "Summarize","stt" to "Transcribe","voice" to "Match voices","embed" to "Index")){
-         OutlinedButton(enabled=!busy,onClick={action{withContext(Dispatchers.IO){Api(session!!).json("api/v1/meetings/"+selected.getString("id")+"/jobs","POST",JSONObject().put("kind",kind).put("revision",selected.getLong("revision")))};message=label+" queued on server"}}){Text(label)}
+         OutlinedButton(shape=RoundedCornerShape(12.dp),enabled=!busy,onClick={action{withContext(Dispatchers.IO){Api(session!!).json("api/v1/meetings/"+selected.getString("id")+"/jobs","POST",JSONObject().put("kind",kind).put("revision",selected.getLong("revision")))};message=label+" queued on server"}}){Text(label)}
         }}}
        }
        if(folder!=null&&meetingPanel=="Actions"){
         item{OutlinedTextField(value=selected.optString("title"),onValueChange={value->val next=JSONObject(selected.toString()).put("title",value).put("ai_title",false);Store(this@MainActivity).write(folder,next);detail=next},label={Text("Meeting title")},modifier=Modifier.fillMaxWidth(),enabled=!File(folder,"upload.json").exists()&&jobs.isEmpty()&&!(recording.running&&recording.id==folder.name))}
         item{Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-         Button(enabled=!busy&&jobs.isEmpty()&&session!=null&&!selected.optBoolean("uploaded")&&!recording.running,onClick={action{
+         Button(shape=RoundedCornerShape(12.dp),enabled=!busy&&jobs.isEmpty()&&session!=null&&!selected.optBoolean("uploaded")&&!recording.running,onClick={action{
           val pinned=selected.optString("destination")
           val target=session!!.address+"|"+session!!.user
           require(pinned.isBlank()||pinned==target){"Sign into the original upload account"}
@@ -488,23 +527,23 @@ class MainActivity:ComponentActivity() {
          val groups=LocalWorkspace(this@MainActivity).groups()
          if(groups.isNotEmpty())Column{
           Text("Add to group",style=MaterialTheme.typography.titleMedium)
-          Row(Modifier.horizontalScroll(rememberScrollState())){groups.forEach{group->TextButton(onClick={LocalWorkspace(this@MainActivity).assign(group.getString("id"),folder.name);message="Added to "+group.getString("name")}){Text(group.getString("name"))}}}
+          Row(Modifier.horizontalScroll(rememberScrollState())){groups.forEach{group->TextButton(shape=RoundedCornerShape(12.dp),onClick={LocalWorkspace(this@MainActivity).assign(group.getString("id"),folder.name);message="Added to "+group.getString("name")}){Text(group.getString("name"))}}}
          }
         }
-        if(selected.optBoolean("uploaded"))item{OutlinedButton(enabled=session?.let{ServerSync.scope(it)}==selected.optString("destination"),onClick={action{
+        if(selected.optBoolean("uploaded"))item{OutlinedButton(shape=RoundedCornerShape(12.dp),enabled=session?.let{ServerSync.scope(it)}==selected.optString("destination"),onClick={action{
          val next=withContext(Dispatchers.IO){Api(session!!).json("api/v1/meetings/"+selected.getString("remote"))};localId=null;remote=true;detail=next
         }}){Text("Open editable server copy")}}
         item{Text(selected.optString("upload_error",selected.optString("state")),fontSize=12.sp)}
-       item{OutlinedButton(enabled=session!=null&&!recording.running&&!File(folder,"upload.json").exists()&&jobs.isEmpty(),onClick={
+       item{OutlinedButton(shape=RoundedCornerShape(12.dp),enabled=session!=null&&!recording.running&&!File(folder,"upload.json").exists()&&jobs.isEmpty(),onClick={
         val work=OneTimeWorkRequestBuilder<VoiceMatchWorker>().addTag("meetily").setInputData(workDataOf("id" to folder.name,"destination" to ServerSync.scope(session!!))).setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
         WorkManager.getInstance(this@MainActivity).enqueueUniqueWork("meeting-"+folder.name,ExistingWorkPolicy.KEEP,work);message="Short speech samples queued for server matching"
        }){Text("Match voices · server profiles")}}
-       item{OutlinedButton(enabled=EngineModels.ready(this@MainActivity,"nemotron")&&!recording.running&&!selected.optBoolean("uploaded")&&!File(folder,"upload.json").exists()&&jobs.isEmpty(),onClick={
+       item{OutlinedButton(shape=RoundedCornerShape(12.dp),enabled=EngineModels.ready(this@MainActivity,"nemotron")&&!recording.running&&!selected.optBoolean("uploaded")&&!File(folder,"upload.json").exists()&&jobs.isEmpty(),onClick={
         val task=OneTimeWorkRequestBuilder<DiarizationWorker>().addTag("meetily").setInputData(workDataOf("id" to folder.name)).build()
         WorkManager.getInstance(this@MainActivity).enqueueUniqueWork("meeting-"+folder.name,ExistingWorkPolicy.KEEP,task)
         message="Speaker separation queued. Transcript text and timings are preserved."
        }){Text("Identify speakers · Nemotron")}}
-        item{OutlinedButton(enabled=(if(postTarget=="server")session!=null else Models.ready(this@MainActivity,postEngine))&&jobs.isEmpty()&&!recording.running&&!selected.optBoolean("uploaded")&&!File(folder,"upload.json").exists(),onClick={
+        item{OutlinedButton(shape=RoundedCornerShape(12.dp),enabled=(if(postTarget=="server")session!=null else Models.ready(this@MainActivity,postEngine))&&jobs.isEmpty()&&!recording.running&&!selected.optBoolean("uploaded")&&!File(folder,"upload.json").exists(),onClick={
          if(postTarget=="server"){
           val data=Store(this@MainActivity).read(folder).put("destination",session!!.address+"|"+session!!.user).put("post_target","server").put("summary_target",summaryTarget)
           Store(this@MainActivity).write(folder,data);UploadWorker.queue(this@MainActivity,folder.name);message="Server transcription queued with verified transfer"
@@ -517,8 +556,8 @@ class MainActivity:ComponentActivity() {
        if(folder!=null){
         val photos=if(meetingPanel=="Files")MeetingPhotos.list(folder)else JSONArray()
         items(photos.length()){i->val photo=photos.getJSONObject(i);MeetingPhoto(File(folder,photo.getString("name")),photo.optDouble("audio_time"))}
-        if(meetingPanel=="Files")item{OutlinedButton(enabled=!recording.running&&!File(folder,"upload.json").exists(),onClick={choosePhoto(false,folder.name,0.0)}){Text("Add photo · start of meeting")}}
-        if(meetingPanel=="Summary")item{OutlinedButton(enabled=!recording.running&&jobs.isEmpty()&&(if(summaryTarget=="server")session!=null else PhoneAI.config(this@MainActivity)!=null)&&!File(folder,"upload.json").exists(),onClick={
+        if(meetingPanel=="Files")item{OutlinedButton(shape=RoundedCornerShape(12.dp),enabled=!recording.running&&!File(folder,"upload.json").exists(),onClick={choosePhoto(false,folder.name,0.0)}){Text("Add photo · start of meeting")}}
+        if(meetingPanel=="Summary")item{OutlinedButton(shape=RoundedCornerShape(12.dp),enabled=!recording.running&&jobs.isEmpty()&&(if(summaryTarget=="server")session!=null else PhoneAI.config(this@MainActivity)!=null)&&!File(folder,"upload.json").exists(),onClick={
          val target=if(summaryTarget=="server")OneTimeWorkRequestBuilder<ServerSummaryWorker>().setInputData(workDataOf("id" to folder.name,"destination" to ServerSync.scope(session!!))).addTag("meetily").build()
           else OneTimeWorkRequestBuilder<SummaryWorker>().setInputData(workDataOf("id" to folder.name)).addTag("meetily").build()
          WorkManager.getInstance(this@MainActivity).enqueueUniqueWork("meeting-"+folder.name,ExistingWorkPolicy.KEEP,target)
@@ -527,7 +566,7 @@ class MainActivity:ComponentActivity() {
        }
        val rows=if(meetingPanel=="Transcript")content.optJSONArray("transcripts")?:JSONArray()else JSONArray()
        if(meetingPanel=="Transcript"&&!selected.has("_contact")&&!selected.has("_group"))item{Text("Transcript",style=MaterialTheme.typography.titleLarge)}
-       items(rows.length()){i->val row=rows.getJSONObject(i);Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Text(row.optString("speaker","Speaker")+" · "+formatTime(row.optDouble("audio_start_time")),modifier=Modifier.clickable(enabled=!recording.running&&(folder==null||jobs.isEmpty()&&!File(folder,"upload.json").exists())){renameFrom=row.optString("speaker")},color=MaterialTheme.colorScheme.primary,fontSize=12.sp);TimedTranscript(row){at->action{
+       items(rows.length()){i->val row=rows.getJSONObject(i);if(hideGuest&&row.optString("speaker")=="Guest")return@items;Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Text(row.optString("speaker","Speaker")+" · "+formatTime(row.optDouble("audio_start_time")),modifier=Modifier.clickable(enabled=!recording.running&&(folder==null||jobs.isEmpty()&&!File(folder,"upload.json").exists())){renameFrom=row.optString("speaker")},color=MaterialTheme.colorScheme.primary,fontSize=12.sp);TimedTranscript(row,if(highlightWords&&playbackState.key==(if(folder!=null)"phone:" else session?.let{ServerSync.scope(it)}+":")+selected.optString("id"))playbackState.position else null){at->action{
          val audio=if(folder!=null)File(folder,"audio.wav")else withContext(Dispatchers.IO){downloadAudio(Api(session!!),selected)}
          playbackController.open(audio,selected.optString("title"),(if(folder!=null)"phone:" else session?.let{ServerSync.scope(it)}+":")+selected.optString("id"),at)
         }}}}}
@@ -535,7 +574,7 @@ class MainActivity:ComponentActivity() {
        if(assets.length()>0)item{Text("Files",style=MaterialTheme.typography.titleLarge)}
        items(assets.length()){index->
         val asset=assets.getJSONObject(index)
-        OutlinedButton(enabled=!busy&&asset.optBoolean("complete"),onClick={action{
+        OutlinedButton(shape=RoundedCornerShape(12.dp),enabled=!busy&&asset.optBoolean("complete"),onClick={action{
          val file=withContext(Dispatchers.IO){downloadAsset(Api(session!!),asset)}
          val uri=androidx.core.content.FileProvider.getUriForFile(this@MainActivity,packageName+".files",file)
          val type=android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())?:"application/octet-stream"
@@ -551,17 +590,39 @@ class MainActivity:ComponentActivity() {
         }})})
        }
        val summary=content.opt("summary")
-       if(meetingPanel=="Summary"&&summary!=null&&summary!=JSONObject.NULL)item{Text("Summary",style=MaterialTheme.typography.titleLarge);Text(if(summary is JSONObject)summary.optString("markdown",summary.toString(2))else summary.toString())}
+       if(meetingPanel=="Summary"&&summary!=null&&summary!=JSONObject.NULL)item{Text("Summary",style=MaterialTheme.typography.titleLarge);MarkdownSummary(if(summary is JSONObject)summary.optString("markdown",summary.toString(2))else summary.toString())}
       }
      }else{
-      Row{Text(if(tab=="Meetings")"All meetings" else tab,Modifier.weight(1f),style=MaterialTheme.typography.headlineSmall);TextButton(onClick={refresh++}){Text("Refresh")}}
-      if(groupFilter!=null)TextButton(onClick={groupFilter=null}){Text("‹ All meetings")}
-      if(remote&&session==null){Text("Connect to your server in Account.");TextButton(onClick={tab="Account";settingsTab="Server connection"}){Text("Sign in")}}
+      Row{Text(if(tab=="Meetings")"All meetings" else tab,Modifier.weight(1f),style=MaterialTheme.typography.headlineSmall);TextButton(shape=RoundedCornerShape(12.dp),onClick={refresh++}){Text("Refresh")}}
+      if(tab=="Meetings"){
+       Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+        Text("$meetingTotal meetings",style=MaterialTheme.typography.labelMedium)
+        TextButton(shape=RoundedCornerShape(12.dp),onClick={filterOpen=!filterOpen}){Icon(Icons.Outlined.FilterList,null);Text("Filter & sort")}
+       }
+       if(filterOpen)OutlinedCard(Modifier.fillMaxWidth()){
+        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+         OutlinedTextField(meetingQuery,{meetingQuery=it;meetingPage=0},label={Text("Meeting title")},modifier=Modifier.fillMaxWidth())
+         OutlinedTextField(meetingTag,{meetingTag=it;meetingPage=0},label={Text("AI tag (exact)")},modifier=Modifier.fillMaxWidth())
+         Row(Modifier.horizontalScroll(rememberScrollState())){listOf("latest","oldest","title","duration").forEach{order->FilterChip(selected=meetingSort==order,onClick={meetingSort=order;meetingPage=0},label={Text(order.replaceFirstChar{it.uppercase()})})}}
+         Row(Modifier.horizontalScroll(rememberScrollState())){
+          FilterChip(selected=groupFilter==null,onClick={groupFilter=null;meetingPage=0},label={Text("All groups")})
+          meetingGroups.forEach{group->FilterChip(selected=groupFilter==group.optString("id"),onClick={groupFilter=group.optString("id");meetingPage=0},label={Text(group.optString("name",group.optString("title")))})}
+         }
+        }
+       }
+       Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+        TextButton(shape=RoundedCornerShape(12.dp),enabled=meetingPage>0&&!busy,onClick={meetingPage--}){Text("Previous")}
+        Text("Page "+(meetingPage+1)+" / "+maxOf(1,(meetingTotal+19)/20),style=MaterialTheme.typography.labelMedium)
+        TextButton(shape=RoundedCornerShape(12.dp),enabled=(meetingPage+1)*20<meetingTotal&&!busy,onClick={meetingPage++}){Text("Next")}
+       }
+      }
+      if(groupFilter!=null)TextButton(shape=RoundedCornerShape(12.dp),onClick={groupFilter=null;meetingPage=0}){Text("‹ All meetings")}
+      if(remote&&session==null){Text("Connect to your server in Account.");TextButton(shape=RoundedCornerShape(12.dp),onClick={tab="Account";settingsTab="Server connection"}){Text("Sign in")}}
       else{
        if(tab=="Search"){
-       Row{OutlinedTextField(query,{query=it},modifier=Modifier.weight(1f),label={Text(if(remote)"Search server" else "Search this phone")});TextButton(onClick={refresh++}){Text("Search")}}
+       Row{OutlinedTextField(query,{query=it},modifier=Modifier.weight(1f),label={Text(if(remote)"Search server" else "Search this phone")});TextButton(shape=RoundedCornerShape(12.dp),onClick={refresh++}){Text("Search")}}
        if(remote)Row{listOf("keyword","hybrid","semantic").forEach{mode->FilterChip(selected=searchMode==mode,onClick={searchMode=mode},label={Text(mode)})}}
-       OutlinedButton(enabled=!busy&&query.isNotBlank(),onClick={action{
+       OutlinedButton(shape=RoundedCornerShape(12.dp),enabled=!busy&&query.isNotBlank(),onClick={action{
         message=withContext(Dispatchers.IO){
          if(remote)Api(session!!).json("api/v1/ask","POST",JSONObject().put("question",query).put("mode",searchMode).put("includeUngrouped",true)).optString("answer","No answer returned")
          else{
@@ -575,7 +636,7 @@ class MainActivity:ComponentActivity() {
        }}){Text("Ask AI")}
       }
 
-       if(!remote&&tab in listOf("Groups","Contacts"))OutlinedButton(onClick={createKind=if(tab=="Groups")"groups" else "contacts"}){Text("Create "+if(tab=="Groups")"group" else "contact")}
+       if(!remote&&tab in listOf("Groups","Contacts"))OutlinedButton(shape=RoundedCornerShape(12.dp),onClick={createKind=if(tab=="Groups")"groups" else "contacts"}){Text("Create "+if(tab=="Groups")"group" else "contact")}
        LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){
         if(items.isEmpty())item{Text(if(remote)"No results" else "Your recordings will appear here.",Modifier.padding(16.dp))}
         items(items){row->
@@ -583,7 +644,7 @@ class MainActivity:ComponentActivity() {
           action{
            if(!remote){
             when(tab){
-             "Groups"->{groupFilter=row.getString("id");tab="Meetings"}
+             "Groups"->{groupFilter=row.getString("id");meetingPage=0;tab="Meetings"}
              "Contacts"->{detail=JSONObject().put("title",row.optString("name")).put("_contact",ServerRows.contact(row));localId=null}
              else->{localId=row.getString("id");detail=Store(this@MainActivity).read(Store(this@MainActivity).folder(localId!!))}
             }
@@ -610,17 +671,17 @@ class MainActivity:ComponentActivity() {
          }){
           Column(Modifier.padding(16.dp)){
            Text(ServerRows.title(row),style=MaterialTheme.typography.titleMedium)
+           if(tab=="Meetings"){
+            val groupName=row.optString("group_name").takeIf{it.isNotBlank()&&it!="null"}?:meetingGroups.firstOrNull{group->group.optString("id")==row.optString("group_id")}?.optString("name")
+            if(!groupName.isNullOrBlank())Text(groupName,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
+            val tags=MeetingBrowser.tags(row)
+            if(tags.isNotEmpty())Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){tags.forEach{tag->SuggestionChip(onClick={meetingTag=tag;meetingPage=0},label={Text(tag)})}}
+           }
            Text(row.optString("created_at",row.optString("created",row.optString("snippet",""))).take(200),fontSize=12.sp)
           }
          }
         }
-        if(remote&&tab=="Meetings"&&nextPage!=null)item{
-         OutlinedButton(enabled=!busy,onClick={action{
-          val owner=session
-          val page=withContext(Dispatchers.IO){Api(owner!!).json("api/v1/meetings?after="+URLEncoder.encode(nextPage!!,"UTF-8")+(groupFilter?.let{"&group="+URLEncoder.encode(it,"UTF-8")}?:""))}
-          if(session==owner){items=items+(0 until page.getJSONArray("meetings").length()).map{page.getJSONArray("meetings").getJSONObject(it)};nextPage=page.optString("next").takeIf{it.isNotBlank()&&it!="null"}}
-         }}){Text("Load more meetings")}
-        }
+
        }
       }
      }
@@ -635,8 +696,8 @@ class MainActivity:ComponentActivity() {
    OutlinedTextField(address,{address=it;getPreferences(0).edit().putString("server",it).apply()},label={Text("Server HTTPS address")},modifier=Modifier.fillMaxWidth())
    OutlinedTextField(username,{username=it},label={Text("Username")},modifier=Modifier.fillMaxWidth())
    OutlinedTextField(password,{password=it},label={Text("Password")},visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
-   Button(enabled=!busy&&address.isNotBlank(),onClick={val p=password;password="";onPassword(address,username,p)}){Text("Sign in")}
-   OutlinedButton(enabled=!busy&&address.isNotBlank(),onClick={onBrowser(address)}){Text("Sign in with browser")}
+   Button(shape=RoundedCornerShape(12.dp),enabled=!busy&&address.isNotBlank(),onClick={val p=password;password="";onPassword(address,username,p)}){Text("Sign in")}
+   OutlinedButton(shape=RoundedCornerShape(12.dp),enabled=!busy&&address.isNotBlank(),onClick={onBrowser(address)}){Text("Sign in with browser")}
   }
  }
  private fun downloadAudio(api:Api,meeting:JSONObject):File{

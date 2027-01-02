@@ -2,6 +2,7 @@ package com.ampersandru.meetily.mobile
 import org.json.*
 data class TimedToken(val text:String,val startMs:Long,val endMs:Long,val from:Int,val until:Int)
 object TimedWords{
+ fun active(tokens:List<TimedToken>,positionMs:Long?)=positionMs?.let{at->tokens.firstOrNull{at>=it.startMs&&at<it.endMs}}
  fun normalize(rows:JSONArray):JSONArray{
   val result=JSONArray()
   for(i in 0 until rows.length()){

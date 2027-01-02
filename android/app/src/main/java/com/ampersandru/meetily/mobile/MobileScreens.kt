@@ -12,21 +12,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-@Composable fun LiveTranscript(state:RecordingState,modifier:Modifier=Modifier,onSpeaker:(String)->Unit={}){
+@Composable fun LiveTranscript(state:RecordingState,modifier:Modifier=Modifier,hideGuest:Boolean=false,onSpeaker:(String)->Unit={}){
+ val rows=state.rows.filter{!hideGuest||it.speaker!="Guest"}
  val list=rememberLazyListState()
  var follow by remember{mutableStateOf(true)}
- LaunchedEffect(state.rows.size,state.partial,state.rows.lastOrNull()?.speaker,follow){
-  if(follow)list.scrollToItem(state.rows.size)
+ LaunchedEffect(rows.size,state.partial,rows.lastOrNull()?.speaker,follow){
+  if(follow)list.scrollToItem(rows.size)
  }
  Column(modifier){
   Row{Text("Live transcript",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
    TextButton(onClick={follow=!follow}){Text(if(follow)"Following ↓" else "Follow latest ↓")}
   }
   LazyColumn(state=list,modifier=Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
-   items(state.rows,key={it.id}){row->Card(Modifier.fillMaxWidth()){
+   items(rows,key={it.id}){row->Card(Modifier.fillMaxWidth()){
     Column(Modifier.padding(12.dp)){Text(row.speaker+" · "+mobileTime(row.start),modifier=Modifier.clickable{onSpeaker(row.speaker)},color=MaterialTheme.colorScheme.primary);Text(row.text)}
    }}
-   item{Text(state.partial.ifBlank{if(state.rows.isEmpty())"Speech will appear here…" else ""},color=MaterialTheme.colorScheme.primary)}
+   item{Text(state.partial.ifBlank{if(rows.isEmpty())"Speech will appear here…" else ""},color=MaterialTheme.colorScheme.primary)}
   }
  }
 }

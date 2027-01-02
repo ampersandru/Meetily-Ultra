@@ -248,6 +248,47 @@ fn eligible_turn(row:&Value,single_track:bool)->bool{
   !number.is_empty()&&number.bytes().all(|v|v.is_ascii_digit())
  }else{row["source"]=="system"&&(label=="Guest"||label.starts_with("Speaker ")&&!label.contains(['+','&','/']))}
 }
+fn anonymous_cluster(label:&str)->bool{
+ label.strip_prefix("Speaker ").is_some_and(|n|!n.is_empty()&&n.bytes().all(|b|b.is_ascii_digit()))
+}
+fn prior_cluster(row:&Value,metadata:&Value)->Option<String>{
+ if let Some(label)=row["diarization_speaker"].as_str().filter(|s|anonymous_cluster(s)){return Some(label.to_owned())}
+ let (a,b)=row["audio_start_time"].as_f64().zip(row["audio_end_time"].as_f64()).filter(|(a,b)|a.is_finite()&&b.is_finite()&&b>a)?;
+ let turns=metadata["recorded_speaker_turns"].as_array().or_else(||metadata["speaker_turns"].as_array())?;
+ let mut coverage=std::collections::HashMap::<String,f64>::new();
+ for turn in turns.iter().take(20000){
+  let Some(label)=turn["speaker"].as_str().filter(|s|anonymous_cluster(s))else{continue};
+  if let Some((x,y))=turn["start"].as_f64().zip(turn["end"].as_f64()).filter(|(x,y)|x.is_finite()&&y.is_finite()&&y>x){
+   *coverage.entry(label.to_owned()).or_default()+=((b.min(y)-a.max(x)).max(0.)).min(b-a);
+  }
+ }
+ let mut candidates=coverage.iter().filter(|(_,covered)|**covered>=0.8*(b-a));
+ let (label,_)=candidates.next()?;if candidates.next().is_some(){return None}
+ if coverage.iter().any(|(other,covered)|other!=label&&*covered>0.2*(b-a)){return None}
+ Some(label.clone())
+}
+// Meeting-local diarization labels may cover many short turns. Name the cluster
+// only when every accepted recognition agrees; a conflicting identity poisons it.
+fn vote_identity(votes:&mut std::collections::HashMap<String,Option<Value>>,label:String,person:&Value){
+ use std::collections::hash_map::Entry;
+ match votes.entry(label){
+  Entry::Vacant(e)=>{e.insert(Some(person.clone()));}
+  Entry::Occupied(mut e)=>{if e.get().as_ref().is_some_and(|old|old["person_id"]!=person["person_id"]){e.insert(None);}}
+ }
+}
+fn apply_identities(rows:&mut [Value],votes:&std::collections::HashMap<String,Option<Value>>,single_track:bool)->usize{
+ let mut count=0;
+ for row in rows{
+  if !eligible_turn(row,single_track){continue}
+  let label=row["speaker"].as_str().unwrap_or_default().to_owned();
+  if label=="Guest"{continue} // Guest is a shared fallback label, not a diarization cluster.
+  if let Some(Some(person))=votes.get(&label){
+   row["diarization_speaker"]=json!(label);row["speaker"]=person["name"].clone();
+   row["person_id"]=person["person_id"].clone();row["speaker_assignment"]=json!("server_voice_match_unconfirmed");count+=1;
+  }
+ }
+ count
+}
 pub async fn infer(
     app: &App,
     meeting: &meetily_server_client::library::Meeting,
@@ -271,9 +312,20 @@ pub async fn infer(
     }
     let client = crate::processing::http()?;
     let mut matched = 0;
+    let mut named_guests=0;
     if content.transcripts.len() > 5000 {
         return Err("voice_matching_turn_limit".into());
     }
+    let mut identities=std::collections::HashMap::<String,Option<Value>>::new();
+    // Repair prior per-turn matches only from retained diarization provenance and
+    // a still-valid owner profile. A person's name alone cannot identify a cluster.
+    for row in content.transcripts.iter().filter(|r|r["speaker_assignment"]=="server_voice_match_unconfirmed").take(128){
+        if !single_track&&row["source"]!="system"{continue}
+        if let Some(person)=profiles.iter().find(|p|p["person_id"]==row["person_id"]){
+            if let Some(label)=prior_cluster(row,&content.metadata){vote_identity(&mut identities,label,person);}
+        }
+    }
+    let mut cluster_samples=std::collections::HashMap::<String,usize>::new();
     let mut attempted = 0;
     for index in 0..content.transcripts.len() {
         let row = &content.transcripts[index];
@@ -306,17 +358,24 @@ pub async fn infer(
         if attempted >= 128 {
             break;
         }
+        let label=row["speaker"].as_str().unwrap_or_default().to_owned();
+        let samples=cluster_samples.entry(label).or_default();
+        if row["speaker"]!="Guest"&&*samples>=3{continue}
+        *samples+=1;
         attempted += 1;
         let vectors = audio_vectors(app, asset, start, duration, p, &client, began).await?;
         if let Some(person) = match_windows(&vectors, &profiles) {
-            let row = &mut content.transcripts[index];
-            row["speaker"] = person["name"].clone();
-            row["person_id"] = person["person_id"].clone();
-            row["speaker_assignment"] = json!("server_voice_match_unconfirmed");
+            let label=row["speaker"].as_str().unwrap_or_default().to_owned();
+            if label=="Guest"{
+                let row=&mut content.transcripts[index];
+                row["speaker"]=person["name"].clone();row["person_id"]=person["person_id"].clone();
+                row["speaker_assignment"]=json!("server_voice_match_unconfirmed");named_guests+=1;
+            }else{vote_identity(&mut identities,label,&person);}
             matched += 1;
         }
     }
-    content.metadata["server_voice_matching"] = json!({"matchedTurns":matched,"model":MODEL,"automaticLearning":false,"attemptedTurns":attempted,"turnBudget":128});
+    let named_turns=named_guests+apply_identities(&mut content.transcripts,&identities,single_track);
+    content.metadata["server_voice_matching"] = json!({"matchedTurns":named_turns,"matchedSamples":matched,"model":MODEL,"automaticLearning":false,"attemptedTurns":attempted,"turnBudget":128});
     Ok(content)
 }
 #[cfg(test)]
@@ -627,5 +686,40 @@ async fn mobile_match(State(app):State<App>,headers:HeaderMap,bytes:axum::body::
   assert_eq!(matching_asset(&meeting(json!([asset("audio",true),asset("system",true)]))).unwrap().kind,"system");
   assert!(matching_asset(&meeting(json!([asset("audio",true),asset("system",false)]))).is_none());
   assert!(!eligible_turn(&json!({"speaker":"Speaker 1","source":"microphone"}),false));
+ }
+}
+
+#[cfg(test)]mod cluster_identity_tests{
+ use super::*;
+ #[test]fn matching_a_clear_turn_names_short_cluster_turns_without_crossing_sources(){
+  let mut votes=std::collections::HashMap::new();
+  vote_identity(&mut votes,"Speaker 1".into(),&json!({"person_id":"chris","name":"Chris"}));
+  let mut rows=vec![json!({"speaker":"Speaker 1","source":"system","transcript":"Yes","words":[{"startTime":1,"endTime":2}]}),json!({"speaker":"Speaker 1","source":"microphone"}),json!({"speaker":"Speaker 1","source":"system","speaker_assignment":"manual","person_id":"manual"}),json!({"speaker":"Speaker 1 + Speaker 2","source":"system"})];
+  assert_eq!(apply_identities(&mut rows,&votes,false),1);assert_eq!(rows[0]["speaker"],"Chris");assert_eq!(rows[0]["words"][0]["startTime"],1);
+  assert_eq!(rows[1]["speaker"],"Speaker 1");assert_eq!(rows[2]["person_id"],"manual");assert_eq!(rows[3]["speaker"],"Speaker 1 + Speaker 2");
+ }
+ #[test]fn conflicting_identity_evidence_never_names_a_cluster(){
+  let mut votes=std::collections::HashMap::new();
+  for (id,name)in[("a","Alice"),("b","Bob"),("a","Alice")]{vote_identity(&mut votes,"Speaker 1".into(),&json!({"person_id":id,"name":name}));}
+  let mut rows=vec![json!({"speaker":"Speaker 1","transcript":"Uncertain"})];assert_eq!(apply_identities(&mut rows,&votes,true),0);assert_eq!(rows[0]["speaker"],"Speaker 1");
+ }
+}
+
+#[cfg(test)]mod guest_identity_contract{
+ use super::*;
+ #[test]fn guest_is_never_a_shared_identity_cluster(){
+  let mut votes=std::collections::HashMap::new();vote_identity(&mut votes,"Guest".into(),&json!({"person_id":"a","name":"Alice"}));
+  let mut rows=vec![json!({"speaker":"Guest","source":"system"})];assert_eq!(apply_identities(&mut rows,&votes,false),0);assert_eq!(rows[0]["speaker"],"Guest");
+ }
+}
+
+#[cfg(test)]mod prior_cluster_contract{
+ use super::*;
+ #[test]fn old_partial_matches_recover_only_from_unambiguous_diarization_ranges(){
+  let row=json!({"speaker":"Chris","person_id":"chris","speaker_assignment":"server_voice_match_unconfirmed","audio_start_time":8.,"audio_end_time":15.});
+  let metadata=json!({"recorded_speaker_turns":[{"start":0.,"end":20.,"speaker":"Speaker 1"},{"start":21.,"end":30.,"speaker":"Speaker 2"}]});
+  assert_eq!(prior_cluster(&row,&metadata).as_deref(),Some("Speaker 1"));
+  assert_eq!(prior_cluster(&row,&json!({})),None);
+  assert_eq!(prior_cluster(&row,&json!({"recorded_speaker_turns":[{"start":8.,"end":15.,"speaker":"Speaker 1"},{"start":8.,"end":15.,"speaker":"Speaker 2"}]})),None);
  }
 }

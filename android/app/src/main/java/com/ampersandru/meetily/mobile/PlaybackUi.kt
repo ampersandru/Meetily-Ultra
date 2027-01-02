@@ -7,6 +7,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 @Composable fun MiniPlayer(state:PlaybackState,controller:Playback){
@@ -29,10 +31,14 @@ import org.json.JSONObject
   }
  }
 }
-@Composable fun TimedTranscript(row:JSONObject,onSeek:(Long)->Unit){
+@Composable fun TimedTranscript(row:JSONObject,positionMs:Long?=null,onSeek:(Long)->Unit){
+ val highlight=MaterialTheme.colorScheme.primaryContainer;val highlightText=MaterialTheme.colorScheme.onPrimaryContainer
  val text=row.optString("transcript",row.optString("text"));val tokens=remember(row.toString()){TimedWords.tokens(row)}
  if(tokens.isEmpty()){
   TextButton(onClick={onSeek((row.optDouble("audio_start_time",0.0)*1000).toLong())}){Text("Play from "+mobileTime(row.optDouble("audio_start_time",0.0)))}
   Text(text)
- }else ClickableText(AnnotatedString(text),style=LocalTextStyle.current.copy(color=MaterialTheme.colorScheme.onSurface),onClick={offset->tokens.firstOrNull{offset in it.from until it.until}?.let{onSeek(it.startMs)}})
+ }else ClickableText(buildAnnotatedString{
+  append(text);val active=TimedWords.active(tokens,positionMs)
+  if(active!=null)addStyle(SpanStyle(background=highlight,color=highlightText),active.from,active.until)
+ },style=LocalTextStyle.current.copy(color=MaterialTheme.colorScheme.onSurface),onClick={offset->tokens.firstOrNull{offset in it.from until it.until}?.let{onSeek(it.startMs)}})
 }

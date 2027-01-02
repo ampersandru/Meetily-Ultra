@@ -444,3 +444,64 @@ eligibility/source precedence and legacy word timing. These do not establish
 real voice recognition quality, phone audio-focus behavior, OEM background
 survival or thermal performance. Accept those on a physical phone and updated
 server. The app remains an alpha, not full desktop parity.
+
+## Alpha 6: cluster identities, independent live workers and library browsing
+
+Server voice inference now collects up to three eligible clear samples per
+meeting-local speaker cluster. Accepted identity evidence must agree; conflicting
+identities leave that cluster anonymous. A consistent identity names its short
+turns too, preserving original diarization labels, words, timestamps and source.
+Manual assignments, independent microphone tracks and overlapping mixed-speaker
+labels are excluded from propagation. The saved-phone matcher shares the same
+cluster-label behavior. Rerun Match voices on old partially named meetings after
+deploying the updated server. Prior automatic matches are recovered only from
+retained diarization labels or unambiguous recorded speaker ranges and a valid
+account profile. Names alone never seed an identity. Generic Guest remains a
+per-turn match, not a shared identity cluster.
+
+LiveVoiceMatcher is explicitly opt-in in Transcription settings and the recording
+screen. A signed-in account, local Nemotron and live transcription are required.
+Only short clear PCM speech samples are submitted to the existing authenticated
+mobile voice endpoint. One request is in flight per matching session, with at most
+three attempts per anonymous speaker and one-minute retry spacing. A bounded
+reply queue is consumed by the transcript owner. Account changes, shutdown or
+speaker-mode replacement discard old results. Recognition anchors are checked
+against revised diarization ranges before applying cached names. Profiles remain
+on the server; a model/provider failure never silently selects a different engine.
+
+RecordingService gives ASR and Nemotron independent bounded WAV cursors and
+worker executors. Nemotron runs at background thread priority. If fast mode is
+eight or more seconds behind, its owner closes that session, opens buffered
+Nemotron once and replays saved audio from zero to keep absolute timestamps.
+ASR continues with its own cursor. Automatic name caches are invalidated and
+matching waits for the new speaker ranges; manual historical assignments survive.
+Stop joins both owners before releasing native model admission. Real throughput,
+thermal behavior and quality on phones are still acceptance requirements.
+
+MarkdownSummary renders headings, lists, emphasis, quotes, fenced code and
+explicit HTTP(S) links without fetching remote images or interpreting HTML.
+TimedTranscript highlights the token at the current playback position, including
+paused positions, only for the matching meeting/player key. General settings
+expose word highlighting and display-only Guest hiding for saved and live views.
+
+All meetings defaults to latest first with twenty rows per page. The authenticated
+GET /api/v1/mobile/meetings endpoint provides owner-scoped SQL paging, exact AI
+topic filters, group/title filters and latest/oldest/title/duration sorting.
+Local library browsing applies equivalent filtering and paging. Cards show group
+names and AI tags; tapping a tag filters the list. Filters are debounced. This
+route requires the new server image. Existing library list clients are unchanged.
+
+The recording start control, button corners, typography hierarchy, spacing and
+icons are aligned with the desktop design language. Full desktop settings parity,
+CommonMark tables/nested formatting and device-specific visual/thermal acceptance
+remain open. No background MediaSession support is claimed by this update.
+
+Alpha 6 qualification: all 27 Android JVM tests passed, including seven new
+cluster-conflict/provenance, revised-range invalidation, fallback-policy, Markdown,
+word-window and paging tests. Assembly and lint passed (zero errors; 37 warnings).
+APK v2 signature, ZIP alignment and all seven native libraries' 16 KiB ELF load
+alignment passed. The HTTP integration used a temporary database, mock LLM,
+synthetic PCM and two account fixtures; summary privacy and 25-meeting paging/
+filtering passed. Seven server voice contracts passed, including partial-match
+recovery, conflicting identities, source preference and Guest isolation. No new
+real-voice model inference fixture or physical-phone live acceptance ran here.

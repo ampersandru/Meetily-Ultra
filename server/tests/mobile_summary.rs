@@ -8,7 +8,7 @@ async fn send(app:&Router,path:&str,token:&str,body:Body,content_type:&str)->(St
  (status,serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }
 #[tokio::test]
-async fn summary_inference_never_imports_a_library_meeting_or_audio(){
+async fn mobile_summary_privacy_and_private_library_paging(){
  let temp=tempfile::tempdir().unwrap();let state=App::open(&temp.path().join("mobile.sqlite3")).await.unwrap();
  state.bootstrap("admin","synthetic-mobile-password".into()).await.unwrap();let app=router(state.clone());
  let token=send(&app,"/api/v1/session","",Body::from(json!({"username":"admin","password":"synthetic-mobile-password"}).to_string()),"application/json").await.1["token"].as_str().unwrap().to_owned();
@@ -24,5 +24,23 @@ async fn summary_inference_never_imports_a_library_meeting_or_audio(){
  let page:Value=serde_json::from_slice(&to_bytes(response.into_body(),1024*1024).await.unwrap()).unwrap();assert_eq!(page["meetings"].as_array().unwrap().len(),0);
  let mut wav=vec![0u8;44+64000*2];let wav_size=wav.len();wav[..4].copy_from_slice(b"RIFF");wav[4..8].copy_from_slice(&((wav_size-8)as u32).to_le_bytes());wav[8..16].copy_from_slice(b"WAVEfmt ");wav[16..20].copy_from_slice(&16u32.to_le_bytes());wav[20..22].copy_from_slice(&1u16.to_le_bytes());wav[22..24].copy_from_slice(&1u16.to_le_bytes());wav[24..28].copy_from_slice(&16000u32.to_le_bytes());wav[28..32].copy_from_slice(&32000u32.to_le_bytes());wav[32..34].copy_from_slice(&2u16.to_le_bytes());wav[34..36].copy_from_slice(&16u16.to_le_bytes());wav[36..40].copy_from_slice(b"data");wav[40..44].copy_from_slice(&(128000u32).to_le_bytes());
  let(status,result)=send(&app,"/api/v1/mobile/voice-match",&token,Body::from(wav),"audio/wav").await;assert_eq!(status,StatusCode::OK);assert_eq!(result["matched"],false);assert_eq!(result["reason"],"no_voice_profiles");
- model.abort();state.close().await;
+
+ // Server pages are owner-scoped and newest-first, with stable 20-row boundaries.
+ let db=sqlx::SqlitePool::connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(temp.path().join("mobile.sqlite3"))).await.unwrap();
+ let owner:String=sqlx::query_scalar("SELECT id FROM users WHERE username='admin'").fetch_one(&db).await.unwrap();
+ sqlx::query("INSERT INTO library_groups(id,owner_id,name) VALUES('group',?,'Design')").bind(&owner).execute(&db).await.unwrap();
+ for i in 1..=25 {
+  let id=format!("page-{i:02}");let content=json!({"transcripts":[],"notes":null,"summary":null,"metadata":{"summary_preview":{"topics":{"blocks":[{"content":"Roadmap"}]}}}});
+  sqlx::query("INSERT INTO library_meetings(id,owner_id,recording_id,title,created_at,duration,status,content,manifest_hash,group_id) VALUES(?,?,?,? ,?,?,'ready',?,'synthetic','group')").bind(&id).bind(&owner).bind(&id).bind(format!("Meeting {i}")).bind(format!("2026-01-{i:02}T00:00:00Z")).bind(i as f64).bind(content.to_string()).execute(&db).await.unwrap();
+ }
+ sqlx::query("INSERT INTO users(id,username,password_hash,role) VALUES('other','other','unused','member')").execute(&db).await.unwrap();
+ sqlx::query("INSERT INTO library_meetings(id,owner_id,recording_id,title,created_at,duration,status,content,manifest_hash) VALUES('private','other','private','Other account','2027-01-01',1,'ready','{}','fixture')").execute(&db).await.unwrap();
+ for (path,first,len) in [("/api/v1/mobile/meetings","page-25",20),("/api/v1/mobile/meetings?page=1","page-05",5),("/api/v1/mobile/meetings?sort=oldest&tag=Roadmap&group=group","page-01",20)] {
+  let reply=app.clone().oneshot(Request::builder().uri(path).header("authorization",format!("Bearer {token}")).body(Body::empty()).unwrap()).await.unwrap();assert_eq!(reply.status(),StatusCode::OK);
+  let page:Value=serde_json::from_slice(&to_bytes(reply.into_body(),1024*1024).await.unwrap()).unwrap();
+  assert_eq!(page["total"],25);assert_eq!(page["meetings"].as_array().unwrap().len(),len);assert_eq!(page["meetings"][0]["id"],first);assert_eq!(page["meetings"][0]["group_name"],"Design");
+ }
+ let reply=app.clone().oneshot(Request::builder().uri("/api/v1/mobile/meetings?tag=Missing").header("authorization",format!("Bearer {token}")).body(Body::empty()).unwrap()).await.unwrap();
+ let page:Value=serde_json::from_slice(&to_bytes(reply.into_body(),1024*1024).await.unwrap()).unwrap();assert_eq!(page["total"],0);
+ db.close().await;model.abort();state.close().await;
 }

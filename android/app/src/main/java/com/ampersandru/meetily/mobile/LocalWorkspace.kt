@@ -26,8 +26,13 @@ class LocalWorkspace(private val context:Context){
   mutate{data->val rows=data.getJSONArray("groups");for(i in 0 until rows.length()){val row=rows.getJSONObject(i);if(row.getString("id")==groupId){val ids=row.getJSONArray("meeting_ids");if((0 until ids.length()).none{ids.getString(it)==meeting})ids.put(meeting)}}}
  }
  fun meetings(group:String?=null):List<JSONObject>{
-  val ids=group?.let{g->groups().firstOrNull{it.getString("id")==g}?.getJSONArray("meeting_ids")?.let{a->(0 until a.length()).map{a.getString(it)}.toSet()}}
-  return Store(context).folders().filter{ids==null||it.name in ids}.map{Store(context).read(it)}
+  val allGroups=groups()
+  val ids=group?.let{g->allGroups.firstOrNull{it.getString("id")==g}?.getJSONArray("meeting_ids")?.let{a->(0 until a.length()).map{a.getString(it)}.toSet()}}
+  return Store(context).folders().filter{ids==null||it.name in ids}.map{folder->
+   val row=Store(context).read(folder)
+   val names=allGroups.filter{g->val meetings=g.optJSONArray("meeting_ids")?:JSONArray();(0 until meetings.length()).any{meetings.optString(it)==folder.name}}.map{it.optString("name")}
+   row.put("group_name",names.joinToString(" · "))
+  }
  }
  fun contacts():List<JSONObject>{
   val saved=synchronized(lock){val rows=read().getJSONArray("contacts");(0 until rows.length()).map{rows.getJSONObject(it)}}.toMutableList()
