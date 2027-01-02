@@ -15,24 +15,37 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
-@Composable fun MiniPlayer(state:PlaybackState,controller:Playback){
+@Composable fun MiniPlayer(state:PlaybackState,controller:Playback,start:()->Unit={}){
  if(state.key.isBlank())return
- Surface(tonalElevation=3.dp){
-  Column(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp)){
-   Row{Text(state.title,Modifier.weight(1f),maxLines=1,style=MaterialTheme.typography.titleSmall);IconButton(onClick={controller.close()}){Icon(Icons.Outlined.Close,"Close player")}}
-   if(state.error.isNotBlank())Text(state.error)
-   if(state.ready){
-    Slider(value=state.position.toFloat(),onValueChange={controller.seek(it.toLong())},valueRange=0f..state.duration.coerceAtLeast(1).toFloat(),modifier=Modifier.fillMaxWidth())
-    Row(horizontalArrangement=Arrangement.SpaceBetween,modifier=Modifier.fillMaxWidth()){
-     Text(mobileTime(state.position/1000.0)+" / "+mobileTime(state.duration/1000.0),style=MaterialTheme.typography.labelSmall)
-     IconButton(onClick={controller.skip(-10000)}){Icon(Icons.Outlined.Replay10,"Back 10 seconds")}
-     IconButton(onClick={if(state.playing)controller.pause()else controller.play()}){Icon(if(state.playing)Icons.Outlined.Pause else Icons.Outlined.PlayArrow,if(state.playing)"Pause" else "Play")}
-     IconButton(onClick={controller.skip(10000)}){Icon(Icons.Outlined.Forward10,"Forward 10 seconds")}
-     var expanded by remember{mutableStateOf(false)}
-     Box{TextButton(onClick={expanded=true}){Text(state.speed.toString()+"×")};DropdownMenu(expanded,{expanded=false}){listOf(0.75f,1f,1.25f,1.5f,2f).forEach{speed->DropdownMenuItem(text={Text(speed.toString()+"×")},onClick={controller.speed(speed);expanded=false})}}}
+ Surface(tonalElevation=2.dp){
+  Column(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=5.dp)){
+   Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+    IconButton(onClick={controller.skip(-10000)},enabled=state.ready){Icon(Icons.Outlined.Replay10,"Back 10 seconds")}
+    FilledIconButton(onClick={if(!state.ready)start()else if(state.playing)controller.pause()else controller.play()},enabled=!state.loading){
+     Icon(if(state.playing)Icons.Outlined.Pause else Icons.Outlined.PlayArrow,if(state.playing)"Pause"else "Play")
     }
-   }else LinearProgressIndicator(Modifier.fillMaxWidth())
+    IconButton(onClick={controller.skip(10000)},enabled=state.ready){Icon(Icons.Outlined.Forward10,"Forward 10 seconds")}
+    Text(mobileTime(state.position/1000.0),style=MaterialTheme.typography.labelSmall)
+    Box(Modifier.weight(1f).height(40.dp)){
+     WaveformView(state.peaks,if(state.duration>0)state.position.toFloat()/state.duration else 0f)
+     Slider(value=state.position.toFloat(),onValueChange={controller.seek(it.toLong())},valueRange=0f..state.duration.coerceAtLeast(1).toFloat(),enabled=state.ready,colors=SliderDefaults.colors(activeTrackColor=Color.Transparent,inactiveTrackColor=Color.Transparent,disabledActiveTrackColor=Color.Transparent,disabledInactiveTrackColor=Color.Transparent),modifier=Modifier.fillMaxSize())
+    }
+    Text(mobileTime(state.duration/1000.0),style=MaterialTheme.typography.labelSmall)
+    var expanded by remember{mutableStateOf(false)}
+    Box{TextButton(onClick={expanded=true}){Text(state.speed.toString()+"×")};DropdownMenu(expanded,{expanded=false}){listOf(0.75f,1f,1.25f,1.5f,2f).forEach{speed->DropdownMenuItem(text={Text("$speed×")},onClick={controller.speed(speed);expanded=false},enabled=state.ready)}}}
+   }
+   if(state.loading)LinearProgressIndicator(Modifier.fillMaxWidth())
+   if(state.error.isNotBlank())Text(state.error,style=MaterialTheme.typography.labelSmall)
   }
+ }
+}
+@Composable private fun WaveformView(peaks:List<Float>,position:Float){
+ val color=MaterialTheme.colorScheme.onSurface.copy(alpha=0.3f);val active=MaterialTheme.colorScheme.primary
+ androidx.compose.foundation.Canvas(Modifier.fillMaxSize().padding(horizontal=8.dp,vertical=6.dp)){
+  if(peaks.isNotEmpty()){
+   val step=size.width/peaks.size
+   peaks.forEachIndexed{i,peak->val h=maxOf(2f,peak*size.height);drawLine(if(i.toFloat()/peaks.size<position)active else color,androidx.compose.ui.geometry.Offset((i+0.5f)*step,(size.height-h)/2),androidx.compose.ui.geometry.Offset((i+0.5f)*step,(size.height+h)/2),strokeWidth=maxOf(1f,step*0.6f))}
+  }else drawLine(color,androidx.compose.ui.geometry.Offset(0f,size.height/2),androidx.compose.ui.geometry.Offset(size.width,size.height/2),1f)
  }
 }
 @Composable fun TimedTranscript(row:JSONObject,positionMs:Long?=null,onSeek:(Long)->Unit){

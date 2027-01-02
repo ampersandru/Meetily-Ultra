@@ -627,3 +627,59 @@ responses, and off/on/off source WAV alignment. APK v2 signature, seven native
 libraries' ARM64/16 KiB alignment, ZIP alignment and packaged launcher resources
 passed. No new physical-device mic switching or bitmap rendering test ran.
 Server/desktop source and endpoint contracts are unchanged.
+
+## Android alpha 9: compact workspaces and full-library activity
+
+The header uses the existing Ultra bitmap at left, centered library/account status
+and the Settings gear at right. SectionSelector owns one pill treatment for
+meeting/group tabs and capture/settings choices. Meeting/group tabs show only
+the active label; other choices retain icon and label. Meeting maintenance is a
+circular action-menu button; title, transfer and speaker separation remain
+available through its edit/transfer entry. Summary includes saved action items.
+
+Recording has explicit Microphone, App Audio and All Phone Audio modes. App
+Audio requires a nonempty selected UID list; All Phone Audio deliberately omits
+the filter while retaining optional microphone capture. Android's mandatory
+projection consent and capture-policy exclusions still apply. Model/live
+processing controls remain in Transcription settings.
+
+BottomStatus owns animated, dismissible/minimizable status presentation.
+WorkManager and authenticated foreground server-job polling provide real activity;
+closing the status view does not cancel jobs. ActivityUpdates announces new terminal
+job states without replaying historical failures; server polling includes Opus jobs. Composition cancellation is
+rethrown instead of surfacing as an application error. Account changes cancel
+polling and clear remote activity.
+
+LibraryPresentation/LibraryRow own brief previews, human-readable dates/durations,
+initial avatars and meeting activity. GET /api/v1/mobile/overview aggregates all
+owned, nondeleted meetings, rather than counting a page of twenty results.
+Explicit person IDs take precedence; name fallback requires a unique explicitly
+named contact and excludes anonymous/source labels. The optional group filter
+scopes contact activity for the group's People section. WorkspaceData assembles
+recent meetings, actions, annotations, people and attachments for group tabs;
+local groups include their meeting photos. This API requires a server redeploy.
+
+Search and Ask AI now accept a mutually exclusive meeting or group scope.
+Meeting Bookmarks render saved annotations; Search/Ask use the same scrollable
+result/answer sheets as group/global retrieval. Local retrieval stays keyword
+based and never broadens a missing group into the whole phone library.
+
+Playback owns a prepared-but-not-started meeting target independent of the
+current screen. The footer is visible before playback and retains its target
+when navigating. Waveforms stream real PCM16 phone samples or fetch the server's
+authenticated waveform endpoint. They are max-pooled for display; absent peaks
+produce a flat line, not synthetic audio. Initial presentation does not download
+the full audio asset. Play/seek retains receipt/hash-verified media retrieval.
+Server-only indexing/compression still require a saved server copy. Local
+action-only generation uses the server LLM and commits only action items.
+
+Qualification uses synthetic library/PCM fixtures and JVM/server integration
+tests; phone rendering, playback width, Android consent and real capture still
+need physical-device acceptance. This development APK is not a public release.
+
+Alpha 9 qualification: 59 JVM tests passed with no failures; assembly and lint
+passed (zero errors, 41 warnings). The server mobile-summary integration passed,
+including >20-meeting aggregates, explicit IDs, ambiguous names, group filtering
+and account isolation. Signature v2, ZIP/16 KiB alignment, all seven native ARM64
+libraries and the packaged bitmap header icon passed. No physical Android device
+was connected for runtime UI/capture acceptance.

@@ -17,6 +17,12 @@ object TranscriptSnapshot{
   if(title!=null&&(next.optString("title")=="New meeting"||next.optBoolean("ai_title"))){next.put("title",title).put("ai_title",true)}
   return next
  }
+ fun applyActions(current:JSONObject,result:JSONObject,expectedHash:String):JSONObject{
+  require(expectedHash==result.optString("source_hash")&&expectedHash==hash(current.optJSONArray("transcripts")?:JSONArray())){"Transcript changed. Recreate actions again."}
+  val next=JSONObject(current.toString());val meta=next.optJSONObject("metadata")?:JSONObject()
+  meta.put("action_items",result.getJSONObject("metadata").getJSONArray("action_items"));return next.put("metadata",meta)
+ }
+
 }
 class ServerSummaryWorker(context:Context,params:WorkerParameters):CoroutineWorker(context,params){
  override suspend fun doWork():Result=withContext(Dispatchers.IO){
@@ -31,8 +37,11 @@ class ServerSummaryWorker(context:Context,params:WorkerParameters):CoroutineWork
    val result=try{Api(session).json("api/v1/mobile/summary","POST",JSONObject().put("transcripts",TimedWords.normalize(rows)).put("metadata",data.optJSONObject("metadata")?:JSONObject()).put("source_hash",hash))}
    catch(t:Throwable){if(t.message?.contains("(404)")==true)error("Update the server for transcript-only summaries. No audio was uploaded.");throw t}
    require(Vault(applicationContext).load()?.let{ServerSync.scope(it)}==ServerSync.scope(session)){"Account changed before summary completed"}
-   store.update(folder){TranscriptSnapshot.apply(it,result,hash)}
-   Result.success(workDataOf("message" to "Summary and title saved · audio stayed on phone"))
+   store.update(folder){current->
+    if(inputData.getBoolean("actions_only",false))TranscriptSnapshot.applyActions(current,result,hash)
+    else TranscriptSnapshot.apply(current,result,hash)
+   }
+   Result.success(workDataOf("message" to if(inputData.getBoolean("actions_only",false))"Action items saved · audio stayed on phone"else "Summary and title saved · audio stayed on phone"))
   }catch(t:Throwable){Result.failure(workDataOf("message" to (t.message?:"Server summary failed")))}
  }
 }

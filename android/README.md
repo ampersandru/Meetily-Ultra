@@ -1,7 +1,7 @@
 # Meetily Ultra Android alpha
 
 Native Kotlin/Compose test application for Android 10+ ARM64 phones.
-Version 0.5.0-alpha.4 is an initial implementation of the Android plan.
+Version 0.5.0-alpha.9 implements the current Android plan below.
 
 ## Try the APK
 
@@ -31,8 +31,8 @@ On a saved local meeting choose Send to server. The transfer is bound to the
 original server/account, resumes acknowledged chunks and verifies the final
 audio size/hash. Existing TinyASR text is included. If no text exists, the
 server is requested to transcribe it. Summary and indexing are requested from
-the configured server pipeline. Local recordings are retained in this alpha.
-Back out and refresh after processing to view the server result.
+the configured server pipeline. Phone media is retained by default; Transfers settings can remove it after
+receipt verification. The open meeting refreshes to its canonical server copy.
 
 ## Implemented
 
@@ -222,3 +222,16 @@ existing Meetily Ultra icon.
 Use the existing alpha 6+ server; no new server route/deployment is needed.
 Physical-device mic transitions, launcher appearance and preview rendering remain
 acceptance tests. This APK is a development build, not a published release.
+
+### Alpha 9 UI acceptance
+
+Update the server to the same source commit for the mobile overview endpoint.
+Test all three capture modes (App Audio requires selected apps), optional mic,
+server/local switching during loading, compact meeting/group sections, contact
+counts beyond the first twenty meetings, and the persistent waveform player.
+The bottom status view can be minimized or closed without stopping work.
+Meeting maintenance is under the circular sparkle button; title editing and
+transfer controls are under its edit/transfer entry. Phone-only indexing and
+Opus compression remain server-copy operations. Android projection permission
+cannot be suppressed. This APK remains development signed and device acceptance
+is separate from assembly, JVM tests and lint.

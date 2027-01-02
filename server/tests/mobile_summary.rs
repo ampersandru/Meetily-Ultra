@@ -42,5 +42,31 @@ async fn mobile_summary_privacy_and_private_library_paging(){
  }
  let reply=app.clone().oneshot(Request::builder().uri("/api/v1/mobile/meetings?tag=Missing").header("authorization",format!("Bearer {token}")).body(Body::empty()).unwrap()).await.unwrap();
  let page:Value=serde_json::from_slice(&to_bytes(reply.into_body(),1024*1024).await.unwrap()).unwrap();assert_eq!(page["total"],0);
+
+ // Aggregate over the complete private library, with explicit IDs winning over names.
+ for(id,name)in [("alice","Alice"),("bob","Bob"),("dup1","Duplicate"),("dup2","Duplicate"),("speaker","Speaker 1")]{
+  sqlx::query("INSERT INTO workspace_documents(owner_id,kind,id,payload,revision) VALUES(?,'contacts',?,?,1)").bind(&owner).bind(id).bind(json!({"displayName":name}).to_string()).execute(&db).await.unwrap();
+ }
+ sqlx::query("INSERT INTO workspace_documents(owner_id,kind,id,payload,revision) VALUES('other','contacts','private-person','{}',1)").execute(&db).await.unwrap();
+ for (id,transcripts,meta) in [
+  ("page-25",json!([{"speaker":"Alice","person_id":"alice"},{"speaker":"Alice","personId":"alice"},{"speaker":"Duplicate"},{"speaker":"Speaker 1"}]),json!({})),
+  ("page-01",json!([{"speaker":"Alice"},{"speaker":"Bob","person_id":"alice"}]),json!({"person_speakers":[{"speakerLabel":"Bob","personId":"bob"}]})),
+ ]{
+  sqlx::query("UPDATE library_meetings SET content=? WHERE id=?").bind(json!({"transcripts":transcripts,"metadata":meta}).to_string()).bind(id).execute(&db).await.unwrap();
+ }
+ for(path,alice,bob)in [("/api/v1/mobile/overview",2,1),("/api/v1/mobile/overview?group=missing",0,0)]{
+  let response=app.clone().oneshot(Request::builder().uri(path).header("authorization",format!("Bearer {token}")).body(Body::empty()).unwrap()).await.unwrap();
+  assert_eq!(response.status(),StatusCode::OK);
+  let stats:Value=serde_json::from_slice(&to_bytes(response.into_body(),1024*1024).await.unwrap()).unwrap();
+  assert_eq!(stats["groups"]["group"]["meeting_count"],25);
+  assert_eq!(stats["groups"]["group"]["last_meeting"],"2026-01-25T00:00:00Z");
+  assert_eq!(stats["contacts"]["alice"]["meeting_count"],alice);
+  assert_eq!(stats["contacts"]["bob"]["meeting_count"],bob);
+  assert_eq!(stats["contacts"]["dup1"]["meeting_count"],0);
+  assert_eq!(stats["contacts"]["speaker"]["meeting_count"],0);
+  assert!(stats["contacts"].get("private-person").is_none());
+ }
+ let reply=app.clone().oneshot(Request::builder().uri("/api/v1/mobile/overview").body(Body::empty()).unwrap()).await.unwrap();
+ assert_eq!(reply.status(),StatusCode::UNAUTHORIZED);
  db.close().await;model.abort();state.close().await;
 }

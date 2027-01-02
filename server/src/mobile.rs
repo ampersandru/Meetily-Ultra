@@ -7,7 +7,7 @@ use meetily_server_client::library::Content;
 #[derive(Deserialize)]
 struct SummaryRequest{transcripts:Vec<Value>,#[serde(default)]metadata:Value,source_hash:String}
 pub fn routes()->Router<App>{
- Router::new().route("/api/v1/mobile/meetings",get(meetings)).route("/api/v1/mobile/summary",post(summary)).layer(axum::extract::DefaultBodyLimit::max(2*1024*1024))
+ Router::new().route("/api/v1/mobile/overview",get(overview)).route("/api/v1/mobile/meetings",get(meetings)).route("/api/v1/mobile/summary",post(summary)).layer(axum::extract::DefaultBodyLimit::max(2*1024*1024))
 }
 async fn summary(State(app):State<App>,headers:HeaderMap,Json(request):Json<SummaryRequest>)->Result<Json<Value>,ApiError>{
  let(user,_)=app.authenticate(&headers).await?;
@@ -37,4 +37,28 @@ async fn meetings(State(app):State<App>,headers:HeaderMap,Query(filter):Query<Me
   json!({"id":r.get::<String,_>("id"),"title":r.get::<String,_>("title"),"created_at":r.get::<String,_>("created_at"),"duration_seconds":r.get::<f64,_>("duration"),"group_id":r.get::<Option<String>,_>("group_id"),"group_name":r.get::<Option<String>,_>("group_name"),"content":{"metadata":{"summary_preview":preview}}})
  }).collect();
  Ok(Json(json!({"meetings":meetings,"total":count,"page":filter.page,"page_size":20})))
+}
+
+#[derive(Deserialize,Default)]
+struct OverviewFilter{group:Option<String>}
+async fn overview(State(app):State<App>,headers:HeaderMap,Query(filter):Query<OverviewFilter>)->Result<Json<Value>,ApiError>{
+ use sqlx::Row;
+ let(user,_)=app.authenticate(&headers).await?;
+ let groups=sqlx::query("SELECT g.id,count(m.id) AS meetings,max(m.created_at) AS last FROM library_groups g LEFT JOIN library_meetings m ON m.group_id=g.id AND m.owner_id=g.owner_id AND m.deleted=0 WHERE g.owner_id=? GROUP BY g.id").bind(&user.id).fetch_all(&app.db).await.map_err(crate::internal)?;
+ let contacts=sqlx::query(r#"
+ WITH people AS (
+ SELECT id,lower(trim(COALESCE(json_extract(payload,'$.displayName'),json_extract(payload,'$.display_name'),json_extract(payload,'$.name'),''))) AS name
+ FROM workspace_documents WHERE owner_id=? AND kind='contacts'
+ ), unique_names AS (SELECT name,min(id) AS id FROM people WHERE name<>'' GROUP BY name HAVING count(*)=1),
+ meetings AS (SELECT id,created_at,content FROM library_meetings WHERE owner_id=? AND deleted=0 AND (? IS NULL OR group_id=?)),
+ refs AS (
+ SELECT m.id AS meeting,m.created_at,COALESCE(NULLIF(json_extract(t.value,'$.person_id'),''),NULLIF(json_extract(t.value,'$.personId'),'')) AS person,lower(trim(COALESCE(json_extract(t.value,'$.speaker'),''))) AS name FROM meetings m,json_each(m.content,'$.transcripts') t WHERE t.type='object'
+ UNION ALL SELECT m.id,m.created_at,COALESCE(NULLIF(json_extract(t.value,'$.personId'),''),NULLIF(json_extract(t.value,'$.person_id'),'')),lower(trim(COALESCE(json_extract(t.value,'$.speakerLabel'),''))) FROM meetings m,json_each(m.content,'$.metadata.person_speakers') t WHERE t.type='object'
+ ), resolved AS (
+ SELECT r.meeting,r.created_at,COALESCE(r.person,n.id) AS person FROM refs r LEFT JOIN unique_names n ON r.person IS NULL AND r.name=n.name AND r.name NOT IN ('guest','you','microphone','device audio') AND r.name NOT GLOB 'speaker *'
+ )
+ SELECT p.id,count(DISTINCT r.meeting) AS meetings,max(r.created_at) AS last FROM people p LEFT JOIN resolved r ON r.person=p.id GROUP BY p.id
+ "#).bind(&user.id).bind(&user.id).bind(&filter.group).bind(&filter.group).fetch_all(&app.db).await.map_err(crate::internal)?;
+ let map=|rows:Vec<sqlx::sqlite::SqliteRow>|->Value{let mut values=serde_json::Map::new();for row in rows{values.insert(row.get::<String,_>("id"),json!({"meeting_count":row.get::<i64,_>("meetings"),"last_meeting":row.get::<Option<String>,_>("last")}));}Value::Object(values)};
+ Ok(Json(json!({"groups":map(groups),"contacts":map(contacts)})))
 }

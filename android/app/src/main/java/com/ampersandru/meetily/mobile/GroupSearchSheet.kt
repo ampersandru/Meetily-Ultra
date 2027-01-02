@@ -9,15 +9,15 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import org.json.*
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun GroupSearchSheet(session:Session?,group:String,title:String,query:String,mode:String,local:suspend ()->List<JSONObject>,dismiss:()->Unit,open:(JSONObject)->Unit){
- var rows by remember(session,group,query,mode){mutableStateOf<List<JSONObject>>(emptyList())}
+@Composable fun GroupSearchSheet(session:Session?,group:String,title:String,query:String,mode:String,local:suspend ()->List<JSONObject>,dismiss:()->Unit,open:(JSONObject)->Unit,meeting:String?=null){
+ var rows by remember(session,group,query,mode,meeting){mutableStateOf<List<JSONObject>>(emptyList())}
  var loading by remember{mutableStateOf(true)}
  var error by remember{mutableStateOf("")}
- LaunchedEffect(session,group,query,mode){
+ LaunchedEffect(session,group,query,mode,meeting){
   loading=true;error=""
   try{
    rows=if(session!=null){
-    val raw=Api(session).rawCancellable("api/v1/search",SearchEvidence.request(query,mode,group))
+    val raw=Api(session).rawCancellable("api/v1/search",SearchEvidence.request(query,mode,group.takeIf{it.isNotBlank()},meeting=meeting))
     withContext(Dispatchers.Default){val result=JSONArray(raw);(0 until result.length()).map{result.getJSONObject(it)}}
    }else withContext(Dispatchers.IO){SearchEvidence.local(local(),query)}
   }catch(t:CancellationException){throw t}catch(t:Throwable){error=t.message?:"Search failed"}finally{loading=false}
@@ -29,7 +29,7 @@ import org.json.*
    if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
    if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
    LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
-    if(!loading&&rows.isEmpty()&&error.isBlank())item{Text("No results in this group")}
+    if(!loading&&rows.isEmpty()&&error.isBlank())item{Text("No results in this scope")}
     items(rows){row->Card(Modifier.fillMaxWidth().clickable{open(row)}){
      Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
       Text(row.optString("filename").takeIf{it.isNotBlank()&&it!="null"}?:ServerRows.title(row),style=MaterialTheme.typography.titleMedium)
