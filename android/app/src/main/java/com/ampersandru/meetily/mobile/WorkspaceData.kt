@@ -8,7 +8,7 @@ object WorkspaceData{
   val ws=LocalWorkspace(context);val meetings=ws.meetings(id).sortedByDescending{it.optString("created")};val marks=JSONArray();val actions=JSONArray();val assets=JSONArray()
   for(m in meetings){
    val photos=MeetingPhotos.list(Store(context).folder(m.getString("id")))
-   for(i in 0 until photos.length()){val photo=photos.getJSONObject(i);assets.put(JSONObject(photo.toString()).put("local_meeting",m.getString("id")).put("complete",true))}
+   for(i in 0 until photos.length()){val photo=photos.getJSONObject(i);assets.put(JSONObject(photo.toString()).put("kind","image").put("local_meeting",m.getString("id")).put("complete",true))}
 
    val list=WorkspaceData.marks(m);for(i in 0 until list.length())marks.put(JSONObject(list.getJSONObject(i).toString()).put("meetingId",m.getString("id")).put("meetingTitle",m.optString("title")))
    val tasks=m.optJSONObject("metadata")?.optJSONArray("action_items")?:JSONArray()

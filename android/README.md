@@ -1,7 +1,7 @@
 # Meetily Ultra Android alpha
 
 Native Kotlin/Compose test application for Android 10+ ARM64 phones.
-Version 0.5.0-alpha.9 implements the current Android plan below.
+Version 0.5.0-alpha.10 implements the current Android plan below.
 
 ## Try the APK
 
@@ -235,3 +235,14 @@ transfer controls are under its edit/transfer entry. Phone-only indexing and
 Opus compression remain server-copy operations. Android projection permission
 cannot be suppressed. This APK remains development signed and device acceptance
 is separate from assembly, JVM tests and lint.
+
+### Alpha 10 acceptance
+
+Verify notification Pause/Resume and Stop with microphone, selected apps and all
+phone audio, including stopping while paused. Paused wall time must not add
+silence, source drift or stale audio on resume. Notification dismissal remains
+OS-controlled on Android 14+; capture continues independently. Also test IME
+Search/Send, separate meeting Search/Ask tools, search types (including None),
+directory keyword filters, hidden recording sidecars, status auto-hide after
+completion and rounded status corners in each theme. Alpha 9's server deployment
+is sufficient; these changes do not require a desktop/server rebuild.

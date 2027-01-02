@@ -683,3 +683,57 @@ including >20-meeting aggregates, explicit IDs, ambiguous names, group filtering
 and account isolation. Signature v2, ZIP/16 KiB alignment, all seven native ARM64
 libraries and the packaged bitmap header icon passed. No physical Android device
 was connected for runtime UI/capture acceptance.
+
+## Android alpha 10: search tools, status lifecycle and recording pause
+
+SearchControls owns one rounded card containing its input, equal-width actions,
+mode selector and optional twelve-type filter. IME Search/Send submits the active
+tool and dismisses the keyboard. Meeting Search and Ask AI render separate tools.
+LibrarySearch filters meeting titles across server pages and group/contact names
+and contact details within their complete loaded directories. DirectorySearch
+adds private keyword entity matches because the evidence API has no group/person
+passages; semantic-only retrieval does not pretend to embed directory entities.
+Search sourceKinds use the existing server contract and retain account/scope.
+
+AttachmentVisibility matches the desktop allowlist (attachment/image/video) and
+internal-sidecar identity checks. It preserves deliberately attached JSON files
+whose keys identify them as user attachments. Recording audio, microphone/system
+journals and recording metadata stay outside the user attachment view.
+
+BottomStatus is clipped to its rounded shape, titled Status and Actions, and
+auto-hides five seconds after no work remains. Recording/finishing/paused capture
+is included as active work. Minimize/close remain view-only controls. Common page
+content has top spacing; themes use SectionSelector, capture moment buttons have
+gaps, and the optional microphone row uses the Record Microphone label.
+
+The recording service owns an atomic pause request from app or notification.
+The capture worker continues bounded hardware reads while paused and discards
+both sources before any spool/journal/timeline/available-sample commit. Thus
+paused wall time never advances saved-audio time, source journals or word times;
+inference may drain already accepted speech. It journals pause/resume transitions
+at saved-audio seconds. Stop still drains/finalizes a paused recording. Optional
+mic ownership and app filters remain independent of pause. Pause/Resume and Stop
+are notification actions; the active meeting also exposes them.
+
+Notifications remain ongoing, no-clear and non-auto-cancel until finalization.
+Android 14+ permits individual dismissal of ordinary foreground-service
+notifications despite ongoing flags; the app does not impersonate a call/media
+session or override OS/user notification controls. Dismissal does not stop capture.
+See https://developer.android.com/about/versions/14/behavior-changes-all .
+
+Qualification includes synthetic attachment identities, source-kind payloads,
+directory matches and existing capture/transfer/timing tests. Actual hardware
+pause/resume, notification behavior, keyboard layouts, transparent corners and
+large-font rendering require physical-device acceptance. No server API or
+desktop rebuild is required beyond alpha 9's minimum server commit.
+
+PhoneSearch applies the same type identities to saved phone text and directory
+matches; it does not claim on-device semantic/image-content retrieval. Global
+search directory hits open their owning private entity rather than guessing a
+meeting ID.
+
+Alpha 10 qualification: 63 JVM tests passed, assembly and lint passed (zero
+errors, 41 warnings). APK v2 signature, ZIP alignment, seven native ARM64 libraries'
+16 KiB load alignment and the packaged icon passed. These are synthetic
+text/identity/PCM tests, not physical pause/resume, notification or visual UI
+acceptance. The APK was built locally; installation and publication are separate.

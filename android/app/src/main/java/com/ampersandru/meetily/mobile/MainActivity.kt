@@ -148,6 +148,9 @@ class MainActivity:ComponentActivity() {
    var localId by remember{mutableStateOf<String?>(null)}
    var refresh by remember{mutableIntStateOf(0)}
    var query by remember{mutableStateOf("")}
+   var searchTypes by remember{mutableStateOf(SearchKinds.all)}
+   var directoryQuery by remember{mutableStateOf("")}
+   LaunchedEffect(tab){directoryQuery=""}
    var searchMode by remember{mutableStateOf("hybrid")}
    var live by remember{mutableStateOf(getPreferences(0).getBoolean("live_transcript",true))}
    var fastSpeakers by remember{mutableStateOf(getPreferences(0).getBoolean("fast_speakers",false))}
@@ -339,7 +342,7 @@ class MainActivity:ComponentActivity() {
     val owner=session;val library=remote;askQuestion=question;askGroupTitle=groupTitle;askAnswer="";askError="";showAsk=true
     val work=scope.launch(start=CoroutineStart.LAZY){
      try{
-      val answer=if(library)Api(owner?:error("Sign in first")).jsonCancellable("api/v1/ask",SearchEvidence.request(question,searchMode,group,true,meeting)).optString("answer","No answer returned")
+      val answer=if(library)Api(owner?:error("Sign in first")).jsonCancellable("api/v1/ask",SearchEvidence.request(question,searchMode,group,true,meeting,searchTypes)).optString("answer","No answer returned")
       else{
        val evidence=withContext(Dispatchers.IO){
         val terms=question.lowercase().split(Regex("\\W+")).filter{it.length>=3}.toSet()
@@ -396,7 +399,7 @@ class MainActivity:ComponentActivity() {
        "Meetings"->{val page=api.json("api/v1/mobile/meetings?page="+meetingPage+"&sort="+meetingSort+"&q="+URLEncoder.encode(meetingQuery,"UTF-8")+"&tag="+URLEncoder.encode(meetingTag,"UTF-8")+(groupFilter?.let{"&group="+URLEncoder.encode(it,"UTF-8")} ?:""));if(session==owner&&remote)meetingTotal=page.getInt("total");page.getJSONArray("meetings")}
        "Groups"->JSONArray(api.raw("api/v1/groups"))
        "Contacts"->JSONArray(api.raw("api/v1/workspace/contacts"))
-       "Search"->if(query.isBlank())JSONArray()else JSONArray(api.raw("api/v1/search","POST",JSONObject().put("query",query).put("mode",searchMode).put("includeUngrouped",true)))
+       "Search"->if(query.isBlank())JSONArray()else DirectorySearch.remote(api,query,searchMode,searchTypes)
        else->JSONArray()
       }
      }
@@ -406,7 +409,7 @@ class MainActivity:ComponentActivity() {
      }
     }else items=withContext(Dispatchers.IO){
      val workspace=LocalWorkspace(this@MainActivity)
-     when(tab){"Meetings"->{val selected=MeetingBrowser.local(workspace.meetings(groupFilter),meetingQuery,meetingTag,meetingSort);meetingTotal=selected.size;selected.drop(meetingPage*20).take(20)};"Groups"->LibraryPresentation.enrich(workspace.groups(),workspace.meetings(),false);"Contacts"->LibraryPresentation.enrich(workspace.contacts(),workspace.meetings(),true);"Search"->workspace.search(query);else->emptyList()}
+     when(tab){"Meetings"->{val selected=MeetingBrowser.local(workspace.meetings(groupFilter),meetingQuery,meetingTag,meetingSort);meetingTotal=selected.size;selected.drop(meetingPage*20).take(20)};"Groups"->LibraryPresentation.enrich(workspace.groups(),workspace.meetings(),false);"Contacts"->LibraryPresentation.enrich(workspace.contacts(),workspace.meetings(),true);"Search"->workspace.search(query,searchTypes);else->emptyList()}
     }
    }
    LaunchedEffect(activity,localId,session,recording.running){
@@ -433,7 +436,7 @@ class MainActivity:ComponentActivity() {
      }
     }
    }
-   LaunchedEffect(tab,remote,session,refresh,recording.running,groupFilter,meetingPage,meetingSort,meetingQuery,meetingTag){if(tab=="Meetings")delay(250);items=emptyList();try{load()}catch(t:CancellationException){throw t}catch(t:Throwable){message=t.message?:"Cannot load library"}}
+   LaunchedEffect(tab,remote,session,refresh,recording.running,groupFilter,meetingPage,meetingSort,meetingQuery,meetingTag,searchMode,searchTypes){if(tab=="Meetings")delay(250);items=emptyList();try{load()}catch(t:CancellationException){throw t}catch(t:Throwable){message=t.message?:"Cannot load library"}}
    LaunchedEffect(detail?.optString("id"),detail?.optString("title"),localId,session){
     val selected=detail
     if(selected!=null&&!selected.has("_group")&&!selected.has("_contact")){
@@ -491,7 +494,7 @@ class MainActivity:ComponentActivity() {
      TextButton(onClick={tab="Account";settingsTab="Server connection";detail=null;localId=null}){Text(if(remote)"Server · "+(session?.username?:"Connect") else "This phone")}
     },actions={IconButton(onClick={tab="Account";detail=null;localId=null}){Icon(Icons.Outlined.Settings,"Settings")}})},
     bottomBar={Column{
-     BottomStatus(message.ifBlank{if(recording.running)listOf(recording.captureStatus,recording.message,recording.speakerStatus,recording.voiceStatus).filter{it.isNotBlank()}.joinToString("\n")else ""},activity.filter{!it.state.isFinished}.sortedBy{it.state!=WorkInfo.State.RUNNING}.map{it.id.toString() to (it.progress.getString("message")?:"Processing meeting")}+
+     BottomStatus(message.ifBlank{if(recording.running)listOf(recording.captureStatus,recording.message,recording.speakerStatus,recording.voiceStatus).filter{it.isNotBlank()}.joinToString("\n")else ""},(if(recording.running)listOf(("recording:"+recording.id) to (if(recording.finishing)"Finishing meeting"else if(recording.paused)"Recording paused"else "Recording"))else emptyList())+activity.filter{!it.state.isFinished}.sortedBy{it.state!=WorkInfo.State.RUNNING}.map{it.id.toString() to (it.progress.getString("message")?:"Processing meeting")}+
       serverActivity.filter{it.optString("state") in listOf("queued","running","cancel_requested")}.map{it.optString("id") to ("Server · "+WorkspaceData.jobLabel(it.optString("kind")))},open={showActivity=true})
      MiniPlayer(playbackState,playbackController,start={playbackTarget?.let{target->action{
       require(target.owner==session){"Account changed"}
@@ -504,18 +507,19 @@ class MainActivity:ComponentActivity() {
      listOf("Recording","Meetings","Groups","Contacts","Search").forEach{label->NavigationBarItem(selected=tab==label,onClick={tab=label;detail=null;localId=null;groupFilter=null},icon={Icon(when(label){"Recording"->Icons.Outlined.Mic;"Meetings"->Icons.Outlined.LibraryBooks;"Groups"->Icons.Outlined.Folder;"Contacts"->Icons.Outlined.People;else->Icons.Outlined.Search},contentDescription=label)},label={Text(label)})}
     }}}
    ){padding->
-    Column(Modifier.padding(padding).fillMaxSize().padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+    Column(Modifier.padding(padding).fillMaxSize().padding(start=16.dp,end=16.dp,top=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
      val jobs=activity.filter{!it.state.isFinished}
      if(recording.running&&tab!="Recording")OutlinedButton(shape=RoundedCornerShape(12.dp),onClick={tab="Recording";detail=null;localId=null}){Text("● Return to call · "+formatTime(recording.seconds))}
      if(tab=="Recording"){
       if(recording.running){
-       Row{Text("● Recording · "+formatTime(recording.seconds),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+       Row{Text((if(recording.paused)"Ⅱ Paused · "else "● Recording · ")+formatTime(recording.seconds),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+        TextButton(enabled=!recording.finishing,onClick={startService(Intent(this@MainActivity,RecordingService::class.java).setAction(RecordingService.PAUSE))}){Text(if(recording.paused)"Resume"else "Pause")}
         TextButton(shape=RoundedCornerShape(12.dp),onClick={startService(Intent(this@MainActivity,RecordingService::class.java).setAction(RecordingService.STOP))}){Text("Stop")}}
        LinearProgressIndicator(progress={recording.level.coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth())
 
        if(recording.appAudio)Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
         Icon(if(recording.micEnabled)Icons.Outlined.Mic else Icons.Outlined.MicOff,null)
-        Text("Record microphone",Modifier.weight(1f))
+        Text("Record Microphone",Modifier.weight(1f).padding(start=8.dp))
         Switch(recording.micEnabled,{enabled->
          includeMic=enabled;getPreferences(0).edit().putBoolean("include_mic",enabled).apply()
          startService(Intent(this@MainActivity,RecordingService::class.java).setAction(RecordingService.SET_MIC).putExtra("enabled",enabled))
@@ -524,10 +528,10 @@ class MainActivity:ComponentActivity() {
 
        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Text("Keep screen on",Modifier.weight(1f));Switch(keepScreenOn,{keepScreenOn=it;getPreferences(0).edit().putBoolean("keep_screen_on",it).apply()})}
 
-       Row(Modifier.horizontalScroll(rememberScrollState())){
+       Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
         OutlinedButton(shape=RoundedCornerShape(12.dp),onClick={startService(Intent(this@MainActivity,RecordingService::class.java).setAction(RecordingService.BOOKMARK))}){Text("Bookmark")}
         OutlinedButton(shape=RoundedCornerShape(12.dp),onClick={choosePhoto(true,recording.id,recording.seconds)}){Text("Camera")}
-        OutlinedButton(shape=RoundedCornerShape(12.dp),onClick={choosePhoto(false,recording.id,recording.seconds)}){Text("Add photo")}
+        OutlinedButton(shape=RoundedCornerShape(12.dp),onClick={choosePhoto(false,recording.id,recording.seconds)}){Text("Album")}
        }
        val photos=remember(recording.id,photoMessage){MeetingPhotos.list(Store(this@MainActivity).folder(recording.id))}
        if(photos.length()>0)Row(Modifier.horizontalScroll(rememberScrollState())){
@@ -545,7 +549,7 @@ class MainActivity:ComponentActivity() {
        if(playback){
         if(captureMode=="App Audio")OutlinedButton(shape=RoundedCornerShape(12.dp),onClick={appPicker=true}){Text("Audio sources · "+if(selectedApps.isEmpty())"Choose apps"else sourceLabel)}
         Text(if(captureMode=="All Phone Audio")"Records all audio Android permits, with optional microphone. Android sharing permission is required."else "Android permission is required; this app records audio only. Only selected app sources are captured.",style=MaterialTheme.typography.bodySmall)
-        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Switch(includeMic,{includeMic=it;getPreferences(0).edit().putBoolean("include_mic",it).apply()});Text("Also record microphone")}
+        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){Switch(includeMic,{includeMic=it;getPreferences(0).edit().putBoolean("include_mic",it).apply()});Text("Record Microphone")}
        }
        OutlinedCard(Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp)){
         Row(Modifier.padding(12.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
@@ -567,7 +571,7 @@ class MainActivity:ComponentActivity() {
        if(settingsTab=="General"){
         item{TextButton(shape=RoundedCornerShape(12.dp),onClick={showActivity=true}){Icon(Icons.Outlined.History,null);Text("Processing history")}}
         item{Row{Text("Keep screen on in live meeting",Modifier.weight(1f));Switch(keepScreenOn,{keepScreenOn=it;getPreferences(0).edit().putBoolean("keep_screen_on",it).apply()})}}
-        item{Text("Theme",style=MaterialTheme.typography.titleMedium);Row(Modifier.horizontalScroll(rememberScrollState())){listOf("midnight","vanilla","charcoal","deep-night").forEach{id->ChoiceChip(selected=theme==id,onClick={theme=id;getPreferences(0).edit().putString("theme",id).apply()},label={Text(id.replace('-',' '))})}}}
+        item{Text("Theme",style=MaterialTheme.typography.titleMedium);SectionSelector(listOf("midnight","vanilla","charcoal","deep-night"),theme,{id->theme=id;getPreferences(0).edit().putString("theme",id).apply()})}
         item{
          var name by remember{mutableStateOf(getPreferences(0).getString("your_name","")!!)}
          OutlinedTextField(name,{name=it;getPreferences(0).edit().putString("your_name",it).apply()},label={Text("Your name")})
@@ -662,9 +666,8 @@ class MainActivity:ComponentActivity() {
         var groupQuery by remember(id){mutableStateOf("")}
         SearchControls(groupQuery,{groupQuery=it},"Search this group",
          onSearch={groupSearch=JSONObject().put("group",id).put("title",selected.optString("title")).put("query",groupQuery).put("mode",if(remote)searchMode else "keyword").put("remote",remote).put("destination",session?.let{ServerSync.scope(it)})},
-         onAsk={ask(groupQuery,id,selected.optString("title"))},asking=askJob!=null)
-        if(remote)SectionSelector(listOf("keyword","hybrid","semantic"),searchMode,{searchMode=it})
-        else Text("Search uses this group's saved phone transcripts. Ask AI uses the selected summary processing location.",style=MaterialTheme.typography.bodySmall)
+         onAsk={ask(groupQuery,id,selected.optString("title"))},asking=askJob!=null,mode=if(remote)searchMode else null,onMode={searchMode=it})
+        if(!remote)Text("Search uses this group's saved phone transcripts. Ask AI uses the selected summary processing location.",style=MaterialTheme.typography.bodySmall)
        }
        if(selected.has("_contact"))item{
         val contact=selected.getJSONObject("_contact")
@@ -703,7 +706,7 @@ class MainActivity:ComponentActivity() {
        }
        if(meetingPanel=="Search"||meetingPanel=="Ask AI")item{
         var text by remember(selected.optString("id")){mutableStateOf("")}
-        SearchControls(text,{text=it},"Search or Ask AI",onSearch={groupSearch=JSONObject().put("group","").put("meeting",selected.getString("id")).put("title",selected.optString("title")).put("query",text).put("mode",if(folder==null)searchMode else "keyword").put("remote",folder==null).put("destination",session?.let{ServerSync.scope(it)})},onAsk={ask(text,groupTitle=selected.optString("title"),meeting=selected.getString("id"))},asking=askJob!=null)
+        SearchControls(text,{text=it},"Search or Ask AI",onSearch={groupSearch=JSONObject().put("group","").put("meeting",selected.getString("id")).put("title",selected.optString("title")).put("query",text).put("mode",if(folder==null)searchMode else "keyword").put("remote",folder==null).put("destination",session?.let{ServerSync.scope(it)})},onAsk={ask(text,groupTitle=selected.optString("title"),meeting=selected.getString("id"))},asking=askJob!=null,mode=if(folder==null)searchMode else null,onMode={searchMode=it},only=meetingPanel)
        }
        if(folder==null&&selected.has("content")&&meetingPanel=="Manage"){
         item{
@@ -776,9 +779,10 @@ class MainActivity:ComponentActivity() {
          playbackController.open(audio,selected.optString("title"),(if(folder!=null)"phone:" else session?.let{ServerSync.scope(it)}+":")+selected.optString("id"),at)
         }}}}}
        val assets=if(selected.has("_group")&&groupPanel=="Attachments")selected.optJSONArray("_assets")?:JSONArray()else if(meetingPanel=="Attachments")selected.optJSONArray("assets")?:JSONArray()else JSONArray()
-       if(assets.length()>0)item{Text("Files",style=MaterialTheme.typography.titleLarge)}
-       items(assets.length()){index->
-        val asset=assets.getJSONObject(index)
+       val visibleAssets=AttachmentVisibility.filter(assets)
+       if(visibleAssets.length()>0)item{Text("Files",style=MaterialTheme.typography.titleLarge)}
+       items(visibleAssets.length()){index->
+        val asset=visibleAssets.getJSONObject(index)
         OutlinedButton(shape=RoundedCornerShape(12.dp),enabled=!busy&&asset.optBoolean("complete"),onClick={action{
          val file=withContext(Dispatchers.IO){if(asset.has("local_meeting"))File(Store(this@MainActivity).folder(asset.getString("local_meeting")),asset.getString("name"))else downloadAsset(Api(session!!),asset)}
          val uri=androidx.core.content.FileProvider.getUriForFile(this@MainActivity,packageName+".files",file)
@@ -799,6 +803,8 @@ class MainActivity:ComponentActivity() {
       }
      }else{
       Row{Text(if(tab=="Meetings")"All meetings" else tab,Modifier.weight(1f),style=MaterialTheme.typography.headlineSmall);TextButton(shape=RoundedCornerShape(12.dp),onClick={refresh++}){Text("Refresh")}}
+      if(tab=="Meetings")LibrarySearch(meetingQuery,{meetingQuery=it;meetingPage=0},"Search meetings")
+      if(tab in listOf("Groups","Contacts"))LibrarySearch(directoryQuery,{directoryQuery=it},"Search "+tab.lowercase())
       if(tab=="Meetings"){
        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
         Text("$meetingTotal meetings",style=MaterialTheme.typography.labelMedium)
@@ -825,8 +831,8 @@ class MainActivity:ComponentActivity() {
       if(remote&&session==null){Text("Connect to your server in Account.");TextButton(shape=RoundedCornerShape(12.dp),onClick={tab="Account";settingsTab="Server connection"}){Text("Sign in")}}
       else{
        if(tab=="Search"){
-       SearchControls(query,{query=it},if(remote)"Search server"else "Search phone",onSearch={refresh++},onAsk={ask()},asking=askJob!=null)
-       if(remote)SectionSelector(listOf("keyword","hybrid","semantic"),searchMode,{searchMode=it})
+       SearchControls(query,{query=it},if(remote)"Search server"else "Search phone",onSearch={refresh++},onAsk={ask()},asking=askJob!=null,mode=if(remote)searchMode else null,onMode={searchMode=it},types=searchTypes,onTypes={searchTypes=it})
+
        if(askAnswer.isNotBlank())TextButton(shape=RoundedCornerShape(12.dp),onClick={showAsk=true}){Text("View last AI answer")}
 
       }
@@ -834,19 +840,29 @@ class MainActivity:ComponentActivity() {
        if(!remote&&tab in listOf("Groups","Contacts"))OutlinedButton(shape=RoundedCornerShape(12.dp),onClick={createKind=if(tab=="Groups")"groups" else "contacts"}){Text("Create "+if(tab=="Groups")"group" else "contact")}
        LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){
         if(items.isEmpty())item{Text(if(remote)"No results" else "Your recordings will appear here.",Modifier.padding(16.dp))}
-        items(items){row->
+        items(if(tab in listOf("Groups","Contacts"))items.filter{DirectorySearch.matches(it,if(tab=="Contacts")"person"else "group",directoryQuery)}else items){row->
          Card(Modifier.fillMaxWidth().clickable{
           action{
            if(!remote){
             when(tab){
              "Groups"->{detail=withContext(Dispatchers.IO){WorkspaceData.localGroup(this@MainActivity,row.getString("id"),row.optString("name"))};localId=null}
              "Contacts"->{detail=JSONObject().put("title",row.optString("name")).put("_contact",ServerRows.contact(row));localId=null}
+             "Search"->{when(row.optString("sourceType")){
+              "group"->{detail=withContext(Dispatchers.IO){WorkspaceData.localGroup(this@MainActivity,row.getString("id"),row.getString("title"))};localId=null}
+              "person"->{val contact=LocalWorkspace(this@MainActivity).contacts().first{it.optString("id")==row.getString("id")};detail=JSONObject().put("id",row.getString("id")).put("title",row.getString("title")).put("_contact",ServerRows.contact(contact));localId=null}
+              else->{localId=row.getString("meetingId");detail=Store(this@MainActivity).read(Store(this@MainActivity).folder(localId!!))}
+             }}
              else->{localId=row.getString("id");detail=Store(this@MainActivity).read(Store(this@MainActivity).folder(localId!!))}
             }
            }
            else when(tab){
             "Meetings"->{localId=null;detail=withContext(Dispatchers.IO){Api(session!!).json("api/v1/meetings/"+row.getString("id"))}}
-            "Search"->{val mid=row.optString("meetingId",row.optString("meeting_id"));if(mid.isNotBlank()&&mid!="null"){detail=withContext(Dispatchers.IO){Api(session!!).json("api/v1/meetings/$mid")};localId=null}else if(row.optString("attachmentId").isNotBlank()){val file=withContext(Dispatchers.IO){searchAttachment(Api(session!!),row,null)};openSharedFile(file)}}
+            "Search"->{
+             if(row.optString("sourceType")=="group"){detail=withContext(Dispatchers.IO){WorkspaceData.remoteGroup(Api(session!!),row.getString("id"),row.getString("title"))};localId=null}
+             else if(row.optString("sourceType")=="person"){
+              val id=row.getString("id");val person=withContext(Dispatchers.IO){Api(session!!).json("api/v1/workspace/contacts/$id")}
+              detail=JSONObject().put("id",id).put("title",row.getString("title")).put("_contact",ServerRows.contact(JSONObject().put("id",id).put("data",person.getJSONObject("data"))));localId=null
+             }else{val mid=row.optString("meetingId",row.optString("meeting_id"));if(mid.isNotBlank()&&mid!="null"){detail=withContext(Dispatchers.IO){Api(session!!).json("api/v1/meetings/$mid")};localId=null}else if(row.optString("attachmentId").isNotBlank()){val file=withContext(Dispatchers.IO){searchAttachment(Api(session!!),row,null)};openSharedFile(file)}}}
             "Groups"->{detail=withContext(Dispatchers.IO){WorkspaceData.remoteGroup(Api(session!!),row.getString("id"),row.optString("name"))};localId=null}
             else->{
              val id=row.getString("id");val person=withContext(Dispatchers.IO){Api(session!!).json("api/v1/workspace/contacts/$id")}
@@ -862,6 +878,7 @@ class MainActivity:ComponentActivity() {
           Column(Modifier.padding(16.dp)){
            if(tab in listOf("Meetings","Groups","Contacts"))LibraryRow(row,tab)else{
             Text(ServerRows.title(row),style=MaterialTheme.typography.titleMedium)
+            Text(SearchKinds.labels[row.optString("sourceType")].orEmpty(),style=MaterialTheme.typography.labelSmall)
             if(tab=="Search"&&remote&&session!=null)SearchPreview(row,session!!)
             Text(row.optString("snippet"),style=MaterialTheme.typography.bodySmall)
            }

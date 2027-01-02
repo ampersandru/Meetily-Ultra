@@ -2,13 +2,14 @@ package com.ampersandru.meetily.mobile
 import org.json.*
 import java.util.UUID
 object SearchEvidence {
- fun request(text:String,mode:String,group:String?=null,ask:Boolean=false,meeting:String?=null):JSONObject{
+ fun request(text:String,mode:String,group:String?=null,ask:Boolean=false,meeting:String?=null,types:Set<String>?=null):JSONObject{
   require(group==null||meeting==null)
   require(text.isNotBlank()&&text.length<=4000)
   require(mode in listOf("keyword","hybrid","semantic"))
   val result=JSONObject().put(if(ask)"question"else "query",text).put("mode",mode).put("includeUngrouped",group==null)
   if(group!=null){require(group.isNotBlank()&&group.length<=128);result.put("groupIds",JSONArray().put(group))}
   if(meeting!=null){require(meeting.isNotBlank()&&meeting.length<=128);result.put("meetingId",meeting)}
+  if(types!=null){require(SearchKinds.all.containsAll(types));result.put("sourceKinds",JSONArray(types.toList()))}
   return result
  }
  fun previewPath(row:JSONObject):String?{

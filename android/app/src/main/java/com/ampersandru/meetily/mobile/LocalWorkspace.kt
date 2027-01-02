@@ -47,8 +47,6 @@ class LocalWorkspace(private val context:Context){
   }
   return saved
  }
- fun search(query:String):List<JSONObject>{
-  if(query.isBlank())return emptyList()
-  return meetings().filter{meeting->meeting.optString("title").contains(query,true)||(meeting.optJSONArray("transcripts")?:JSONArray()).let{rows->(0 until rows.length()).any{rows.getJSONObject(it).optString("transcript").contains(query,true)}}}
- }
+ fun search(query:String,types:Set<String> = SearchKinds.all):List<JSONObject> =
+  PhoneSearch.results(meetings(),groups(),contacts(),query,types)
 }

@@ -19,17 +19,20 @@ import java.util.concurrent.atomic.AtomicLong
 
 data class LiveRow(val id:String,val text:String,val speaker:String,val start:Double)
 
-data class RecordingState(val id:String="",val running:Boolean=false,val partial:String="",val seconds:Double=0.0,val message:String="Ready",val level:Float=0f,val rows:List<LiveRow> = emptyList(),val speakerStatus:String="",val voiceStatus:String="",val finishing:Boolean=false,val captureStatus:String="",val appAudio:Boolean=false,val micEnabled:Boolean=false)
+data class RecordingState(val id:String="",val running:Boolean=false,val partial:String="",val seconds:Double=0.0,val message:String="Ready",val level:Float=0f,val rows:List<LiveRow> = emptyList(),val speakerStatus:String="",val voiceStatus:String="",val finishing:Boolean=false,val captureStatus:String="",val appAudio:Boolean=false,val micEnabled:Boolean=false,val paused:Boolean=false)
 
 class RecordingService:Service() {
  companion object {
   val current=MutableStateFlow(RecordingState())
   const val STOP="stop"
+  const val PAUSE="pause"
   const val BOOKMARK="bookmark"
   const val ASSIGN_SPEAKER="assign-speaker"
   const val SET_MIC="set-microphone"
  }
  private val stopping=AtomicBoolean(false)
+ private val paused=AtomicBoolean(false)
+ private var captureLabel="Recording"
  private val micRequested=AtomicBoolean(false)
  private var thread:Thread?=null
  private val markers=ConcurrentLinkedQueue<Double>()
@@ -39,24 +42,42 @@ class RecordingService:Service() {
  private var microphone:AudioRecord?=null
  private var routeEvents:ExecutorService?=null
  private var wake:PowerManager.WakeLock?=null
+ private fun notification(finishing:Boolean=current.value.finishing):Notification{
+  val launch=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
+  val stop=PendingIntent.getService(this,1,Intent(this,RecordingService::class.java).setAction(STOP),PendingIntent.FLAG_IMMUTABLE)
+  val pause=PendingIntent.getService(this,2,Intent(this,RecordingService::class.java).setAction(PAUSE),PendingIntent.FLAG_IMMUTABLE)
+  return Notification.Builder(this,"recording").setSmallIcon(android.R.drawable.ic_btn_speak_now)
+   .setContentTitle(if(finishing)"Meetily Ultra · finishing"else if(paused.get())"Meetily Ultra · paused"else "Meetily Ultra recording").setContentText(captureLabel)
+   .setContentIntent(launch).setOngoing(true).setAutoCancel(false).setOnlyAlertOnce(true)
+   .apply{if(!finishing)addAction(Notification.Action.Builder(null,if(paused.get())"Resume"else "Pause",pause).build())}
+   .addAction(Notification.Action.Builder(null,"Stop",stop).build()).build().apply{flags=flags or Notification.FLAG_NO_CLEAR}
+ }
  override fun onBind(intent:Intent?)=null
  override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
+  if(intent?.action in listOf(PAUSE,STOP,SET_MIC,BOOKMARK,ASSIGN_SPEAKER)&&thread==null&&!current.value.running){stopSelf();return START_NOT_STICKY}
+  if(intent?.action==PAUSE){
+   if(current.value.running&&!current.value.finishing){
+    paused.set(!paused.get())
+    current.update{it.copy(paused=paused.get(),level=0f)}
+    getSystemService(NotificationManager::class.java).notify(1,notification())
+   }
+   return START_NOT_STICKY
+  }
   if(intent?.action==SET_MIC){
    if(current.value.running&&current.value.appAudio&&!current.value.finishing)micRequested.set(intent.getBooleanExtra("enabled",false))
    return START_NOT_STICKY
   }
   if(intent?.action==ASSIGN_SPEAKER){assignments.add(Triple(intent.getStringExtra("speaker")?:"",intent.getStringExtra("name")?:"",intent.getStringExtra("person_id")));return START_NOT_STICKY}
   if(intent?.action==BOOKMARK){markers.add(current.value.seconds);return START_NOT_STICKY}
-  if(intent?.action==STOP){stopping.set(true);current.update{it.copy(finishing=true,message="Finishing this meeting")};return START_NOT_STICKY}
+  if(intent?.action==STOP){stopping.set(true);current.update{it.copy(finishing=true,message="Finishing this meeting")};getSystemService(NotificationManager::class.java).notify(1,notification());return START_NOT_STICKY}
   if(thread!=null)return START_NOT_STICKY
   val playback=intent?.getBooleanExtra("playback",false)==true
   val includeMic=playback&&intent?.getBooleanExtra("include_mic",false)==true
   micRequested.set(includeMic)
   val manager=getSystemService(NotificationManager::class.java)
   manager.createNotificationChannel(NotificationChannel("recording","Recording",NotificationManager.IMPORTANCE_LOW))
-  val launch=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
-  val stop=PendingIntent.getService(this,1,Intent(this,RecordingService::class.java).setAction(STOP),PendingIntent.FLAG_IMMUTABLE)
-  val note=Notification.Builder(this,"recording").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Meetily Ultra recording").setContentText(if(playback)intent?.getStringExtra("capture_label")?:"All permitted app audio" else "Microphone recording").setContentIntent(launch).setOngoing(true).addAction(Notification.Action.Builder(null,"Stop",stop).build()).build()
+  captureLabel=if(playback)intent?.getStringExtra("capture_label")?:"All permitted app audio"else "Microphone recording"
+  val note=notification(finishing=false)
   try {
    startForeground(1,note,if(playback)ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or (if(Build.VERSION.SDK_INT>=30)ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0) else if(Build.VERSION.SDK_INT>=30)ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
    if(playback){
@@ -266,6 +287,7 @@ class RecordingService:Service() {
     file.seek(44);capture!!.startRecording()
     val pcm=ShortArray(3200);val micPcm=ShortArray(3200)
     var savedAt=0L
+    var wasPaused=false
     while(!stopping.get()){
      if(playback&&micRequested.get()!=(microphone!=null)){
       if(micRequested.get()){
@@ -291,6 +313,15 @@ class RecordingService:Service() {
      }
      val n=capture!!.read(pcm,0,pcm.size)
      check(n>0){"Audio capture stopped ($n)"}
+     // Keep draining hardware while paused so resuming cannot append stale audio.
+     // Paused wall time is excluded from every source file and transcript timestamp.
+     if(paused.get()){
+      microphone?.read(micPcm,0,n,AudioRecord.READ_NON_BLOCKING)
+      if(!wasPaused){synchronized(data){val events=data.optJSONArray("pause_events")?:JSONArray();events.put(JSONObject().put("time",samples/16000.0).put("paused",true));data.put("pause_events",events);store.write(folder,data)};wasPaused=true}
+      current.update{it.copy(level=0f)}
+      continue
+     }
+     if(wasPaused){synchronized(data){val events=data.optJSONArray("pause_events")?:JSONArray();events.put(JSONObject().put("time",samples/16000.0).put("paused",false));data.put("pause_events",events);store.write(folder,data)};wasPaused=false}
      var micFrameCount=0
      val bytes=if(playback){
       val count=microphone?.read(micPcm,0,n,AudioRecord.READ_NON_BLOCKING)?:0
