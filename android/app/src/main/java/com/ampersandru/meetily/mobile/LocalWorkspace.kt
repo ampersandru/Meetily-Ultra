@@ -27,7 +27,7 @@ class LocalWorkspace(private val context:Context){
  }
  fun meetings(group:String?=null):List<JSONObject>{
   val allGroups=groups()
-  val ids=group?.let{g->allGroups.firstOrNull{it.getString("id")==g}?.getJSONArray("meeting_ids")?.let{a->(0 until a.length()).map{a.getString(it)}.toSet()}}
+  val ids=SearchEvidence.groupMembers(allGroups,group)
   return Store(context).folders().filter{ids==null||it.name in ids}.map{folder->
    val row=Store(context).read(folder)
    val names=allGroups.filter{g->val meetings=g.optJSONArray("meeting_ids")?:JSONArray();(0 until meetings.length()).any{meetings.optString(it)==folder.name}}.map{it.optString("name")}

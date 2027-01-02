@@ -580,3 +580,50 @@ alignment, ARM64 machine type and all seven native libraries' 16 KiB load
 alignment passed. No new model inference, simultaneous hardware capture,
 screen-on or permission-dialog device test ran; those remain phone acceptance.
 Server and desktop source are unchanged in this slice.
+
+## Alpha 8: live microphone control, group retrieval and visual previews
+
+The live app-audio screen exposes a microphone switch. SET_MIC updates a bounded
+atomic intent; the capture owner starts/stops/releases the microphone between
+frames and publishes actual state. App audio and native transcription continue.
+App-audio recordings reserve aligned system/microphone journals from the start,
+so enabling the mic later does not copy earlier audio on the capture thread.
+Off intervals are zero-filled in the microphone source track. If the microphone
+was never used, successful recordings remove those redundant private journals;
+interrupted recordings keep them. Enabling the mic records its source role before
+the first possible sample; microphone event timestamps travel with the upload.
+This control concerns the optional microphone alongside app capture. Mic-only
+recording remains a single-source recording. Hardware routing, silencing and
+clock accuracy still need phone acceptance.
+
+SearchControls owns identical 124 x 48 dp Search/Ask AI buttons and the sparkle
+icon. TopAppBar's leading gear opens Settings. Launcher and round/adaptive icon
+resources reuse the existing desktop Ultra Android assets without a new logo.
+
+Every local/server group has Search and Ask AI above its dashboard. Server
+requests use explicit groupIds and includeUngrouped=false. Missing local groups
+produce an empty member set rather than broadening to the whole phone library.
+Results appear in a cancellable, scrollable sheet. Server scope stays bound to the
+original account. Local search is keyword-only; local Ask AI uses only that
+group's saved transcripts and follows the selected summary location: server
+/ask-live or the phone's configured endpoint. It sends text, not meeting audio.
+Existing global search and Ask AI use the same controls.
+
+SearchEvidence derives preview routes only from validated asset UUIDs and
+explicit indexed frame identities. It never follows arbitrary thumbnail URLs or
+guesses a frame from a timestamp. SearchPreview uses authenticated cancellable
+requests for raster images and the existing indexed-video frame endpoint, limits
+responses to 16/4 MiB respectively, decodes off the UI thread to at most about
+640 pixels per side, and caps concurrency at two. A 16 MiB bitmap LRU is keyed
+by server/account, asset/frame and source timestamp. Unsupported/oversized
+images or busy previews retain the result and show Retry. Group-only attachments
+can open through the existing verified private asset cache/FileProvider.
+PDF page imagery and unsupported bitmap formats are not claimed.
+
+Qualification: all 50 JVM tests, assembly and lint passed (zero errors, 43
+warnings). New fixtures exercise scoped Search/Ask payloads, missing-group
+isolation, exact image/frame route identities, authenticated bounded binary
+responses, and off/on/off source WAV alignment. APK v2 signature, seven native
+libraries' ARM64/16 KiB alignment, ZIP alignment and packaged launcher resources
+passed. No new physical-device mic switching or bitmap rendering test ran.
+Server/desktop source and endpoint contracts are unchanged.

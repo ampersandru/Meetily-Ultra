@@ -203,3 +203,22 @@ previously uploaded meetings. Test with disposable meetings first: check server
 playback/photos, local storage reclaimed, metadata retained, interrupted retry and
 account isolation. Ask AI has a scrollable Markdown sheet with progress and Stop.
 The same alpha 6 server API is used; this update adds no server routes.
+
+## Alpha 8 testing
+
+During app-audio recording, switch Record microphone on/off without stopping
+app audio. Check audible source transitions, continuous timestamps, subsequent
+speaker labeling and Stop. Hardware must only capture the microphone while on.
+App-only recordings temporarily reserve source journals; unused copies are
+removed after a successful Stop. Interrupted captures retain recovery files.
+
+Settings is now the leading gear. Search/Ask AI share equal-size controls with a
+sparkle icon, and group dashboards have their own scoped search/answer sheets.
+Try the same query in two groups and verify neither returns the other's evidence.
+Semantic/hybrid image and video results should show protected image/frame
+previews. Unsupported formats show an explicit fallback. The launcher uses the
+existing Meetily Ultra icon.
+
+Use the existing alpha 6+ server; no new server route/deployment is needed.
+Physical-device mic transitions, launcher appearance and preview rendering remain
+acceptance tests. This APK is a development build, not a published release.

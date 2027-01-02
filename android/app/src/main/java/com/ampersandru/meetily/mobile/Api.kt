@@ -70,11 +70,19 @@ class Api(val session:Session) {
    source.readUtf8()
   }
  }
- suspend fun jsonCancellable(path:String,value:JSONObject):JSONObject{
+ suspend fun rawCancellable(path:String,value:JSONObject):String{
   require(path.startsWith("api/v1/")&&!path.contains("..")&&!path.contains("\\")&&!path.contains("#")&&!path.contains("\r")&&!path.contains("\n"))
   val request=Request.Builder().url(session.address+path).header("Authorization","Bearer "+session.token).post(value.toString().toRequestBody("application/json".toMediaType())).build()
-  val raw=HttpAwait.body(client.newCall(request))
+  return HttpAwait.body(client.newCall(request))
+ }
+ suspend fun jsonCancellable(path:String,value:JSONObject):JSONObject{
+  val raw=rawCancellable(path,value)
   return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){JSONObject(raw)}
+ }
+ suspend fun bytesCancellable(path:String,limit:Long):ByteArray{
+  require(path.startsWith("api/v1/")&&!path.contains("..")&&!path.contains("\\")&&!path.contains("#")&&!path.contains("\r")&&!path.contains("\n"))
+  val request=Request.Builder().url(session.address+path).header("Authorization","Bearer "+session.token).build()
+  return HttpAwait.bytes(client.newCall(request),limit)
  }
  fun json(path:String,method:String="GET",value:JSONObject?=null)=JSONObject(raw(path,method,value))
 }

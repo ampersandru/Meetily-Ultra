@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 data class LiveRow(val id:String,val text:String,val speaker:String,val start:Double)
 
-data class RecordingState(val id:String="",val running:Boolean=false,val partial:String="",val seconds:Double=0.0,val message:String="Ready",val level:Float=0f,val rows:List<LiveRow> = emptyList(),val speakerStatus:String="",val voiceStatus:String="",val finishing:Boolean=false,val captureStatus:String="")
+data class RecordingState(val id:String="",val running:Boolean=false,val partial:String="",val seconds:Double=0.0,val message:String="Ready",val level:Float=0f,val rows:List<LiveRow> = emptyList(),val speakerStatus:String="",val voiceStatus:String="",val finishing:Boolean=false,val captureStatus:String="",val appAudio:Boolean=false,val micEnabled:Boolean=false)
 
 class RecordingService:Service() {
  companion object {
@@ -27,8 +27,10 @@ class RecordingService:Service() {
   const val STOP="stop"
   const val BOOKMARK="bookmark"
   const val ASSIGN_SPEAKER="assign-speaker"
+  const val SET_MIC="set-microphone"
  }
  private val stopping=AtomicBoolean(false)
+ private val micRequested=AtomicBoolean(false)
  private var thread:Thread?=null
  private val markers=ConcurrentLinkedQueue<Double>()
  private val assignments=ConcurrentLinkedQueue<Triple<String,String,String?>>()
@@ -39,19 +41,24 @@ class RecordingService:Service() {
  private var wake:PowerManager.WakeLock?=null
  override fun onBind(intent:Intent?)=null
  override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
+  if(intent?.action==SET_MIC){
+   if(current.value.running&&current.value.appAudio&&!current.value.finishing)micRequested.set(intent.getBooleanExtra("enabled",false))
+   return START_NOT_STICKY
+  }
   if(intent?.action==ASSIGN_SPEAKER){assignments.add(Triple(intent.getStringExtra("speaker")?:"",intent.getStringExtra("name")?:"",intent.getStringExtra("person_id")));return START_NOT_STICKY}
   if(intent?.action==BOOKMARK){markers.add(current.value.seconds);return START_NOT_STICKY}
   if(intent?.action==STOP){stopping.set(true);current.update{it.copy(finishing=true,message="Finishing this meeting")};return START_NOT_STICKY}
   if(thread!=null)return START_NOT_STICKY
   val playback=intent?.getBooleanExtra("playback",false)==true
   val includeMic=playback&&intent?.getBooleanExtra("include_mic",false)==true
+  micRequested.set(includeMic)
   val manager=getSystemService(NotificationManager::class.java)
   manager.createNotificationChannel(NotificationChannel("recording","Recording",NotificationManager.IMPORTANCE_LOW))
   val launch=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
   val stop=PendingIntent.getService(this,1,Intent(this,RecordingService::class.java).setAction(STOP),PendingIntent.FLAG_IMMUTABLE)
   val note=Notification.Builder(this,"recording").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Meetily Ultra recording").setContentText(if(playback)intent?.getStringExtra("capture_label")?:"All permitted app audio" else "Microphone recording").setContentIntent(launch).setOngoing(true).addAction(Notification.Action.Builder(null,"Stop",stop).build()).build()
   try {
-   startForeground(1,note,if(playback)ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or (if(includeMic&&Build.VERSION.SDK_INT>=30)ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0) else if(Build.VERSION.SDK_INT>=30)ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
+   startForeground(1,note,if(playback)ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or (if(Build.VERSION.SDK_INT>=30)ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0) else if(Build.VERSION.SDK_INT>=30)ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
    if(playback){
     @Suppress("DEPRECATION") val data=intent!!.getParcelableExtra<Intent>("projection")?:error("Capture permission missing")
     projection=getSystemService(MediaProjectionManager::class.java).getMediaProjection(Activity.RESULT_OK,data)
@@ -73,7 +80,7 @@ class RecordingService:Service() {
  }
  private fun record(intent:Intent,playback:Boolean) {
   val store=Store(this);val folder=store.create();val data=store.read(folder)
-  val includeMic=playback&&intent.getBooleanExtra("include_mic",false)
+  var usedMic=false
   val sourceTimeline=SourceTimeline()
   var systemFile:RandomAccessFile?=null;var micFile:RandomAccessFile?=null
   var engine:SpeechEngine?=null
@@ -135,7 +142,7 @@ class RecordingService:Service() {
       val body=(0 until w.length()).joinToString(" "){w.getJSONObject(it).optString("text")}.trim()
       if(body.isEmpty())continue
       val row=JSONObject().put("id",java.util.UUID.randomUUID().toString()).put("transcript",body).put("speaker",if(playback)"Device audio" else "Microphone").put("audio_start_time",w.getJSONObject(0).optDouble("start",0.0)).put("audio_end_time",w.getJSONObject(w.length()-1).optDouble("end",0.0)).put("words",w)
-      row.put("source",if(includeMic)sourceTimeline.source(row.optDouble("audio_start_time"),row.optDouble("audio_end_time"))else if(playback)"Device audio" else "Microphone")
+      row.put("source",if(playback)sourceTimeline.source(row.optDouble("audio_start_time"),row.optDouble("audio_end_time"))else if(playback)"Device audio" else "Microphone")
       row.put("speaker",TurnAttribution.label(row.optDouble("audio_start_time"),row.optDouble("audio_end_time"),row.getString("speaker"),speakerTurns.get()))
       manualNames[row.optString("speaker")]?.let{(name,id)->row.put("speaker",name).put("speaker_assignment","manual");if(id!=null)row.put("person_id",id)}
       synchronized(data){words.put(row);data.put("transcripts",words);voiceLabels.apply(words);store.write(folder,data)}
@@ -151,7 +158,7 @@ class RecordingService:Service() {
     }
    }
   }
-  current.value=RecordingState(folder.name,true,message="Recording",voiceStatus=if(matchingSession!=null)"Server voice profiles · waiting for clear speech" else if(intent.getBooleanExtra("server_voice_matching",false))"Sign in for server voice matching" else "")
+  current.value=RecordingState(folder.name,true,message="Recording",appAudio=playback,micEnabled=!playback,voiceStatus=if(matchingSession!=null)"Server voice profiles · waiting for clear speech" else if(intent.getBooleanExtra("server_voice_matching",false))"Sign in for server voice matching" else "")
   try {
    synchronized(data){data.put("source",if(playback)"Device audio" else "Microphone").put("engine",if(intent.getStringExtra("transcription_target")=="server")"server" else engineId).put("transcription_target",intent.getStringExtra("transcription_target")?:"phone").put("transcription_complete",false).put("post_target",intent.getStringExtra("post_target")?:"phone").put("summary_target",intent.getStringExtra("summary_target")?:"server").put("post_engine",intent.getStringExtra("post_engine")?:"tinyasr").put("language",intent.getStringExtra("language")?:"en");store.write(folder,data)}
    if(wantsTranscript||wantsSpeakers){
@@ -233,7 +240,7 @@ class RecordingService:Service() {
      .addMatchingUsage(AudioAttributes.USAGE_MEDIA).addMatchingUsage(AudioAttributes.USAGE_GAME).addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
     if(uids.isNotEmpty())uids.forEach{policy.addMatchingUid(it)}else policy.excludeUid(android.os.Process.myUid())
     builder.setAudioPlaybackCaptureConfig(policy.build())
-    synchronized(data){data.put("capture_packages",JSONArray(requested)).put("capture_uids",JSONArray(uids)).put("include_mic",includeMic).put("capture_label",intent.getStringExtra("capture_label")?:"All permitted audio");store.write(folder,data)}
+    synchronized(data){data.put("capture_packages",JSONArray(requested)).put("capture_uids",JSONArray(uids)).put("include_mic",false).put("source_tracks_reserved",true).put("capture_label",intent.getStringExtra("capture_label")?:"All permitted audio");store.write(folder,data)}
 
    }else builder.setAudioSource(MediaRecorder.AudioSource.MIC)
    check(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){"Microphone permission was revoked"}
@@ -246,33 +253,55 @@ class RecordingService:Service() {
     }
    }
    capture!!.registerAudioRecordingCallback(routeEvents!!,routeCallback(if(playback)"app audio" else "the microphone"))
-   if(includeMic){
-    microphone=AudioRecord.Builder().setAudioFormat(format).setBufferSizeInBytes(maxOf(64000,AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT))).setAudioSource(MediaRecorder.AudioSource.MIC).build()
-    check(microphone!!.state==AudioRecord.STATE_INITIALIZED){"Microphone unavailable for combined recording"}
-    microphone!!.registerAudioRecordingCallback(routeEvents!!,routeCallback("the microphone"))
+   if(playback){
+    // Reserve aligned source journals so enabling a mic mid-call needs no
+    // copying of earlier audio on the capture thread. Unused copies are removed
+    // after a successful app-only recording; hardware stays stopped while off.
     for(name in listOf("system.wav","microphone.wav"))Wav.header(File(folder,name),0)
     systemFile=RandomAccessFile(File(folder,"system.wav"),"rw").apply{seek(44)}
     micFile=RandomAccessFile(File(folder,"microphone.wav"),"rw").apply{seek(44)}
    }
    val audio=spool;Wav.header(audio,0)
    RandomAccessFile(audio,"rw").use{file->
-    file.seek(44);microphone?.startRecording();capture!!.startRecording()
+    file.seek(44);capture!!.startRecording()
     val pcm=ShortArray(3200);val micPcm=ShortArray(3200)
     var savedAt=0L
     while(!stopping.get()){
+     if(playback&&micRequested.get()!=(microphone!=null)){
+      if(micRequested.get()){
+       try{
+        // Commit the source role before the first possible captured mic sample.
+        synchronized(data){data.put("include_mic",true);store.write(folder,data)}
+        microphone=AudioRecord.Builder().setAudioFormat(format).setBufferSizeInBytes(maxOf(64000,AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT))).setAudioSource(MediaRecorder.AudioSource.MIC).build()
+        check(microphone!!.state==AudioRecord.STATE_INITIALIZED){"Microphone unavailable"}
+        microphone!!.registerAudioRecordingCallback(routeEvents!!,routeCallback("the microphone"))
+        microphone!!.startRecording();usedMic=true
+        synchronized(data){val events=data.optJSONArray("microphone_events")?:JSONArray();events.put(JSONObject().put("time",samples/16000.0).put("enabled",true));data.put("microphone_events",events)}
+        current.update{it.copy(micEnabled=true)}
+       }catch(error:Throwable){
+        runCatching{microphone?.release()};microphone=null;micRequested.set(false)
+        synchronized(data){data.put("include_mic",usedMic);store.write(folder,data)}
+        current.update{it.copy(micEnabled=false,captureStatus="Microphone unavailable: "+error.message+" · app audio continues")}
+       }
+      }else{
+       runCatching{microphone?.stop()};microphone?.release();microphone=null
+       synchronized(data){val events=data.optJSONArray("microphone_events")?:JSONArray();events.put(JSONObject().put("time",samples/16000.0).put("enabled",false));data.put("microphone_events",events)}
+       current.update{it.copy(micEnabled=false)}
+      }
+     }
      val n=capture!!.read(pcm,0,pcm.size)
      check(n>0){"Audio capture stopped ($n)"}
      var micFrameCount=0
-     val bytes=if(includeMic){
-      val count=microphone!!.read(micPcm,0,n,AudioRecord.READ_NON_BLOCKING)
+     val bytes=if(playback){
+      val count=microphone?.read(micPcm,0,n,AudioRecord.READ_NON_BLOCKING)?:0
       micFrameCount=count.coerceAtLeast(0)
       check(count>=0){"Microphone capture failed ($count); separate audio is retained"}
       systemFile!!.write(SourceAudio.bytes(pcm,n))
       val aligned=ShortArray(n){i->if(i<count)micPcm[i]else 0}
       micFile!!.write(SourceAudio.bytes(aligned,n))
       sourceTimeline.add(samples/16000.0,(samples+n)/16000.0,SourceAudio.role(SourceAudio.energy(pcm,n),SourceAudio.energy(micPcm,count)))
-      if(count<n){micGapSamples+=n-count;current.update{it.copy(captureStatus="Microphone missed "+(micGapSamples/16)+" ms · app audio continues")}}
-      SourceAudio.bytes(SourceAudio.mix(pcm,micPcm,n,count),n)
+      if(microphone!=null&&count<n){micGapSamples+=n-count;current.update{it.copy(captureStatus="Microphone missed "+(micGapSamples/16)+" ms · app audio continues")}}
+      if(microphone!=null)SourceAudio.bytes(SourceAudio.mix(pcm,micPcm,n,count),n)else SourceAudio.bytes(pcm,n)
      }else SourceAudio.bytes(pcm,n)
      file.write(bytes);samples+=n
      synchronized(data){
@@ -309,16 +338,20 @@ class RecordingService:Service() {
     var closeError:Throwable?=null
     for(file in listOf(systemFile,micFile))runCatching{file?.close()}.onFailure{closeError=it}
     closeError?.let{throw it}
-    if(includeMic){
+    if(playback){
      for(name in listOf("system.wav","microphone.wav"))File(folder,name).takeIf{it.length()>=44}?.let{Wav.header(it,it.length()-44)}
-     synchronized(data){data.put("source_activity",sourceTimeline.snapshot()).put("mic_gap_samples",micGapSamples);store.write(folder,data)}
+     synchronized(data){data.put("include_mic",usedMic).put("source_activity",sourceTimeline.snapshot()).put("mic_gap_samples",micGapSamples);store.write(folder,data)}
+     if(!usedMic&&data.optString("state")!="interrupted"){
+      // These are our redundant source journals, never imported/user originals.
+      for(name in listOf("system.wav","microphone.wav"))check(File(folder,name).delete()){"Could not remove unused source journal"}
+     }
     }
    }.onFailure{error->
     current.update{it.copy(captureStatus="Source track finalization failed: "+error.message)}
     synchronized(data){data.put("state","interrupted");runCatching{store.write(folder,data)}}
    }
    projection?.stop()
-   current.update{it.copy(message="Finishing transcription",finishing=true)}
+   current.update{it.copy(message="Finishing transcription",finishing=true,micEnabled=false)}
    // Drain accepted work, flush the final sentence and only then publish completion.
    captureDone.set(true)
    asr.shutdown()
